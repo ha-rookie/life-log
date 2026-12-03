@@ -93,6 +93,9 @@ describe("A1 core: isolated synthetic D1, no remote configuration",()=>{
    await db.prepare("INSERT INTO lifestyle_days(owner_id,local_day,steps,source_id,source_row_key) VALUES('owner','2025-01-04',6,'legacy','key')").run();
    const legacy=candidate([{date:"2025-01-04",steps:7}]);expect((await preview(legacy)).rows[0].decision).toBe("conflict");
    expect(await count("step_image_receipts")).toBe(1);
+   const duplicate=await preview(c);
+   expect((await (await send(req("confirm",confirmation(duplicate,c)))).json())).toMatchObject({inserted:0,skipped:3});
+   expect(await count("activity_daily")).toBe(4);
  });
  it("rejects stale review, changed session, forged or expired token; no writes",async()=>{
    const p=await preview();await add("2025-01-02",5);
@@ -112,7 +115,7 @@ describe("A1 core: isolated synthetic D1, no remote configuration",()=>{
      return db.batch(ops);
    }};
    const response=await send(req("confirm",confirmation(p)),{},wrapped);
-   expect(response.status).toBe(409);expect(injected).toBe(true);
+   expect(response.status).toBe(503);expect(injected).toBe(true);
    expect(await count("activity_daily")).toBe(1);expect(await count("step_image_receipts")).toBe(0);expect(await count("step_image_receipt_rows")).toBe(0);
  });
  it("mid-batch constraint failure rolls back all rows and audit",async()=>{
@@ -121,7 +124,7 @@ describe("A1 core: isolated synthetic D1, no remote configuration",()=>{
      if(ops.length>7){const copy=[...ops];copy.splice(Math.floor(copy.length/2),0,db.prepare("INSERT INTO step_image_asserts VALUES('owner','forced',99,0)").bind());return db.batch(copy);}
      return db.batch(ops);
    }};
-   expect((await send(req("confirm",confirmation(p)),{},wrapped)).status).toBe(409);
+   expect((await send(req("confirm",confirmation(p)),{},wrapped)).status).toBe(503);
    expect(await count("activity_daily")).toBe(0);expect(await count("step_image_receipts")).toBe(0);expect(await count("step_image_receipt_rows")).toBe(0);expect(await count("step_image_asserts")).toBe(0);
  });
  it("parallel identical confirmation and lost acknowledgment recover exact receipt",async()=>{

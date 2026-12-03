@@ -71,5 +71,5 @@ conn.executescript((ROOT / "migrations/0007_step_image_receipts.sql").read_text(
 assert conn.execute("SELECT count(*) FROM activity_daily").fetchone()[0] == 1
 rejects("INSERT INTO step_image_asserts VALUES ('owner','test',1,0)")
 rejects("INSERT INTO step_image_receipts VALUES ('owner','test','step-image-v1',?,?, '2026-01-01',2,1,0)",("a"*64,"b"*64))
-rejects("INSERT INTO step_image_receipt_rows VALUES ('owner','missing','2026-01-01',0,'inserted','activity','x','screenshot:steps')")
+rejects("INSERT INTO step_image_receipt_rows VALUES ('owner','missing','2026-01-01',0,'inserted','new_image','activity','x','screenshot:steps')")
 print("PASS #325 additive receipt constraints and unchanged activity rows")

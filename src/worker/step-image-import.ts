@@ -1,5 +1,6 @@
 import {isSafeLocalImport,type ImportDb,type Statement} from "./import";
 import {jstDay,parseDay} from "../shared/weight-trend";
+import {isFitSource} from "./steps-trend";
 
 const VERSION="step-image-v1", SOURCE="screenshot:steps", LIMIT=8192, CAP=12;
 const HEADERS={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
@@ -13,7 +14,7 @@ type Row={date:string;steps:number};
 type Existing={kind:"activity"|"lifestyle";id:string;source:string;rowKey:string;steps:number|null};
 type Day={row:Row;existing:Existing[];decision:"inserted"|"skipped"|"conflict";ref:Existing|null};
 type Receipt={operation_id:string;request_digest:string;confirmed_at:string;expected_rows:number;inserted:number;skipped:number};
-type Audit={local_day:string;steps:number;decision:"inserted"|"skipped";reference_kind:string;reference_id:string;reference_source:string};
+type Audit={local_day:string;steps:number;decision:"inserted"|"skipped";reason:string;reference_kind:string;reference_id:string;reference_source:string};
 type Config={enabled?:string;reviewKey?:string};
 const obj=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 const exact=(v:unknown,keys:string[]):v is Record<string,unknown>=>obj(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.prototype.hasOwnProperty.call(v,k));
@@ -23,7 +24,7 @@ function normalize(v:unknown):Row[]{
     !Array.isArray(v.rows)||v.rows.length<1||v.rows.length>7)throw Error("CANDIDATE");
   const today=jstDay(Date.now()),seen=new Set<string>();
   return v.rows.map((r:unknown)=>{
-    if(!exact(r,["date","steps"])||typeof r.date!=="string"||!parseDay(r.date)||
+    if(!exact(r,["date","steps"])||typeof r.date!=="string"||r.date.startsWith("0000")||parseDay(r.date)===null||
        r.date>=today||seen.has(r.date)||typeof r.steps!=="number"||
        !Number.isSafeInteger(r.steps)||r.steps<0||r.steps>300000)throw Error("ROW");
     seen.add(r.date);return {date:r.date,steps:r.steps};
@@ -62,7 +63,8 @@ async function plan(db:ImportDb,owner:string,rows:Row[]):Promise<Day[]>{
     const existing=(results[i] as {results?:Existing[]}).results;
     if(!Array.isArray(existing)||existing.length>CAP)throw Error("SNAPSHOT");
     if(existing.some(x=>x.steps!==null&&(!Number.isSafeInteger(x.steps)||x.steps<0)))throw Error("SNAPSHOT");
-    const present=existing.filter(x=>x.steps!==null);
+    const rank=(x:Existing)=>x.kind==="activity"?(isFitSource(x.source)?0:x.source.startsWith("manual:")?1:x.source===SOURCE?2:3):4;
+    const present=existing.filter(x=>x.steps!==null).sort((a,b)=>rank(a)-rank(b));
     const conflict=present.some(x=>x.steps!==row.steps)||existing.some(x=>x.kind==="activity"&&x.source===SOURCE&&x.steps===null);
     return {row,existing,decision:conflict?"conflict":present.length?"skipped":"inserted",ref:present[0]??null};
   });
@@ -80,11 +82,12 @@ async function receipt(db:ImportDb,owner:string,op:string,digest?:string):Promis
   const r=await db.prepare("SELECT operation_id,request_digest,confirmed_at,expected_rows,inserted,skipped FROM step_image_receipts WHERE owner_id=? AND operation_id=?").bind(owner,op).first<Receipt>();
   if(!r)return null;
   if(digest!==undefined&&r.request_digest!==digest)return fail("OPERATION_CONFLICT",409);
-  const a=(await db.prepare("SELECT local_day,steps,decision,reference_kind,reference_id,reference_source FROM step_image_receipt_rows WHERE owner_id=? AND operation_id=? ORDER BY local_day").bind(owner,op).all<Audit>()).results;
+  const a=(await db.prepare("SELECT local_day,steps,decision,reason,reference_kind,reference_id,reference_source FROM step_image_receipt_rows WHERE owner_id=? AND operation_id=? ORDER BY local_day").bind(owner,op).all<Audit>()).results;
   if(a.length!==r.expected_rows||a.filter(x=>x.decision==="inserted").length!==r.inserted||
     a.filter(x=>x.decision==="skipped").length!==r.skipped||
+    a.some(x=>x.decision==="inserted"?(x.reason!=="new_image"||x.reference_source!==SOURCE||x.reference_kind!=="activity"||x.reference_id!==SOURCE+":"+owner+":"+x.local_day):x.reason!=="same_value")||
     await requestDigest(a.map(x=>({date:x.local_day,steps:x.steps})))!==r.request_digest)return fail("RECEIPT_UNVERIFIED",503);
-  return json({status:"confirmed",operationId:op,confirmedAt:r.confirmed_at,inserted:r.inserted,skipped:r.skipped,rows:a.map(x=>({date:x.local_day,steps:x.steps,decision:x.decision,source:x.reference_source}))});
+  return json({status:"confirmed",operationId:op,confirmedAt:r.confirmed_at,inserted:r.inserted,skipped:r.skipped,rows:a.map(x=>({date:x.local_day,steps:x.steps,decision:x.decision,reason:x.reason,source:x.reference_source}))});
 }
 function assertion(db:ImportDb,owner:string,op:string,n:number,condition:string,args:unknown[]):Statement{
   return db.prepare("INSERT INTO step_image_asserts(owner_id,operation_id,assertion_id,passed) VALUES(?,?,?,CASE WHEN "+condition+" THEN 1 ELSE 0 END)").bind(owner,op,n,...args);
@@ -113,7 +116,7 @@ async function commit(db:ImportDb,owner:string,session:string,op:string,digest:s
     const id=SOURCE+":"+owner+":"+d.row.date;
     if(d.decision==="inserted")ops.push(db.prepare("INSERT INTO activity_daily(id,owner_id,local_day,steps,source_id,source_row_key) VALUES(?,?,?,?,?,?)").bind(id,owner,d.row.date,d.row.steps,SOURCE,d.row.date));
     const ref=d.decision==="inserted"?{kind:"activity",id,source:SOURCE}:d.ref!;
-    ops.push(db.prepare("INSERT INTO step_image_receipt_rows(owner_id,operation_id,local_day,steps,decision,reference_kind,reference_id,reference_source) VALUES(?,?,?,?,?,?,?,?)").bind(owner,op,d.row.date,d.row.steps,d.decision,ref.kind,ref.id,ref.source));
+    ops.push(db.prepare("INSERT INTO step_image_receipt_rows(owner_id,operation_id,local_day,steps,decision,reason,reference_kind,reference_id,reference_source) VALUES(?,?,?,?,?,?,?,?,?)").bind(owner,op,d.row.date,d.row.steps,d.decision,d.decision==="inserted"?"new_image":"same_value",ref.kind,ref.id,ref.source));
     if(d.decision==="inserted")ops.push(assertion(db,owner,op,20+days.indexOf(d),"EXISTS(SELECT 1 FROM activity_daily WHERE owner_id=? AND id=? AND local_day=? AND source_id=? AND source_row_key=? AND steps=?)",[owner,id,d.row.date,SOURCE,d.row.date,d.row.steps]));
   }
   ops.push(assertion(db,owner,op,40,"(SELECT COUNT(*) FROM step_image_receipt_rows WHERE owner_id=? AND operation_id=?)=? AND (SELECT COUNT(*) FROM step_image_receipt_rows WHERE owner_id=? AND operation_id=? AND decision='inserted')=?",[owner,op,days.length,owner,op,inserted]));
@@ -152,13 +155,17 @@ export async function handleStepImage(req:Request,db:ImportDb,owner:string,confi
     const expiry=match?Number(match[1]):0,now=Math.floor(Date.now()/1000);
     if(!match||expiry<=now||expiry>now+300)return fail("REVIEW_STALE",409);
     const days=await plan(db,owner,rows),snapshot=await snapshotDigest(days);
-    if(!await verify(rawKey,signingInput(owner,session,op,digest,snapshot,expiry),match[2]))return fail("REVIEW_STALE",409);
+    if(!await verify(rawKey,signingInput(owner,session,op,digest,snapshot,expiry),match[2])){
+      // A concurrent identical confirmation may have committed after prior lookup.
+      if(!await active(db,owner,session))return fail("PASSKEY_REQUIRED",403);
+      return await receipt(db,owner,op,digest)??fail("REVIEW_STALE",409);
+    }
     if(days.some(d=>d.decision==="conflict"))return fail("SOURCE_CONFLICT",409);
     try{await commit(db,owner,session,op,digest,snapshot,expiry,days);}catch{
       // Never repeat an ambiguous write. A parallel winner or lost ACK may have committed.
       if(!await active(db,owner,session))return fail("PASSKEY_REQUIRED",403);
       const winner=await receipt(db,owner,op,digest);if(winner)return winner;
-      return fail("CONFIRM_UNVERIFIED",409);
+      return fail("CONFIRM_UNVERIFIED",503);
     }
     if(!await active(db,owner,session))return fail("PASSKEY_REQUIRED",403);
     return await receipt(db,owner,op,digest)??fail("CONFIRM_UNKNOWN",503);

@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS step_image_receipt_rows (
   local_day TEXT NOT NULL CHECK(length(local_day)=10),
   steps INTEGER NOT NULL CHECK(typeof(steps)='integer' AND steps BETWEEN 0 AND 300000),
   decision TEXT NOT NULL CHECK(decision IN ('inserted','skipped')),
+  reason TEXT NOT NULL CHECK((decision='inserted' AND reason='new_image') OR (decision='skipped' AND reason='same_value')),
   reference_kind TEXT NOT NULL CHECK(reference_kind IN ('activity','lifestyle')),
   reference_id TEXT NOT NULL,
   reference_source TEXT NOT NULL,
