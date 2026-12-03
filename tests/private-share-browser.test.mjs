@@ -34,7 +34,7 @@ describe("real Chromium private share synthetic fixture only",()=>{
      await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(0,"127.0.0.1",resolve);});
      const origin="http://127.0.0.1:"+server.address().port;
      for(const path of ["/","/sw.js","/manifest.webmanifest","/session"])expect((await fetch(origin+path)).status).toBe(403);
-     chrome=spawn(process.env.CHROME_BIN||"google-chrome",["--headless=new","--no-sandbox","--disable-gpu","--disable-dev-shm-usage","--disable-background-networking","--disable-component-update","--disable-sync","--no-first-run","--no-proxy-server","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1","--remote-debugging-port=0","--user-data-dir="+join(dir,"profile"),"about:blank"],{stdio:"ignore"});
+     chrome=spawn(process.env.CHROME_BIN||"google-chrome",["--headless=new","--no-sandbox","--disable-gpu","--disable-dev-shm-usage","--disable-background-networking","--disable-component-update","--disable-sync","--disable-popup-blocking","--no-first-run","--no-proxy-server","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1","--remote-debugging-port=0","--user-data-dir="+join(dir,"profile"),"about:blank"],{stdio:"ignore"});
      let launchError;chrome.on("error",e=>{launchError=e;});
      let port=0;
      await until(async()=>{if(launchError)throw launchError;try{port=Number((await readFile(join(dir,"profile","DevToolsActivePort"),"utf8")).split("\n")[0]);return port>0;}catch{return false;}},"browser startup");
@@ -54,13 +54,20 @@ describe("real Chromium private share synthetic fixture only",()=>{
      expect(await js("fetch('/manifest.webmanifest',{cache:'no-store'}).then(r=>r.json()).then(x=>x.share_target.method)")).toBe("POST");
      await js("navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready).then(()=>true)");
      await until(()=>js("!!navigator.serviceWorker.controller"),"SW controlling page");
-     await js("(()=>{const f=document.createElement('iframe');f.name='second';f.id='second';f.src='/frame';document.body.append(f);return true})()");
-     await until(()=>js("!!document.querySelector('#second').contentWindow.navigator.serviceWorker.controller"),"second controlled client");
+     // A top-level named window models a separate share target more closely
+     // than a nested iframe. Confirm page arrival separately from SW control.
+     expect(await js("(()=>{window.pocSecond=window.open('/frame','second');return !!window.pocSecond})()")).toBe(true);
+     await until(()=>js("(()=>{try{return window.pocSecond.location.pathname==='/frame'&&window.pocSecond.document.body?.innerText.includes('synthetic private fixture')}catch{return false}})()"),"second authorized top-level page");
+     try{await until(()=>js("!!window.pocSecond.navigator.serviceWorker.controller"),"second controlled client");}
+     catch(error){
+       console.error("Second client diagnostic",await js("({path:window.pocSecond.location.pathname,secure:window.pocSecond.isSecureContext,controller:!!window.pocSecond.navigator.serviceWorker.controller,registrations:!!window.pocSecond.navigator.serviceWorker})"));
+       throw error;
+     }
      const postExpr="async()=>{const data=new FormData();data.append('file',new File(["+JSON.stringify(CSV)+"],'synthetic.csv',{type:'text/csv'}));const r=await fetch('/share/csv',{method:'POST',body:data});return {status:r.status,ticket:await r.text()}}";
      const post=()=>js("("+postExpr+")()");
      const claim=(nonce,second=false,action="claim")=>{
        const expression="new Promise(resolve=>{const ch=new MessageChannel();const timer=setTimeout(()=>resolve('TIMEOUT'),3000);ch.port1.onmessage=e=>{clearTimeout(timer);ch.port1.close();resolve(e.data)};navigator.serviceWorker.controller.postMessage({action:"+JSON.stringify(action)+",nonce:"+JSON.stringify(nonce)+"},[ch.port2])})";
-       return js(second?"document.querySelector('#second').contentWindow.eval("+JSON.stringify(expression)+")":expression);
+       return js(second?"window.pocSecond.eval("+JSON.stringify(expression)+")":expression);
      };
      let ticket=(await post());expect(ticket.status).toBe(200);
      expect(await claim(ticket.ticket,true)).toBeNull();
@@ -78,8 +85,8 @@ describe("real Chromium private share synthetic fixture only",()=>{
      expect((await post()).status).toBe(403);enabled=true;
      // Form POST to a real navigation target; browser supplies resultingClientId.
      await js("(()=>{const form=document.createElement('form');form.method='POST';form.action='/share/csv';form.enctype='multipart/form-data';form.target='second';const input=document.createElement('input');input.type='file';input.name='file';const dt=new DataTransfer();dt.items.add(new File(["+JSON.stringify(CSV)+"],'synthetic.csv',{type:'text/csv'}));input.files=dt.files;form.append(input);document.body.append(form);form.submit();form.remove();return true})()");
-     await until(()=>js("typeof document.querySelector('#second').contentWindow.pocNonce==='string'"),"form navigation ticket");
-     const navTicket=await js("document.querySelector('#second').contentWindow.pocNonce");
+     await until(()=>js("typeof window.pocSecond.pocNonce==='string'"),"form navigation ticket");
+     const navTicket=await js("window.pocSecond.pocNonce");
      expect(await claim(navTicket)).toBeNull();
      expect(await claim(navTicket,true)).toBe(CSV);
      expect(await claim(navTicket,true)).toBeNull();
