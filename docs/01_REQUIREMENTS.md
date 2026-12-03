@@ -98,3 +98,6 @@ ChatGPT Plus の既存Google Drive接続を使う **任意・別途承認対象�
 - Google Sheetsを本人認証・D1の正本・確実なFIFO queue・改ざんできないResultsとはみなさない。単一Workbookはファイル単位権限であり結果・READタブもEditorが編集できるため、独立したD1確定照合方法が確立するまで成功表示は未検証。新規登録は最初はmanual体重/歩数に限定し、訂正や飲酒/食事の拡張は個別の受入ゲートを通す
 - 正本は ECLEAR 体重 / Google Fit 歩数。他出典のデータは勝手に置換しない
 - `TBD-AI-001`〜`TBD-AI-008` は ADR-0008 に記載。日別の明示禁酒・飲酒あり（杯数不明）・未記録は `Read_DrinkDays` で区別する。Phase Aの文書作成だけでは運用開始・実データ接続・Google認証設定を意味しない
+
+## REQ-016 — 画像転記歩数の本人確定 (#318 / #325)
+D01–D07 Human承認済み (2026-12-04)。完了済みJST日最大7日、0〜300000、出典 screenshot:steps、Fit > manual > screenshot、同値skip・異値hold。本人確認前の保存なし、原子確定と永続receipt/監査、再送は同一結果。#325は合成local D1のみ、A0 #322とは独立。UI/全consumer/AI出典契約/訂正取消/OCR/実運用は別ゲート。

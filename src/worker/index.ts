@@ -11,6 +11,7 @@ import { handleWeightTrend, type TrendDb } from "./weight-trend";
 import { handleStepsTrend, type StepsTrendDb } from "./steps-trend";
 import { handleManualEntry, type ManualDb } from "./manual-entry";
 import { handleMvpFeatures, type MvpDb } from "./mvp-features";
+import { handleStepImage } from "./step-image-import";
 
 export interface Env extends AccessEnv {
   DB: Database;
@@ -32,6 +33,9 @@ export interface Env extends AccessEnv {
   MANUAL_REMOTE_WRITE_ENABLED?: string;
   MANUAL_REMOTE_TARGET?: string;
   MANUAL_REMOTE_ORIGIN?: string;
+  // Test-local only. Never configure these on a deployed Worker.
+  STEP_IMAGE_LOCAL_ONLY?: string;
+  STEP_IMAGE_REVIEW_KEY?: string;
   ASSETS: { fetch(input: Request): Promise<Response> };
 }
 
@@ -71,6 +75,10 @@ export function createHandler(authorize: Authorizer = verifyOwner) {
 
       const path = new URL(request.url).pathname;
       if (path.startsWith("/api/")) {
+        if (path.startsWith("/api/steps-image/")) {
+          if(!ownerSession)return Response.json({error:"PASSKEY_REQUIRED"},{status:403,headers:privateHeaders});
+          return handleStepImage(request,env.DB as unknown as ImportDb,ownerId,{enabled:env.STEP_IMAGE_LOCAL_ONLY,reviewKey:env.STEP_IMAGE_REVIEW_KEY});
+        }
         if (path === "/api/weight/trend") return handleWeightTrend(request, env.DB as unknown as TrendDb, ownerId);
         if (path === "/api/steps/trend") return handleStepsTrend(request,env.DB as unknown as StepsTrendDb,ownerId);
         if (path.startsWith("/api/mvp/")) return handleMvpFeatures(request,env.DB as unknown as MvpDb,ownerId,{
