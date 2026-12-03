@@ -57,6 +57,13 @@ const NULLABLE:Partial<Record<ReadTab,readonly string[]>>={
   Read_Drinks:["pure_alcohol_g"],
   Read_DrinkDays:["drinking_presence","drink_cups"]
 };
+// The five read-tab schemas are fixed by ai-sheets-v1. Resolve field
+// membership once, rather than searching the same arrays for every cell.
+type ColumnRule={key:string;nullable:boolean;numeric:boolean};
+const COLUMN_RULES=Object.fromEntries(READ_TABS.map(tab=>[
+  tab,HEADERS[tab].map(key=>({key,nullable:NULLABLE[tab]?.includes(key)??false,
+    numeric:NUMERIC[tab]?.includes(key)??false}))
+])) as Record<ReadTab,ColumnRule[]>;
 const enc=new TextEncoder();
 const clone=<T>(a:T):T=>JSON.parse(JSON.stringify(a)) as T;
 const bytes=(a:unknown)=>enc.encode(JSON.stringify(a)).byteLength;
@@ -98,10 +105,8 @@ function assertRowShape(tab:ReadTab,row:Record<string,unknown>,generation:string
     throw Error("INVALID_RECORD_KEY");
   if(typeof row.revision!=="string"||!/^[0-9a-f]{16}$/u.test(row.revision))
     throw Error("INVALID_REVISION");
-  for(const k of header){
-    const value=row[k];
-    const isNull=(NULLABLE[tab]??[]).includes(k);
-    const isNum=(NUMERIC[tab]??[]).includes(k);
+  for(const {key,nullable:isNull,numeric:isNum} of COLUMN_RULES[tab]){
+    const value=row[key];
     if(value===null){
       if(!isNull)throw Error("INVALID_NULL_CELL");
     }else if(isNum){
@@ -260,12 +265,13 @@ function parseTab(tab:ReadTab,matrix:Matrix,generation:string):AiReadRows[ReadTa
   if(matrix.length>MAX_ROWS)throw Error("TOO_MANY_ROWS");
   const out:Record<string,Cell>[]=[];
   const ids=new Set<string>();
+  const rules=COLUMN_RULES[tab];
   for(const cells of matrix.slice(1)){
     if(cells.length!==header.length)throw Error("WRONG_ROW_WIDTH");
     const row:Record<string,Cell>={};
     cells.forEach((cell,i)=>{
-      const k=header[i],nullable=(NULLABLE[tab]??[]).includes(k);
-      row[k]=nullable&&(cell===null||cell==="")?null:cell;
+      const {key,nullable}=rules[i];
+      row[key]=nullable&&(cell===null||cell==="")?null:cell;
     });
     assertRowShape(tab,row as Record<string,unknown>,generation);
     const id=row.record_key as string;

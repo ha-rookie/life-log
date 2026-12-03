@@ -229,6 +229,27 @@ describe("Phase B2 offline fake Sheets snapshot publication / validation",()=>{
      expect(["INVALID_NUMERIC_CELL","INVALID_NULL_CELL"]).toContain(read.reason);
    }
  });
+ it("B20: cached column rules preserve nullable blanks and required/type rejection",async()=>{
+   const p=await fresh(30),fake=new FakeSheets();
+   await fake.publishAtomic(p,layout());
+   fake.tamperActive("Read_Steps",2,3,"");
+   fake.tamperActive("Read_Steps",2,5,"");
+   fake.tamperActive("Read_Meals",2,3,"");
+   fake.tamperActive("Read_Meals",2,5,"");
+   fake.tamperActive("Read_Meals",2,7,"");
+   fake.tamperActive("Read_DrinkDays",2,3,"");
+   fake.tamperActive("Read_DrinkDays",2,4,"");
+   expect((await verifyReadSnapshot(fake)).consistency).toBe("consistent");
+   fake.tamperActive("Read_Steps",2,3,"42");
+   expect((await verifyReadSnapshot(fake)).reason).toBe("INVALID_NUMERIC_CELL");
+   fake.tamperActive("Read_Steps",2,3,"");
+   fake.tamperActive("Read_Steps",2,4,"");
+   expect((await verifyReadSnapshot(fake)).reason).toBe("INVALID_STRING_CELL");
+   const s=await synthetic(30);
+   (s.rows.Read_Meals[0] as unknown as Record<string,unknown>).late_meal="0";
+   s.generation_digest=await readModelDigest(s);
+   await expect(prepareSheetSnapshot(s)).rejects.toThrow("INVALID_NUMERIC_CELL");
+ });
  it("B10: 30, 90, 366 day synthetic sizes and CPU timing are only local estimates",async()=>{
    for(const n of [30,90,366]){
      const s=await synthetic(n,"synthetic_g001",true);
