@@ -63,3 +63,13 @@ conn.execute("DELETE FROM owner_sessions WHERE token_hash NOT IN (SELECT token_h
 assert conn.execute("SELECT token_hash FROM owner_sessions").fetchall() == [('passkey',)]
 print("PASS synthetic SQLite schema: 16 tables, Owner passkey auth and session retirement, legacy records preserved")
 
+
+
+# #325: additive A1 receipt constraints (synthetic in-memory only).
+conn.executescript((ROOT / "migrations/0007_step_image_receipts.sql").read_text(encoding="utf-8"))
+conn.executescript((ROOT / "migrations/0007_step_image_receipts.sql").read_text(encoding="utf-8"))
+assert conn.execute("SELECT count(*) FROM activity_daily").fetchone()[0] == 1
+rejects("INSERT INTO step_image_asserts VALUES ('owner','test',1,0)")
+rejects("INSERT INTO step_image_receipts VALUES ('owner','test','step-image-v1',?,?, '2026-01-01',2,1,0)",("a"*64,"b"*64))
+rejects("INSERT INTO step_image_receipt_rows VALUES ('owner','missing','2026-01-01',0,'inserted','activity','x','screenshot:steps')")
+print("PASS #325 additive receipt constraints and unchanged activity rows")
