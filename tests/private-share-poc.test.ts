@@ -41,6 +41,14 @@ describe("private share synthetic model (not a browser or auth proof)",()=>{
       expect(await p.receive(request,"a",0)).toBeNull();
     }
   });
+  it("allows re-share after an expired unclaimed slot without reviving its ticket",async()=>{
+    const p=new PrivateSharePoc(),old=await p.receive(req(),"a",0);
+    expect(old).toBeTruthy();
+    const fresh=await p.receive(req(),"a",60_000);
+    expect(fresh).toBeTruthy();expect(fresh).not.toBe(old);
+    expect(p.take("a",old!,60_001,true)).toBeNull();
+    expect(p.take("a",fresh!,60_001,true)).toBeTruthy();
+  });
   it("rejects concurrent receives and cancellation during asynchronous parsing",async()=>{
     const p=new PrivateSharePoc(),first=p.receive(req(),"a",0);
     expect(await p.receive(req(),"b",0)).toBeNull();

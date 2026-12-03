@@ -8,7 +8,9 @@ export class PrivateSharePoc {
   private busy=false;
   private epoch=0;
   async receive(request:Request,client:string,now:number):Promise<string|null>{
-    if(this.busy||!client||!Number.isFinite(now)||this.slot)return null;
+    if(this.busy||!client||!Number.isFinite(now))return null;
+    if(this.slot&&now>=this.slot.expires)this.cancel();
+    if(this.slot)return null;
     const url=new URL(request.url);
     if(url.origin!==ORIGIN||url.pathname!=="/share/csv"||url.search||request.method!=="POST"||
        request.headers.get("origin")!==ORIGIN||
