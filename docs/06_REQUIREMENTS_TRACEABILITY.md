@@ -220,3 +220,6 @@ Baseline main `9a6bf549707c0d726dd5b65e4fc0c7334799f340`。Phase Aの設計PRは
 **Security stop:** TBD-AI-007 (writable Sheet has untrusted Results, no independent D1 success proof) and TBD-AI-008 (resume/backlog/snapshot controls) are **blocking** for activating writes. Sheet `Results` alone is not D1 proof; read-only and write-enabled acceptance are independent.
 
 **Evidence gap / stop:** No Google credential/shared workbook, Cron Worker, D1 ledger schema, synthetic sync E2E, production release or user acceptance is created in #299. Independent Phase implementations and permissions are required. The established #31 Android MVP acceptance is not replaced.
+
+## #319 — REQ-014 / ARCH-025 / APP-025 / ADR-0010
+合成fixture tests/private-share-poc.test.tsで受信条件、期限・client・認可・再送・取消・既存CSV decoder/previewを検証予定。実Android、SW client lifecycle、実認証、ECLEAR MIMEは親#317の別ゲート。

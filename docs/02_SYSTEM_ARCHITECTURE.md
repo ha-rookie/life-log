@@ -142,3 +142,6 @@ Access保護対象URLと本人ID、別Preview/Production D1、Workers runtime en
 **Review stop:** 一つのWorkbookのファイル共有権限で `Commands` のみをEditorにし `Results/Read_*` を同じアカウントから改ざん不能にすることはできない。**writeを有効にする前に TBD-AI-007 / 008 と独立した本人確認・検証・期限切れコマンドの拒否を解決する。** `Read_DrinkDays` の明示禁酒/未記録分離を保持する。
 
 **Interfaces and schema:** `docs/03_APPLICATION_ARCHITECTURE.md` の `IF-AI-001..004`、`DATA-AI-001..004` を正本とする。Releaseは #300 → #301 → #302 → #303 の独立段階で、#299の設計PRは配信対象ではない。
+
+## ARCH-025 — Private PWA share boundary (#317)
+同一origin、既存Owner認証を維持したmanifest/SW/アセットを候補とする。公開例外、offline private cache、共有POSTのネットワーク転送なし。Android WebAPKのinstall/updateと認証両立は未検証。ADR-0010参照。
