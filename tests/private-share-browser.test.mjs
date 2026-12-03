@@ -63,29 +63,34 @@ describe("real Chromium private share synthetic fixture only",()=>{
        console.error("Second client diagnostic",await js("({path:window.pocSecond.location.pathname,secure:window.pocSecond.isSecureContext,controller:!!window.pocSecond.navigator.serviceWorker.controller,registrations:!!window.pocSecond.navigator.serviceWorker})"));
        throw error;
      }
-     const postExpr="async()=>{const data=new FormData();data.append('file',new File(["+JSON.stringify(CSV)+"],'synthetic.csv',{type:'text/csv'}));const r=await fetch('/share/csv',{method:'POST',body:data});return {status:r.status,ticket:await r.text()}}";
+     const postExpr="async()=>{const data=new FormData();data.append('file',new File(["+JSON.stringify(CSV)+"],'synthetic.csv',{type:'text/csv'}));const r=await fetch('/share/csv',{method:'POST',mode:'same-origin',body:data});return {status:r.status,ticket:await r.text()}}";
      const post=()=>js("("+postExpr+")()");
      const claim=(nonce,second=false,action="claim")=>{
        const expression="new Promise(resolve=>{const ch=new MessageChannel();const timer=setTimeout(()=>resolve('TIMEOUT'),3000);ch.port1.onmessage=e=>{clearTimeout(timer);ch.port1.close();resolve(e.data)};navigator.serviceWorker.controller.postMessage({action:"+JSON.stringify(action)+",nonce:"+JSON.stringify(nonce)+"},[ch.port2])})";
        return js(second?"window.pocSecond.eval("+JSON.stringify(expression)+")":expression);
      };
-     let ticket=(await post());expect(ticket.status).toBe(200);
+     let ticket=(await post());expect(ticket.status,ticket.status===200?'received':'fixture rejection '+ticket.ticket).toBe(200);
      expect(await claim(ticket.ticket,true)).toBeNull();
      expect(await claim("bad")).toBeNull();
      expect(await claim(ticket.ticket)).toBe(CSV);
      expect(await claim(ticket.ticket)).toBeNull();
-     ticket=await post();expect(ticket.status).toBe(200);
+     ticket=await post();expect(ticket.status,ticket.status===200?'received':'fixture rejection '+ticket.ticket).toBe(200);
      await claim(ticket.ticket,false,"cancel");expect(await claim(ticket.ticket)).toBeNull();
-     ticket=await post();expect(ticket.status).toBe(200);
+     ticket=await post();expect(ticket.status,ticket.status===200?'received':'fixture rejection '+ticket.ticket).toBe(200);
      await sleep(2100);expect(await claim(ticket.ticket)).toBeNull();
-     ticket=await post();expect(ticket.status).toBe(200);
+     ticket=await post();expect(ticket.status,ticket.status===200?'received':'fixture rejection '+ticket.ticket).toBe(200);
      sessionTag=randomUUID();expect(await claim(ticket.ticket)).toBeNull();
-     ticket=await post();expect(ticket.status).toBe(200);
+     ticket=await post();expect(ticket.status,ticket.status===200?'received':'fixture rejection '+ticket.ticket).toBe(200);
      enabled=false;expect(await claim(ticket.ticket)).toBeNull();
      expect((await post()).status).toBe(403);enabled=true;
+     console.log("PRIVATE_SHARE_BROWSER_WARM_PASS: browser client/session/expiry/replay checks");
      // Form POST to a real navigation target; browser supplies resultingClientId.
      await js("(()=>{const form=document.createElement('form');form.method='POST';form.action='/share/csv';form.enctype='multipart/form-data';form.target='second';const input=document.createElement('input');input.type='file';input.name='file';const dt=new DataTransfer();dt.items.add(new File(["+JSON.stringify(CSV)+"],'synthetic.csv',{type:'text/csv'}));input.files=dt.files;form.append(input);document.body.append(form);form.submit();form.remove();return true})()");
-     await until(()=>js("typeof window.pocSecond.pocNonce==='string'"),"form navigation ticket");
+     try{await until(()=>js("typeof window.pocSecond.pocNonce==='string'"),"form navigation ticket");}
+     catch(error){
+       console.error("Navigation diagnostic",await js("({path:window.pocSecond.location.pathname,body:window.pocSecond.document.body?.innerText?.slice(0,80)})"));
+       throw error;
+     }
      const navTicket=await js("window.pocSecond.pocNonce");
      expect(await claim(navTicket)).toBeNull();
      expect(await claim(navTicket,true)).toBe(CSV);

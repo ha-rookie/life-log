@@ -30,22 +30,34 @@ async function receive(event){
   const req=event.request,nav=req.mode==="navigate";
   const client=nav?event.resultingClientId:event.clientId;
   if(slot&&Date.now()>=slot.expires)clear();
-  if(busy||slot||!client||req.headers.get("origin")!==self.location.origin||
-    !req.headers.get("content-type")?.startsWith("multipart/form-data;"))return reply("REJECT",400);
+  if(busy||slot||!client)return reply("REJECT_SLOT_OR_CLIENT",400);
+  if(!req.headers.get("content-type")?.startsWith("multipart/form-data;"))return reply("REJECT_MULTIPART",400);
   busy=true;const started=epoch;
   try{
+    const origin=req.headers.get("origin");
+    // Browser-controlled fetch events may not expose the network Origin header.
+    // Warm path: require same-origin fetch mode plus a real same-origin WindowClient.
+    // Navigation retains the strict Origin requirement; do not infer OS origin.
+    if(nav){
+      if(origin!==self.location.origin)return reply("REJECT_NAV_ORIGIN",400);
+    }else{
+      const source=await self.clients.get(client);
+      if(req.mode!=="same-origin"||source?.type!=="window"||
+         new URL(source.url).origin!==self.location.origin||
+         (origin!==null&&origin!==self.location.origin))return reply("REJECT_FETCH_ORIGIN",400);
+    }
     const tag=await session();if(!tag)return reply("DENIED",403);
     const form=await boundedForm(req),entries=[...form.entries()];
-    if(entries.length!==1||entries[0][0]!=="file")return reply("REJECT",400);
+    if(entries.length!==1||entries[0][0]!=="file")return reply("REJECT_FIELDS",400);
     const file=entries[0][1];
     if(typeof file==="string"||file.type!=="text/csv"||!file.name.endsWith(".csv")||
-       file.size>2_000_000||await file.text()!==CSV||started!==epoch)return reply("REJECT",400);
+       file.size>2_000_000||await file.text()!==CSV||started!==epoch)return reply("REJECT_FIXTURE",400);
     const nonce=crypto.randomUUID();
     slot={client,nonce,tag,expires:Date.now()+TTL};
     timer=setTimeout(()=>{if(slot?.nonce===nonce)clear();},TTL);
     // Only the random ticket, never CSV or session tag, enters the navigation response.
     return nav?reply("<!doctype html><script>window.pocNonce="+JSON.stringify(nonce)+"</script>",200,"text/html; charset=utf-8"):reply(nonce);
-  }catch{return reply("REJECT",400);}finally{busy=false;}
+  }catch{return reply("REJECT_PARSE",400);}finally{busy=false;}
 }
 self.addEventListener("fetch",event=>{
   const url=new URL(event.request.url);
