@@ -358,3 +358,6 @@ The real credential selection, secret placement, Cron setup and additions to D1 
 - **Availability/cost:** Separate read snapshot refresh from Commands polling where suitable (daily vs provisional 15-min); don't rewrite 90-day health data 96 times/day by default. Google Sheets quota, new 2026 billing rules, Cloudflare Cron UTC, runtime limits and 429/503 backoff must be verified before choosing schedules; stop/freeze jobs on budget limit or lost credentials.
 - **Recovery:** A stale/old `Commands` row remains untrusted after service resumption. Quarantine over-age/pause-window items rather than executing a backlog on credential restoration. Fail closed when full Sheet data/manifest is not read consistently, and never auto-promote an unknown sync outcome to successful.
 - **Synthetics:** Future tests S15–S20 are added in ADR-0008 for tampered Results, pre-read command mutation, daily alcohol presence, backlogged commands, torn snapshots and lost connector readback. These are not executed in this docs-only PR.
+
+## APP-025 — CSV share handoff (#319)
+将来の /share/csv POST はSWで受け取り、単一CSVを一度限り・最大60秒のメモリslotに保持し、信頼できる対象client ID・nonce・本人認証を照合して消費する候補。認証不可、期限切れ、取消、再起動、別clientでfail closed、再共有または既存pickerへ。既存 selectCsv(File) で解析・プレビュー、既存confirmのみが書込みを行う。#319は合成fixtureの契約モデルであり、SW登録や認証実装は含まない。
