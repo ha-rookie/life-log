@@ -20,7 +20,9 @@ describe("private PWA Owner integration boundary: local synthetic D1 and asset f
  },100000);
  afterAll(async()=>{await proxy?.dispose();},60000);
  it("keeps synthetic manifest/SW/icon private and refuses network POST before and after session revocation",async()=>{
-   const origin="https://pwa-fixture.invalid",paths=["/manifest.webmanifest","/share-sw.js","/icons/app-192.png","/icons/app-512.png","/index.html"];
+   // Direct in-process handler call only: the existing status API pins this origin.
+   // No network request or deployed environment is accessed.
+   const origin="https://life-log-uat.ha-rookie.workers.dev",paths=["/manifest.webmanifest","/share-sw.js","/icons/app-192.png","/icons/app-512.png","/index.html"];
    const called:string[]=[];
    const env:Env={DB:db as unknown as Env["DB"],PASSWORD_ONLY_UAT:"true",ASSETS:{fetch:async req=>{
      const path=new URL(req.url).pathname;called.push(path);
