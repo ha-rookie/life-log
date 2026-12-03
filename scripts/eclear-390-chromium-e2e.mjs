@@ -48,7 +48,13 @@ const roundSynthetic=x=>Math.round(x*100)/100;
 async function intercept(p){
  const url=new URL(p.request.url);
  if(a0Checking){
-   if(url.pathname.startsWith("/api/")&&!["GET","HEAD"].includes(p.request.method))a0Mutation++;
+   // PasskeySetup mounts again when entering the data page; status is a
+   // read-only POST (verified passkey-auth.ts status handler). Only the exact
+   // endpoint with an empty JSON object is exempt; all other POSTs fail.
+   if(url.pathname.startsWith("/api/")&&!["GET","HEAD"].includes(p.request.method)&&
+     !(url.pathname==="/api/auth/passkey/status"&&!url.search&&p.request.method==="POST"&&p.request.postData==="{}")){
+     a0Mutation++;console.error("A0 unexpected mutation",p.request.method,url.pathname);
+   }
    if((p.request.url+" "+(p.request.postData??"")).includes("screenshot_transcription")||
       (p.request.postData??"").includes("876543"))a0Leak++;
  }
