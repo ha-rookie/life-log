@@ -118,6 +118,47 @@ describe("A1 core: isolated synthetic D1, no remote configuration",()=>{
    expect(response.status).toBe(503);expect(injected).toBe(true);
    expect(await count("activity_daily")).toBe(1);expect(await count("step_image_receipts")).toBe(0);expect(await count("step_image_receipt_rows")).toBe(0);
  });
+ it("rejects stale review on existing source update or deletion and preserves the source",async()=>{
+   const c=candidate([{date:"2025-01-01",steps:42}]);
+   await add("2025-01-01",42);
+   const p=await preview(c);
+   await db.prepare("UPDATE activity_daily SET steps=43 WHERE owner_id='owner' AND local_day='2025-01-01'").run();
+   expect((await send(req("confirm",confirmation(p,c)))).status).toBe(409);
+   expect(await count("step_image_receipts")).toBe(0);
+   const c2=candidate([{date:"2025-01-01",steps:43}]),p2=await preview(c2);
+   await db.prepare("DELETE FROM activity_daily WHERE owner_id='owner' AND local_day='2025-01-01'").run();
+   expect((await send(req("confirm",confirmation(p2,c2)))).status).toBe(409);
+   expect(await count("activity_daily")).toBe(0);expect(await count("step_image_receipt_rows")).toBe(0);
+ });
+ it("revocation immediately before atomic batch rolls back the complete confirmation",async()=>{
+   const p=await preview();let revoked=false;
+   const wrapped:ImportDb={prepare:s=>db.prepare(s),batch:async ops=>{
+     if(ops.length>7&&!revoked){revoked=true;await db.prepare("DELETE FROM owner_passkey_sessions WHERE token_hash=?").bind(await digest(cookie)).run();}
+     return db.batch(ops);
+   }};
+   expect((await send(req("confirm",confirmation(p)),{},wrapped)).status).toBe(403);
+   expect(revoked).toBe(true);expect(await count("activity_daily")).toBe(0);
+   expect(await count("step_image_receipts")).toBe(0);expect(await count("step_image_asserts")).toBe(0);
+ });
+ it("rejects a corrupt durable receipt without retrying the write",async()=>{
+   const p=await preview();expect((await send(req("confirm",confirmation(p)))).status).toBe(200);
+   await db.prepare("UPDATE step_image_receipt_rows SET steps=17 WHERE owner_id='owner' AND local_day='2025-01-01'").run();
+   for(const request of [req("receipt",{operationId:p.operationId}),req("confirm",confirmation(p))]){
+     const res=await send(request);expect(res.status).toBe(503);expect(await res.json()).toEqual({error:"RECEIPT_UNVERIFIED"});
+   }
+   expect(await count("activity_daily")).toBe(2);expect(await count("step_image_receipts")).toBe(1);
+ });
+ it("bounds reviewed source rows and holds ambiguous legacy values without changing records",async()=>{
+   for(let i=0;i<13;i++)await add("2025-01-01",0,"fit:"+i);
+   const res=await send(req("preview",{candidate:candidate()}));
+   expect(res.status).toBe(503);expect(await count("step_image_receipts")).toBe(0);
+   expect(await count("activity_daily")).toBe(13);
+   await db.prepare("DELETE FROM activity_daily").run();
+   await add("2025-01-01",0,"fit");await add("2025-01-01",1,"manual:steps");
+   const p=await preview();expect(p.rows[0].decision).toBe("conflict");
+   expect((await send(req("confirm",confirmation(p)))).status).toBe(409);
+   expect(await count("activity_daily")).toBe(2);expect(await count("step_image_receipts")).toBe(0);
+ });
  it("mid-batch constraint failure rolls back all rows and audit",async()=>{
    const p=await preview();
    const wrapped:ImportDb={prepare:s=>db.prepare(s),batch:async ops=>{
