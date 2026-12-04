@@ -65,6 +65,7 @@ npx --no-install wrangler dev --env uat --local --ip 127.0.0.1 --port 8787 \
   --var ECLEAR_ENRICHMENT_LOCAL_ONLY:true \
   --var ECLEAR_ENRICHMENT_REVIEW_KEY:synthetic-local-hmac-never-deploy-0000000000000001 \
   --var IMPORT_LOCAL_ONLY:true \
+  --var MANUAL_ENTRY_LOCAL_ONLY:true \
   --var MANUAL_REMOTE_WRITE_ENABLED:false >"$tmp/worker.log" 2>&1 &
 worker_pid=$!
 ready=0

@@ -165,6 +165,37 @@ try{
   await wait(()=>contains("登録完了：追加 1件"),"real Worker existing normal import",24000);
   assert.equal(countRequests("/api/import/confirm"),1);
   assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false,"390px overflow");
+  await js("location.hash='record'");
+  await wait(()=>js("!!document.querySelector('[data-selected-day]')"),"calendar mounted");
+  const initial=await js("document.querySelector('[data-selected-day]').dataset.selectedDay");
+  const day=await js("new Date(Date.now()+9*3600000-60*86400000).toISOString().slice(0,10)");
+  const month=day.slice(0,7);
+  await wait(()=>js("!!document.querySelector('[data-record-day]')&&!document.querySelector('.record-calendar [role=status]')"),"month loaded");
+  const setInput=async(selector,value)=>js("(()=>{const x=document.querySelector("+JSON.stringify(selector)+");const proto=x.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(x,"+JSON.stringify(value)+");x.dispatchEvent(new Event(x.tagName==='SELECT'?'change':'input',{bubbles:true}));return true})()");
+  await setInput("#drink-clock-new","19:00");
+  await wait(()=>js("document.querySelector('#drink-clock-new').value==='19:00'"),"dirty input");
+  await js("window.__confirmCalls=0;window.confirm=()=>{window.__confirmCalls++;return false};[...document.querySelectorAll('.calendar-nav button')].find(b=>b.textContent==='前日').click()");
+  assert.equal(await js("document.querySelector('[data-selected-day]').dataset.selectedDay"),initial);
+  assert.equal(await js("window.__confirmCalls"),1);
+  assert.equal(await js("document.querySelector('#drink-clock-new').value"),"19:00");
+  await js("window.confirm=()=>{window.__confirmCalls++;return true}");
+  for(let i=0;i<4;i++){if(await js("!!document.querySelector('[data-record-day=\""+day+"\"]')"))break;await js("document.querySelector('[aria-label=前月]').click()");await sleep(150);}
+  assert(await js("!!document.querySelector('[data-record-day=\""+day+"\"]')"),"old day visible");
+  await js("document.querySelector('[data-record-day=\""+day+"\"]').click()");
+  await wait(()=>js("['#steps-day','#meal-day','#outing-day','#drink-day-new','#drink-history-to','#manual-history-to'].every(s=>document.querySelector(s)?.value==="+JSON.stringify(day)+")"),"old day propagated");
+  assert.equal(await js("document.querySelector('#drink-clock-new').value"),"");
+  await wait(()=>js("!document.querySelector('[aria-labelledby=meals-title] select').disabled"),"old month meal history loaded");
+  await setInput("[aria-labelledby=meals-title] select","home");
+  await click("食事区分を保存・訂正");
+  await wait(()=>js("(document.querySelector('[data-record-day=\""+day+"\"]')?.innerText??'').includes('記録あり')"),"calendar refreshed after save");
+  const monthData=await js("fetch('/api/mvp/record-month?month="+month+"').then(r=>r.json())");
+  assert.equal(monthData.days.find(d=>d.day===day).meals.lunch,"home");
+  await js("[...document.querySelectorAll('.calendar-nav button')].find(b=>b.textContent==='翌日').click()");
+  await wait(()=>js("document.querySelector('#meal-day').value!=="+JSON.stringify(day)),"move away");
+  await js("document.querySelector('[data-record-day=\""+day+"\"]').click()");
+  await wait(()=>js("document.querySelector('[aria-labelledby=meals-title] select').value==='home'"),"old meal read back");
+  assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false);
+  console.log("PASS RECORD_CALENDAR_INTEGRATION: real Owner/D1 month, dirty cancellation, prior month, save refresh and history readback");
   console.log(JSON.stringify({
     result:"PASS",realBrowser:true,realLocalWorker:true,realLocalD1:true,
     syntheticCredential:true,chromiumWidth:390,remoteD1:0,
