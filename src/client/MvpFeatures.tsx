@@ -181,8 +181,8 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard}:{onSaved:(
   const loadOutings=useCallback(async()=>{
     const seq=++outingSeq.current;setOutingLoaded("");const range=drinkHistoryRange(outingDay,jstDay());if(!range)return;
     try{const res=await jsonGet<{entries:Outing[]}>("/api/mvp/outings?"+new URLSearchParams(range));
-      if(seq===outingSeq.current){setOutings(res.entries);setOutingLoaded(outingDay);setOutingsError("");}
-    }catch(err){if(seq===outingSeq.current)setOutingsError(err instanceof Error?err.message:"飲みの場を取得できません。");}
+      if(seq===outingSeq.current){setOutings(res.entries);setOutingLoaded(outingDay);setOutingError("");}
+    }catch(err){if(seq===outingSeq.current)setOutingError(err instanceof Error?err.message:"飲みの場を取得できません。");}
   },[outingDay]);
   useEffect(()=>{if(mode==="record")void loadMeals();return()=>{mealSeq.current++;};},[loadMeals,mode]);
   useEffect(()=>{if(mode==="record")void loadOutings();return()=>{outingSeq.current++;};},[loadOutings,mode]);
