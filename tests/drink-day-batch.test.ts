@@ -5,6 +5,7 @@ import auth from "../migrations/0002_owner_auth.sql?raw";
 import passkey from "../migrations/0003_owner_passkey.sql?raw";
 import details from "../migrations/0004_drink_details.sql?raw";
 import batches from "../migrations/0008_drink_day_batches.sql?raw";
+import amendments from "../migrations/0009_drink_day_amendments.sql?raw";
 import {createHandler,type Env} from "../src/worker/index";
 import type {ImportDb,Statement} from "../src/worker/import";
 interface S extends Statement{bind(...v:unknown[]):S;run():Promise<unknown>}
@@ -14,9 +15,9 @@ const candidate=(rows:unknown[]=[{kind:"beer",cups:2,volumeMl:null,abvPct:null},
 describe("C2 local date-only supplement",()=>{
  let proxy:Awaited<ReturnType<typeof getPlatformProxy<{DB:DB}>>>,db:DB;
  const handler=createHandler(async()=>"owner");
- beforeAll(async()=>{proxy=await getPlatformProxy<{DB:DB}>({configPath:"wrangler.jsonc",remoteBindings:false,persist:false});db=proxy.env.DB;for(const sql of [initial,auth,passkey,details,batches])for(const s of sql.split("\n").filter(x=>!x.trimStart().startsWith("--")).join("\n").split(";").map(x=>x.trim()).filter(Boolean))await db.prepare(s).run();},100000);
+ beforeAll(async()=>{proxy=await getPlatformProxy<{DB:DB}>({configPath:"wrangler.jsonc",remoteBindings:false,persist:false});db=proxy.env.DB;for(const sql of [initial,auth,passkey,details,batches,amendments])for(const s of sql.split("\n").filter(x=>!x.trimStart().startsWith("--")).join("\n").split(";").map(x=>x.trim()).filter(Boolean))await db.prepare(s).run();},100000);
  afterAll(async()=>{await proxy?.dispose();},60000);
- beforeEach(async()=>{for(const t of ["drink_day_asserts","drink_day_batch_rows","drink_day_batches","drink_entries","lifestyle_days","owner_passkey_sessions","owner_sessions","owners"])await db.prepare("DELETE FROM "+t).run();await db.prepare("INSERT INTO owners VALUES('owner','2025-01-01'),('other','2025-01-01')").run();const h=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(raw))),x=>x.toString(16).padStart(2,"0")).join("");const n=Math.floor(Date.now()/1000);await db.prepare("INSERT INTO owner_sessions VALUES(?,?,?,?)").bind(h,"owner",n+600,n).run();await db.prepare("INSERT INTO owner_passkey_sessions VALUES(?)").bind(h).run();});
+ beforeEach(async()=>{for(const t of ["drink_day_asserts","drink_day_amendments","drink_day_batch_rows","drink_day_batches","drink_entries","lifestyle_days","owner_passkey_sessions","owner_sessions","owners"])await db.prepare("DELETE FROM "+t).run();await db.prepare("INSERT INTO owners VALUES('owner','2025-01-01'),('other','2025-01-01')").run();const h=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(raw))),x=>x.toString(16).padStart(2,"0")).join("");const n=Math.floor(Date.now()/1000);await db.prepare("INSERT INTO owner_sessions VALUES(?,?,?,?)").bind(h,"owner",n+600,n).run();await db.prepare("INSERT INTO owner_passkey_sessions VALUES(?)").bind(h).run();});
  const send=(action:string,data:unknown,options:Partial<Env>={},database:ImportDb=db,extra:Record<string,string>={})=>handler.fetch(new Request(origin+"/api/drink-day/"+action,{method:"POST",headers:{Origin:origin,"Sec-Fetch-Site":"same-origin","Content-Type":"application/json","X-Life-Log-Intent":"drink-day-v1",Cookie:"__Host-life_log_session="+raw,...extra},body:JSON.stringify(data)}),{DB:database as unknown as Env["DB"],PASSWORD_ONLY_UAT:"true",DRINK_DAY_LOCAL_ONLY:"true",DRINK_DAY_REVIEW_KEY:key,ASSETS:{fetch:async()=>new Response("private")},...options});
  const count=async(t:string)=>(await db.prepare("SELECT count(*) n FROM "+t).first<{n:number}>())?.n;
  async function preview(c=candidate()){const res=await send("preview",{candidate:c});expect(res.status).toBe(200);return await res.json() as {operationId:string;reviewToken:string;evidence:{conflict:boolean;revision:number}};}
@@ -38,6 +39,17 @@ describe("C2 local date-only supplement",()=>{
  const a=await preview(),b=await preview();expect((await send("confirm",confirm(a))).status).toBe(200);expect((await send("confirm",confirm(b))).status).toBe(409);
  const c=await preview();expect(c.evidence.revision).toBe(1);expect((await send("confirm",confirm(c))).status).toBe(200);expect(await count("drink_day_batches")).toBe(2);
  await db.prepare("UPDATE drink_day_batch_rows SET cups=4 WHERE operation_id=? AND kind='beer'").bind(a.operationId).run();expect((await send("receipt",{operationId:a.operationId})).status).toBe(503);expect((await send("confirm",confirm(a))).status).toBe(503);expect(await count("drink_day_batches")).toBe(2);
+ });
+ it("amends immutable original, rejects stale/forged and replays durable receipt",async()=>{
+ const p=await preview();expect((await send("confirm",confirm(p))).status).toBe(200);
+ const amend=(action:string,data:unknown)=>handler.fetch(new Request(origin+"/api/drink-day-amend/"+action,{method:"POST",headers:{Origin:origin,"Sec-Fetch-Site":"same-origin","Content-Type":"application/json","X-Life-Log-Intent":"drink-day-amend-v1",Cookie:"__Host-life_log_session="+raw},body:JSON.stringify(data)}),{DB:db as unknown as Env["DB"],PASSWORD_ONLY_UAT:"true",DRINK_DAY_LOCAL_ONLY:"true",DRINK_DAY_REVIEW_KEY:key,ASSETS:{fetch:async()=>new Response("private")}});
+ const c={targetId:p.operationId,day,expectedRevision:0,action:"replace",reason:"synthetic correction",replacement:{state:"drank",rows:[{kind:"beer",cups:4,volumeMl:null,abvPct:null}]},coverage:null};
+ const pr=await amend("preview",{candidate:c});expect(pr.status).toBe(200);const a=await pr.json() as {operationId:string;reviewToken:string};
+ const body={candidate:c,operationId:a.operationId,reviewToken:a.reviewToken,confirmed:true};expect((await amend("confirm",{...body,confirmed:false})).status).toBe(400);const res=await amend("confirm",body);expect(res.status).toBe(200);const saved=await res.json();expect(await (await amend("confirm",body)).json()).toEqual(saved);expect(await (await amend("receipt",{operationId:a.operationId})).json()).toEqual(saved);
+ expect((await amend("preview",{candidate:c})).status).toBe(409);expect(await count("drink_day_amendments")).toBe(1);expect(await count("drink_day_batches")).toBe(1);expect(await db.prepare("SELECT cups FROM drink_day_batch_rows WHERE kind='beer'").first()).toEqual({cups:2});
+ const inspect=await amend("inspect",{day});expect(await inspect.json()).toMatchObject({targets:[{revision:1,current:{rows:[{kind:"beer",cups:4}],active:true}}]});
+ const retract={...c,expectedRevision:1,action:"retract",replacement:null};const rr=await amend("preview",{candidate:retract});expect(rr.status).toBe(200);const rp=await rr.json() as {operationId:string;reviewToken:string};expect((await amend("confirm",{candidate:retract,operationId:rp.operationId,reviewToken:rp.reviewToken,confirmed:true})).status).toBe(200);expect(await count("drink_day_amendments")).toBe(2);expect(await count("drink_day_asserts")).toBe(0);
+ expect((await preview()).evidence.conflict).toBe(true);
  });
  it("explicit none is distinct and prevents later conflicting alcohol",async()=>{const c=candidate([],"none"),p=await preview(c);expect((await send("confirm",confirm(p,c))).status).toBe(200);expect(await count("drink_day_batch_rows")).toBe(0);expect((await preview()).evidence.conflict).toBe(true);});
 });

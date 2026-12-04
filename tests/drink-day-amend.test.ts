@@ -1,0 +1,5 @@
+import {describe,it,expect} from "vitest";
+import {initialEffective,replayEvents,sourceFingerprint} from "../src/worker/drink-day-amend";
+import type {DateBatch} from "../src/shared/drink-day-evidence";
+const b:DateBatch={operationId:"11111111-1111-4111-8111-111111111111",day:"2025-01-02",revision:1,state:"drank",recordedAt:"2025-01-03T00:00:00Z",rows:[{kind:"beer",cups:2,volumeMl:null,abvPct:null}]};
+describe("amendment primitives",()=>{it("retains original and fails closed on altered event",async()=>{expect(await replayEvents(b,[])).toEqual({current:initialEffective(b),revision:0});expect(b.rows[0].cups).toBe(2);await expect(replayEvents(b,[{} as never])).rejects.toThrow();});it("fingerprint changes on source changes",async()=>{expect(await sourceFingerprint({timed:"[]",daily:"[]"})).not.toBe(await sourceFingerprint({timed:"[]",daily:"[[1]]"}));});});
