@@ -307,6 +307,16 @@ try{
   const amend=async(action,rev,replacement,coverage)=>{const candidate={targetId:reg.operationId,day:recent,expectedRevision:rev,action,reason:"synthetic acceptance",replacement,coverage};const a=await call("/api/drink-day-amend/preview",{candidate},"drink-day-amend-v1");return call("/api/drink-day-amend/confirm",{candidate,operationId:a.operationId,reviewToken:a.reviewToken,confirmed:true},"drink-day-amend-v1");};
   await amend("coverage",0,null,"additional");
   assert.equal((await monthView()).cups,5);assert.equal((await metric()).dateOnlyConflict,false);assert.equal((await metric()).alcoholG,null);
+  // Actual source change after a coverage decision; previously reviewed decision must expire.
+  const staleCandidate={targetId:reg.operationId,day:recent,expectedRevision:1,action:"coverage",reason:"synthetic stale review",replacement:null,coverage:"included"};
+  const stale=await call("/api/drink-day-amend/preview",{candidate:staleCandidate},"drink-day-amend-v1");
+  await call("/api/mvp/drinks",{key:"dcb58bad-72a5-4316-91d7-43ea267815af",kind:"non_alcohol",observedAt:recent+"T21:00:00+09:00",cups:1},"manual-write-v1");
+  assert.equal((await monthView()).state,"conflict");assert.equal((await metric()).dateOnlyConflict,true);
+  const changed=await get("/api/mvp/drinks?from="+recent+"&to="+recent);
+  assert.equal(changed.dateOnly[0].projection.sourceChanged,true);assert.equal(changed.dateOnly[0].projection.coverage,"unresolved");
+  const staleBody={candidate:staleCandidate,operationId:stale.operationId,reviewToken:stale.reviewToken,confirmed:true};
+  assert.equal(await js("fetch('/api/drink-day-amend/confirm',{method:'POST',headers:{'Content-Type':'application/json','X-Life-Log-Intent':'drink-day-amend-v1'},body:"+JSON.stringify(JSON.stringify(staleBody))+"}).then(r=>r.status)"),409);
+  console.log("PASS C2_SOURCE_CHANGE: actual timed source invalidates coverage and pending review");
   await amend("replace",1,{state:"drank",rows:[{kind:"beer",cups:4,volumeMl:350,abvPct:5}]},null);
   assert.equal((await monthView()).state,"conflict");
   await amend("coverage",2,null,"included");

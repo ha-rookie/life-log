@@ -115,7 +115,7 @@ npx --no-install wrangler d1 execute DB --env uat --local --persist-to "$state" 
 node --input-type=module - "$tmp/c2-results.json" <<'NODE'
 import {readFileSync} from "node:fs";
 const x=JSON.parse(readFileSync(process.argv[2],"utf8"))[0]?.results?.[0];
-if(x?.batches!==2||x?.items!==3||x?.unknowns!==1||x?.guards!==0||x?.originals!==1||x?.timed!==1||x?.amendments!==4)throw Error("C2 SQL readback mismatch");
+if(x?.batches!==2||x?.items!==3||x?.unknowns!==1||x?.guards!==0||x?.originals!==1||x?.timed!==2||x?.amendments!==4)throw Error("C2 SQL readback mismatch");
 console.log("PASS C2_D1_READBACK: two batches, three kind rows, one unknown, four amendments, original timed record preserved");
 NODE
 echo "PASS: real browser -> real Worker -> synthetic local D1, virtual WebAuthn; remote accesses: 0"
