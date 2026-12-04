@@ -304,7 +304,29 @@ try{
   assert.equal((await metric()).dateOnlyConflict,true);assert.equal((await metric()).alcoholG,null);
   const monthView=async()=>{const v=await get("/api/mvp/record-month?month="+recent.slice(0,7));return v.days.find(d=>d.day===recent).drinks;};
   assert.equal((await monthView()).state,"conflict");
-  const amend=async(action,rev,replacement,coverage)=>{const candidate={targetId:reg.operationId,day:recent,expectedRevision:rev,action,reason:"synthetic acceptance",replacement,coverage};const a=await call("/api/drink-day-amend/preview",{candidate},"drink-day-amend-v1");return call("/api/drink-day-amend/confirm",{candidate,operationId:a.operationId,reviewToken:a.reviewToken,confirmed:true},"drink-day-amend-v1");};
+  await js("[...document.querySelectorAll('.calendar-nav button')].find(b=>b.textContent==='今月').click()");
+  await wait(()=>js("!!document.querySelector('[data-record-day=\""+recent+"\"]')"),"recent calendar day");
+  await js("document.querySelector('[data-record-day=\""+recent+"\"]').click()");
+  const amendPanel="document.querySelector('[aria-labelledby=drink-day-amend-title]')";
+  const amend=async(action,rev,replacement,coverage)=>{
+    await wait(()=>js("!!"+amendPanel+"?.querySelector('option[value=\""+reg.operationId+"\"]')"),"amendment target loaded");
+    await setInput("[aria-label='変更対象']",reg.operationId);
+    await setInput("[aria-label='変更内容']",action);
+    if(action==="coverage")await setInput("[aria-label='重複判定']",coverage);
+    if(action==="replace")await setInput("[aria-label='ビールの訂正杯数']",String(replacement.rows[0].cups));
+    await setInput("[aria-label='変更理由']","synthetic UI acceptance "+rev);
+    const count=countRequests("/api/drink-day-amend/confirm");
+    await click("変更内容を照合");
+    await wait(()=>contains("変更前："),"amendment preview");
+    assert.equal(countRequests("/api/drink-day-amend/confirm"),count);
+    assert.equal(await js("[..."+amendPanel+".querySelectorAll('button')].find(b=>b.textContent==='変更を確定する').disabled"),true);
+    await js("[..."+amendPanel+".querySelectorAll('label')].find(x=>x.innerText.includes('変更前後を確認しました')).querySelector('input').click()");
+    await click("変更を確定する");
+    await wait(()=>contains("変更を確定しました。原本は保持されています。"),"amendment UI confirmed");
+    assert.equal(countRequests("/api/drink-day-amend/confirm"),count+1);
+    await click("変更結果を照会");
+    await wait(()=>contains("変更結果を確認しました。"),"amendment receipt UI");
+  };
   await amend("coverage",0,null,"additional");
   assert.equal((await monthView()).cups,5);assert.equal((await metric()).dateOnlyConflict,false);assert.equal((await metric()).alcoholG,null);
   // Actual source change after a coverage decision; previously reviewed decision must expire.
@@ -316,6 +338,8 @@ try{
   assert.equal(changed.dateOnly[0].projection.sourceChanged,true);assert.equal(changed.dateOnly[0].projection.coverage,"unresolved");
   const staleBody={candidate:staleCandidate,operationId:stale.operationId,reviewToken:stale.reviewToken,confirmed:true};
   assert.equal(await js("fetch('/api/drink-day-amend/confirm',{method:'POST',headers:{'Content-Type':'application/json','X-Life-Log-Intent':'drink-day-amend-v1'},body:"+JSON.stringify(JSON.stringify(staleBody))+"}).then(r=>r.status)"),409);
+  await click("履歴・出典を再取得");
+  await wait(()=>contains("出典変更・再確認必要"),"changed source visible in amendment UI");
   console.log("PASS C2_SOURCE_CHANGE: actual timed source invalidates coverage and pending review");
   await amend("replace",1,{state:"drank",rows:[{kind:"beer",cups:4,volumeMl:350,abvPct:5}]},null);
   assert.equal((await monthView()).state,"conflict");
@@ -328,6 +352,7 @@ try{
   const output=await js("fetch('/api/mvp/export?from="+recent+"&to="+recent+"').then(r=>r.text())");assert(output.includes('"drink_day_effective_state","'+recent+'","retracted"'));assert(output.includes('"drink_day_cups","'+recent+'","2"'));assert(output.includes('"drink_day_amendment"'));
   const combined=await metric();assert.equal(combined.steps,0);assert.equal(combined.stepsSource,"screenshot:steps");assert.equal(combined.dateOnlyKnownCups,0);
   const sameMonth=await get("/api/mvp/record-month?month="+recent.slice(0,7));assert.equal(sameMonth.days.find(d=>d.day===recent).steps.value,0);assert.equal(sameMonth.days.find(d=>d.day===recent).steps.source,"screenshot:steps");
+  console.log("PASS C2_AMENDMENT_UI: selected date, target, coverage, replacement, cancellation, explicit confirmation and receipt");
   console.log("PASS STEP_C2_SAME_DAY: screenshot zero and amended drinking evidence coexist");
   console.log("PASS C2_AMENDMENT_RECENT_E2E: real registration, CSV import conflict, additional, correction invalidation, included, retraction, metrics and original audit");
   console.log("PASS C2_CONSUMERS_BROWSER: month/history/compare/CSV day precision and unknown");
