@@ -11,6 +11,8 @@ import { handleWeightTrend, type TrendDb } from "./weight-trend";
 import { handleStepsTrend, type StepsTrendDb } from "./steps-trend";
 import { handleManualEntry, type ManualDb } from "./manual-entry";
 import { handleMvpFeatures, type MvpDb } from "./mvp-features";
+import {handleRecordMonth,type MonthDb} from "./record-month";
+import {handleDrinkDayBatch} from "./drink-day-batch";
 
 export interface Env extends AccessEnv {
   DB: Database;
@@ -19,6 +21,8 @@ export interface Env extends AccessEnv {
   AUTH_RATE_LIMITER?: { limit(input: { key: string }): Promise<{ success: boolean }> };
   // Opt-in must be set only in a trusted loopback-local runtime, never deployed.
   IMPORT_LOCAL_ONLY?: string;
+  DRINK_DAY_LOCAL_ONLY?: string;
+  DRINK_DAY_REVIEW_KEY?: string;
   // v2 enrichment is an independent local-only feature; never set on UAT/Production.
   ECLEAR_ENRICHMENT_LOCAL_ONLY?: string;
   ECLEAR_ENRICHMENT_REVIEW_KEY?: string;
@@ -73,6 +77,8 @@ export function createHandler(authorize: Authorizer = verifyOwner) {
       if (path.startsWith("/api/")) {
         if (path === "/api/weight/trend") return handleWeightTrend(request, env.DB as unknown as TrendDb, ownerId);
         if (path === "/api/steps/trend") return handleStepsTrend(request,env.DB as unknown as StepsTrendDb,ownerId);
+        if (path === "/api/mvp/record-month") return handleRecordMonth(request,env.DB as unknown as MonthDb,ownerId);
+        if(path.startsWith("/api/drink-day/")){if(!ownerSession)return Response.json({error:"PASSKEY_REQUIRED"},{status:403,headers:privateHeaders});return handleDrinkDayBatch(request,env.DB as unknown as ImportDb,ownerId,{enabled:env.DRINK_DAY_LOCAL_ONLY,reviewKey:env.DRINK_DAY_REVIEW_KEY});}
         if (path.startsWith("/api/mvp/")) return handleMvpFeatures(request,env.DB as unknown as MvpDb,ownerId,{
           local:env.MANUAL_ENTRY_LOCAL_ONLY,
           remote:{
