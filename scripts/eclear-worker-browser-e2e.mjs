@@ -196,6 +196,30 @@ try{
   await wait(()=>js("document.querySelector('[aria-labelledby=meals-title] select').value==='home'"),"old meal read back");
   assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false);
   console.log("PASS RECORD_CALENDAR_INTEGRATION: real Owner/D1 month, dirty cancellation, prior month, save refresh and history readback");
+  // Use a fixed historical date carrying an existing precise observation.
+  const c2day="2025-01-02";
+  for(let i=0;i<48;i++){if(await js("!!document.querySelector('[data-record-day=\""+c2day+"\"]')"))break;await js("document.querySelector('[aria-label=前月]').click()");await sleep(110);}
+  await js("document.querySelector('[data-record-day=\""+c2day+"\"]').click()");
+  await wait(()=>contains(c2day+" ／ 実際の時刻が不明"),"C2 selected day");
+  const panel="document.querySelector('[aria-labelledby=drink-day-title]')";
+  await js(panel+".querySelector('[aria-label=ビールを増やす]').click()");
+  await js(panel+".querySelector('[aria-label=ビールを増やす]').click()");
+  await js(panel+".querySelector('div.calendar-nav').querySelector('input[type=checkbox]').click()");
+  await js("[..."+panel+".querySelectorAll('label')].find(x=>x.innerText.includes('既存記録に含まれない')).querySelector('input').click()");
+  await click("既存飲酒履歴と照合");
+  await wait(()=>contains("時刻付き：3杯"),"existing timed cups");
+  assert.equal(countRequests("/api/drink-day/confirm"),0);
+  await js("[..."+panel+".querySelectorAll('label')].find(x=>x.innerText.includes('照合結果を確認しました')).querySelector('input').click()");
+  const op=await js("[..."+panel+".querySelectorAll('label')].find(x=>x.innerText.includes('操作ID')).querySelector('input').value");
+  await click("まとめて確定する");
+  await wait(()=>contains("日付のみの記録を確定しました"),"C2 durable confirm");
+  assert.equal(countRequests("/api/drink-day/confirm"),1);
+  await click("まとめ入力の結果を照会");
+  await wait(()=>js("!"+panel+".querySelector('button[aria-label=ビールを増やす]').disabled===false"),"receipt state");
+  const result=await js("fetch('/api/drink-day/receipt',{method:'POST',headers:{'Content-Type':'application/json','X-Life-Log-Intent':'drink-day-v1'},body:JSON.stringify({operationId:"+JSON.stringify(op)+"})}).then(r=>r.json())");
+  assert.equal(result.day,c2day);assert.equal(result.state,"drank");assert.deepEqual(result.rows.map(x=>[x.kind,x.cups]),[["beer",2],["highball",null]]);
+  assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false);
+  console.log("PASS C2_BROWSER_INTEGRATION: calendar, two kinds, existing history, explicit confirm and durable receipt");
   console.log(JSON.stringify({
     result:"PASS",realBrowser:true,realLocalWorker:true,realLocalD1:true,
     syntheticCredential:true,chromiumWidth:390,remoteD1:0,
