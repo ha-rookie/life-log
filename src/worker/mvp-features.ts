@@ -1,4 +1,4 @@
-import {loadEffectiveBatches} from "./drink-day-effective";
+import {readC2Snapshot} from "./drink-day-effective";
 import {groupDateBatches,resolveDateEvidence} from "../shared/drink-day-evidence";
 import { handleLagAnalysis } from "./lag-analysis";
 import { handleAnalysisMetrics } from "./analysis-metrics";
@@ -70,22 +70,24 @@ const weightRank=(s:string):number=>
   isEclearWeightSource(s)?0:s.startsWith("manual:")?1:2;
 async function comparePeriod(db:MvpDb,owner:string,p:{from:string;to:string;days:number},c2=false){
   const [fromSec,toSec]=dateBounds(p);
-  const weights=await db.prepare("SELECT id,measured_at,weight_kg,source_id,anomaly_flag FROM body_measurements "+
+  const statements=[db.prepare("SELECT id,measured_at,weight_kg,source_id,anomaly_flag FROM body_measurements "+
     "WHERE owner_id=? AND unixepoch(measured_at)>=? AND unixepoch(measured_at)<? "+
     "ORDER BY unixepoch(measured_at),id LIMIT 10001")
-    .bind(owner,fromSec,toSec).all<W>();
-  const steps=await db.prepare("SELECT local_day,steps,source_id FROM activity_daily "+
+    .bind(owner,fromSec,toSec),
+  db.prepare("SELECT local_day,steps,source_id FROM activity_daily "+
     "WHERE owner_id=? AND local_day>=? AND local_day<=? ORDER BY local_day,source_id LIMIT 10001")
-    .bind(owner,p.from,p.to).all<S>();
-  const lifestyles=await db.prepare("SELECT local_day,drinking_presence,drink_cups,lunch_kind,dinner_kind,late_meal,source_id FROM lifestyle_days "+
+    .bind(owner,p.from,p.to),
+  db.prepare("SELECT local_day,drinking_presence,drink_cups,lunch_kind,dinner_kind,late_meal,source_id FROM lifestyle_days "+
     "WHERE owner_id=? AND local_day>=? AND local_day<=? ORDER BY local_day,source_id LIMIT 10001")
-    .bind(owner,p.from,p.to).all<L>();
-  const drinks=await db.prepare("SELECT id,observed_at,drink_kind,source_id,alcohol,cups,volume_ml,abv_pct,drink_variant,size_label,source_row_key FROM drink_entries "+
+    .bind(owner,p.from,p.to),
+  db.prepare("SELECT id,observed_at,drink_kind,source_id,alcohol,cups,volume_ml,abv_pct,drink_variant,size_label,source_row_key FROM drink_entries "+
     "WHERE owner_id=? AND unixepoch(observed_at)>=? AND unixepoch(observed_at)<? LIMIT 10001")
-    .bind(owner,fromSec,toSec).all<D>();
-  const visitRows=await db.prepare("SELECT local_day,category FROM outings "+
+    .bind(owner,fromSec,toSec),
+  db.prepare("SELECT local_day,category FROM outings "+
     "WHERE owner_id=? AND local_day>=? AND local_day<=? LIMIT 10001")
-    .bind(owner,p.from,p.to).all<{local_day:string;category:string}>();
+    .bind(owner,p.from,p.to),];
+  const snapshot=c2?await readC2Snapshot(db,owner,p.from,p.to,statements):null;
+  const [weights,steps,lifestyles,drinks,visitRows]=(snapshot?snapshot.extra:await Promise.all(statements.map(s=>s.all()))) as [{results:W[]},{results:S[]},{results:L[]},{results:D[]},{results:{local_day:string;category:string}[]}];
   if([weights,steps,lifestyles,drinks,visitRows].some(x=>x.results.length>10000))throw Error("TOO_MANY");
   const measures=new Map<string,W>();
   for(const w of weights.results){
@@ -129,7 +131,7 @@ async function comparePeriod(db:MvpDb,owner:string,p:{from:string;to:string;days
   }
   // Do not impute drinking=0 for unobserved days or convert past 'drank' to one cup.
   const known=[...ls.values()].filter(l=>l.drinking_presence!==null);
-  const dateBatches=c2?await loadEffectiveBatches(db,owner,p.from,p.to):[];
+  const dateBatches=snapshot?.dateOnly??[];
   const dayStates=new Map(known.map(x=>[x.local_day,x.drinking_presence]));
   const overlays=[...groupDateBatches(dateBatches)].map(([day,batches])=>{const e=resolveDateEvidence(batches,drinks.results.filter(x=>x.alcohol===1&&jstDate(x.observed_at)===day).reduce((n,x)=>n+x.cups,0),lifestyles.results.filter(x=>x.local_day===day));if(e.conflict)dayStates.delete(day);else if(e.yes)dayStates.set(day,1);else if(e.none)dayStates.set(day,0);return e;});
   const safe=overlays.filter(e=>!e.conflict),sum=(f:(e:typeof overlays[number])=>number)=>safe.reduce((n,e)=>n+f(e),0);
@@ -234,18 +236,20 @@ async function listDrinks(req:Request,db:MvpDb,owner:string,c2=false){
     q.get("to")??today(),60);
   if(!p)return fail("RANGE",400);
   const [a,b]=dateBounds(p);
-  const rows=await db.prepare("SELECT source_row_key AS key,observed_at AS observedAt,"+
+  const statement= db.prepare("SELECT source_row_key AS key,observed_at AS observedAt,"+
     " drink_kind AS storedKind,drink_variant AS variant,source_id AS sourceId,"+
     " alcohol,cups,volume_ml AS volumeMl,abv_pct AS abvPct,size_label AS size"+
     " FROM drink_entries WHERE owner_id=? AND source_id IN ("+manualSourcesSql+")"+
     " AND unixepoch(observed_at)>=? AND unixepoch(observed_at)<?"+
     " ORDER BY unixepoch(observed_at) DESC,id DESC LIMIT 501"
-  ).bind(owner,...manualDrinkSources,a,b).all<{
+  ).bind(owner,...manualDrinkSources,a,b);
+  const snapshot=c2?await readC2Snapshot(db,owner,p.from,p.to,[statement]):null;
+  const rows=(snapshot?snapshot.extra[0]:await statement.all()) as {results:Array<{
     key:string;observedAt:string;storedKind:StoredDrinkKind;variant:string|null;sourceId:string;
     alcohol:number;cups:number;volumeMl:number|null;abvPct:number|null;size:DrinkSize|null
-  }>();
+  }>};
   if(rows.results.length>500)return fail("TOO_MANY",422);
-  return json({from:p.from,to:p.to,...(c2?{dateOnly:await loadEffectiveBatches(db,owner,p.from,p.to)}:{}),entries:rows.results.map(row=>({
+  return json({from:p.from,to:p.to,...(snapshot?{dateOnly:snapshot.dateOnly}:{}),entries:rows.results.map(row=>({
     key:row.key,observedAt:row.observedAt,
     kind:publicDrinkKind(row.storedKind,row.variant,row.sourceId),
     alcohol:row.alcohol,cups:row.cups,volumeMl:row.volumeMl,abvPct:row.abvPct,size:row.size
@@ -571,24 +575,25 @@ async function exportCsv(req:Request,db:MvpDb,owner:string,c2=false):Promise<Res
   if(!p)return fail("RANGE",400);
   const [a,b]=dateBounds(p);
   const parts:unknown[][]=[["record_type","observed_at_or_day","value","unit","source","detail","value_state"]];
-  const w=await db.prepare("SELECT measured_at,weight_kg,source_id,source_kind FROM body_measurements "+
-    "WHERE owner_id=? AND unixepoch(measured_at)>=? AND unixepoch(measured_at)<? LIMIT 10001").bind(owner,a,b)
-    .all<{measured_at:string;weight_kg:number|null;source_id:string;source_kind:string}>();
+  const statements=[db.prepare("SELECT measured_at,weight_kg,source_id,source_kind FROM body_measurements "+
+    "WHERE owner_id=? AND unixepoch(measured_at)>=? AND unixepoch(measured_at)<? LIMIT 10001").bind(owner,a,b),
+db.prepare("SELECT local_day,steps,source_id FROM activity_daily "+
+    "WHERE owner_id=? AND local_day>=? AND local_day<=? LIMIT 10001").bind(owner,p.from,p.to),
+db.prepare("SELECT local_day,drinking_presence,drink_cups,lunch_kind,dinner_kind,late_meal,steps,source_id "+
+    "FROM lifestyle_days WHERE owner_id=? AND local_day>=? AND local_day<=? LIMIT 10001").bind(owner,p.from,p.to),
+db.prepare(
+    "SELECT observed_at,drink_kind,drink_variant,size_label,alcohol,cups,volume_ml,abv_pct,source_id FROM drink_entries "+
+    "WHERE owner_id=? AND unixepoch(observed_at)>=? AND unixepoch(observed_at)<? LIMIT 10001"
+  ).bind(owner,a,b),
+db.prepare("SELECT local_day,category,source_id FROM outings "+
+    "WHERE owner_id=? AND local_day>=? AND local_day<=? LIMIT 10001").bind(owner,p.from,p.to)];
+  const snapshot=c2?await readC2Snapshot(db,owner,p.from,p.to,statements):null;
+  const [w,steps,lifestyle,drinks,outings]=(snapshot?snapshot.extra:await Promise.all(statements.map(s=>s.all()))) as [{results:Array<{measured_at:string;weight_kg:number|null;source_id:string;source_kind:string}>},{results:Array<{local_day:string;steps:number|null;source_id:string}>},{results:Array<{local_day:string;drinking_presence:number|null;drink_cups:number|null;lunch_kind:string|null;dinner_kind:string|null;late_meal:number|null;steps:number|null;source_id:string}>},{results:Array<D&{source_id:string}>},{results:Array<{local_day:string;category:string;source_id:string}>}];
   for(const x of w.results)parts.push(["weight",x.measured_at,x.weight_kg,"kg",x.source_id,x.source_kind]);
-  const steps=await db.prepare("SELECT local_day,steps,source_id FROM activity_daily "+
-    "WHERE owner_id=? AND local_day>=? AND local_day<=? LIMIT 10001").bind(owner,p.from,p.to)
-    .all<{local_day:string;steps:number|null;source_id:string}>();
   for(const x of steps.results)parts.push(["steps",x.local_day,x.steps,"steps",x.source_id,"activity"]);
-  const lifestyle=await db.prepare("SELECT local_day,drinking_presence,drink_cups,lunch_kind,dinner_kind,late_meal,steps,source_id "+
-    "FROM lifestyle_days WHERE owner_id=? AND local_day>=? AND local_day<=? LIMIT 10001").bind(owner,p.from,p.to)
-    .all<{local_day:string;drinking_presence:number|null;drink_cups:number|null;lunch_kind:string|null;dinner_kind:string|null;late_meal:number|null;steps:number|null;source_id:string}>();
   for(const x of lifestyle.results)for(const [key,value] of Object.entries(x)){
     if(!["local_day","source_id"].includes(key))parts.push([key,x.local_day,value,"",x.source_id,"lifestyle"]);
   }
-  const drinks=await db.prepare(
-    "SELECT observed_at,drink_kind,drink_variant,size_label,alcohol,cups,volume_ml,abv_pct,source_id FROM drink_entries "+
-    "WHERE owner_id=? AND unixepoch(observed_at)>=? AND unixepoch(observed_at)<? LIMIT 10001"
-  ).bind(owner,a,b).all<D&{source_id:string}>();
   for(const x of drinks.results){
     const label=publicDrinkKind(x.drink_kind,x.drink_variant,x.source_id);
     const assessment=assessDrinkAlcohol({
@@ -606,7 +611,7 @@ async function exportCsv(req:Request,db:MvpDb,owner:string,c2=false):Promise<Res
     parts.push(["drink_alcohol_basis",x.observed_at,assessment.basis,"basis",x.source_id,label]);
     parts.push(["drink_estimate_rule",x.observed_at,assessment.ruleVersion,"version",x.source_id,label]);
   }
-  if(c2)for(const b of await loadEffectiveBatches(db,owner,p.from,p.to)){
+  if(snapshot)for(const b of snapshot.dateOnly){
     const original=b.projection?.original??b;
     parts.push(["drink_day_state",b.day,original.state,"day_precision","manual:drink-day",b.operationId]);
     if(b.projection){parts.push(["drink_day_effective_state",b.day,b.projection.active?b.state:"retracted","day_precision","manual:drink-day",b.operationId],["drink_day_coverage",b.day,b.projection.coverage,"decision","manual:drink-day",b.operationId]);
@@ -615,9 +620,6 @@ async function exportCsv(req:Request,db:MvpDb,owner:string,c2=false):Promise<Res
     }
     for(const x of original.rows){const detail=b.operationId+":"+x.kind;parts.push(["drink_day_cups",b.day,x.cups,"ordered_cups","manual:drink-day",detail],["drink_day_volume",b.day,x.volumeMl,"ml","manual:drink-day",detail],["drink_day_abv",b.day,x.abvPct,"percent","manual:drink-day",detail]);}
   }
-  const outings=await db.prepare("SELECT local_day,category,source_id FROM outings "+
-    "WHERE owner_id=? AND local_day>=? AND local_day<=? LIMIT 10001").bind(owner,p.from,p.to)
-    .all<{local_day:string;category:string;source_id:string}>();
   for(const x of outings.results)parts.push(["outing",x.local_day,1,"visit",x.source_id,x.category]);
   if([w,steps,lifestyle,drinks,outings].some(x=>x.results.length>10000))return fail("TOO_MANY",422);
   // Keep the original six columns stable. The seventh disambiguates NULL from an
