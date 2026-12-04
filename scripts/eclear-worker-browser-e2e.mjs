@@ -316,6 +316,9 @@ try{
   assert.equal((await monthView()).cups,3);assert.equal((await metric()).dateOnlyKnownCups,0);
   const last=await get("/api/mvp/drinks?from="+recent+"&to="+recent);assert.equal(last.dateOnly[0].projection.active,false);assert.equal(last.dateOnly[0].projection.events.length,4);
   const output=await js("fetch('/api/mvp/export?from="+recent+"&to="+recent+"').then(r=>r.text())");assert(output.includes('"drink_day_effective_state","'+recent+'","retracted"'));assert(output.includes('"drink_day_cups","'+recent+'","2"'));assert(output.includes('"drink_day_amendment"'));
+  const combined=await metric();assert.equal(combined.steps,0);assert.equal(combined.stepsSource,"screenshot:steps");assert.equal(combined.dateOnlyKnownCups,0);
+  const sameMonth=await get("/api/mvp/record-month?month="+recent.slice(0,7));assert.equal(sameMonth.days.find(d=>d.day===recent).steps.value,0);assert.equal(sameMonth.days.find(d=>d.day===recent).steps.source,"screenshot:steps");
+  console.log("PASS STEP_C2_SAME_DAY: screenshot zero and amended drinking evidence coexist");
   console.log("PASS C2_AMENDMENT_RECENT_E2E: real registration, CSV import conflict, additional, correction invalidation, included, retraction, metrics and original audit");
   console.log("PASS C2_CONSUMERS_BROWSER: month/history/compare/CSV day precision and unknown");
   console.log("PASS C2_BROWSER_INTEGRATION: calendar, two kinds, existing history, explicit confirm and durable receipt");
