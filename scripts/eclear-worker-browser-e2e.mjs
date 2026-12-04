@@ -12,7 +12,7 @@ const [cookieFile,eclearFile,conflictFile,normalFile]=process.argv.slice(2);
 assert(cookieFile&&eclearFile&&conflictFile&&normalFile,"synthetic fixture paths required");
 const origin="https://localhost:8787";
 const dir=await mkdtemp(join(tmpdir(),"lifelog-virtual-passkey-"));
-let chrome,ws,id=0;
+let chrome,ws,id=0,chromeExit=null,chromeError=null,chromeStderr="";
 const pending=new Map(),requests=[];
 function cmd(method,params={}){
   return new Promise((resolve,reject)=>{
@@ -71,14 +71,18 @@ try{
     "--disable-background-networking","--no-first-run","--no-default-browser-check",
     "--no-proxy-server","--ignore-certificate-errors","--remote-debugging-port=0",
     "--user-data-dir="+join(dir,"chrome"),"about:blank"
-  ],{stdio:"ignore"});
+  ],{stdio:["ignore","ignore","pipe"]});
+  chrome.on("error",e=>{chromeError=e.message;});
+  chrome.on("exit",(code,signal)=>{chromeExit={code,signal};});
+  chrome.stderr.on("data",chunk=>{chromeStderr=(chromeStderr+String(chunk)).slice(-2000);});
   let port=0;
   await wait(async()=>{
+    if(chromeError||chromeExit)throw Error("Chrome startup failed: "+JSON.stringify({chromeError,chromeExit}));
     try{
       port=Number((await readFile(join(dir,"chrome","DevToolsActivePort"),"utf8")).split("\n")[0]);
       return port>0;
     }catch{return false;}
-  },"Chrome DevTools",30000);
+  },"Chrome DevTools",45000);
   const tabs=await (await fetch("http://127.0.0.1:"+port+"/json/list")).json();
   ws=new WebSocket(tabs.find(x=>x.type==="page").webSocketDebuggerUrl);
   await new Promise((resolve,reject)=>{
@@ -165,6 +169,156 @@ try{
   await wait(()=>contains("登録完了：追加 1件"),"real Worker existing normal import",24000);
   assert.equal(countRequests("/api/import/confirm"),1);
   assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false,"390px overflow");
+  {
+  // Actual A1 React screen -> authenticated local Worker -> durable D1 receipt -> consumers.
+  const dates=await js("[2,1].map(n=>new Date(Date.now()+9*3600000-n*86400000).toISOString().slice(0,10))");
+  const raw=JSON.stringify({version:1,source:"screenshot_transcription",rows:[{date:dates[0],steps:0},{date:dates[1],steps:8765}]});
+  const panel="document.querySelector('#step-registration-title').closest('section')";
+  const setText=async(selector,value)=>js("(()=>{const x="+selector+";Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(x,"+JSON.stringify(value)+");x.dispatchEvent(new Event('input',{bubbles:true}));return true})()");
+  await wait(()=>js("!!document.querySelector('#step-registration-title')"),"local registration panel");
+  await setText(panel+".querySelector('textarea')",raw);
+  const clickLabel=async(t)=>assert.equal(await js("(()=>{const l=[..."+panel+".querySelectorAll('label')].find(x=>x.textContent.includes("+JSON.stringify(t)+"));const c=l?.querySelector('input');if(!c||c.disabled)return false;c.click();return true})()"),true);
+  await clickLabel("日付・年・画像転記の出典");
+  await click("候補を確認する");
+  await wait(()=>contains(dates[1]+" を対象にする"),"A1 candidate rows");
+  assert.equal(countRequests("/api/steps-image/confirm"),0);
+
+  await click("既存値と照合する");
+  await wait(()=>js("!![..."+panel+".querySelectorAll('label')].find(x=>x.textContent.includes('照合結果を確認し、登録を承認する'))"),"A1 server review");
+  assert.equal(countRequests("/api/steps-image/confirm"),0,"no write before explicit confirm");
+  const before=await js("fetch('/api/steps/trend?from="+dates[0]+"&to="+dates[1]+"').then(r=>r.json())");
+  assert.equal(before.observedDays,0);
+  await clickLabel("照合結果を確認し、登録を承認する");
+  await click("確認して一括登録");
+  await wait(()=>contains("確定済み：追加 2件"),"A1 durable receipt");
+  assert.equal(countRequests("/api/steps-image/confirm"),1);
+  await click("登録結果を照会");
+  await wait(()=>contains("確定済み：追加 2件"),"A1 receipt lookup");
+  const trend=await js("fetch('/api/steps/trend?from="+dates[0]+"&to="+dates[1]+"').then(r=>r.json())");
+  assert.deepEqual(trend.days.map(x=>[x.steps,x.source]),[[0,"画像転記"],[8765,"画像転記"]]);
+  const dash=await js("fetch('/api/dashboard').then(r=>r.json())");
+  assert.equal(dash.latestSteps,8765);assert.equal(dash.stepsSource,"screenshot:steps");
+  const metrics=await js("fetch('/api/mvp/metrics').then(r=>r.json())");
+  assert.equal(metrics.daily.find(x=>x.day===dates[0]).steps,0);
+  assert.equal(metrics.daily.find(x=>x.day===dates[1]).stepsSource,"screenshot:steps");
+  await js("location.hash='home'");
+  await wait(()=>js("document.querySelector('[aria-labelledby=overview-steps]')?.innerText.includes('画像転記')"),"dashboard source label");
+  await js("document.querySelector('.progress-switch button:last-child').click()");
+  await wait(()=>js("!!document.querySelector('.progress-steps svg rect')"),"actual steps chart bars");
+  assert(await js("[...document.querySelectorAll('.progress-steps svg rect title')].some(x=>x.textContent.includes('8,765'))"),"registered value appears in chart");
+  await js("location.hash='data'");
+  await wait(()=>contains("共有機能を準備"),"private share controls");
+  // Actual authenticated SW registration and controlled same-origin POST, no app CSV import.
+  await click("共有機能を準備");
+  await wait(()=>js("!!navigator.serviceWorker.controller"),"private SW control",20000);
+  const synthetic=await readFile(eclearFile,"utf8");
+  const shareStatus=await js("(async()=>{const f=new FormData();f.append('file',new File(["+JSON.stringify(synthetic)+"],'synthetic.csv',{type:'text/csv'}));const r=await fetch('/share/csv',{method:'POST',mode:'same-origin',body:f});return r.status})()");
+  assert.equal(shareStatus,200,"private SW accepted authenticated synthetic multipart");
+  await click("共有CSVを確認する");
+  await wait(()=>contains("ECLEARの読み込みが完了しました"),"private share -> existing CSV preview");
+  assert.equal(countRequests("/api/import/confirm"),1,"share never auto-imports");
+  await click("共有CSVを確認する");
+  await wait(()=>contains("受信済みCSVがありません"),"private share one-use replay refusal");
+  assert.equal(await js("caches.keys().then(x=>x.length)"),0);
+  assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false);
+  console.log("PASS STEP_IMAGE_AND_PRIVATE_SHARE_BROWSER_INTEGRATION: UI receipt/trend/metrics; Owner SW CSV preview/no auto import");
+  }
+  await js("location.hash='record'");
+  await wait(()=>js("!!document.querySelector('[data-selected-day]')"),"calendar mounted");
+  const initial=await js("document.querySelector('[data-selected-day]').dataset.selectedDay");
+  const day=await js("new Date(Date.now()+9*3600000-60*86400000).toISOString().slice(0,10)");
+  const month=day.slice(0,7);
+  await wait(()=>js("!!document.querySelector('[data-record-day]')&&!document.querySelector('.record-calendar [role=status]')"),"month loaded");
+  const setInput=async(selector,value)=>js("(()=>{const x=document.querySelector("+JSON.stringify(selector)+");const proto=x.tagName==='SELECT'?HTMLSelectElement.prototype:HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(proto,'value').set.call(x,"+JSON.stringify(value)+");x.dispatchEvent(new Event(x.tagName==='SELECT'?'change':'input',{bubbles:true}));return true})()");
+  await setInput("#drink-clock-new","19:00");
+  await wait(()=>js("document.querySelector('#drink-clock-new').value==='19:00'"),"dirty input");
+  await js("window.__confirmCalls=0;window.confirm=()=>{window.__confirmCalls++;return false};[...document.querySelectorAll('.calendar-nav button')].find(b=>b.textContent==='前日').click()");
+  assert.equal(await js("document.querySelector('[data-selected-day]').dataset.selectedDay"),initial);
+  assert.equal(await js("window.__confirmCalls"),1);
+  assert.equal(await js("document.querySelector('#drink-clock-new').value"),"19:00");
+  await js("window.confirm=()=>{window.__confirmCalls++;return true}");
+  for(let i=0;i<4;i++){if(await js("!!document.querySelector('[data-record-day=\""+day+"\"]')"))break;await js("document.querySelector('[aria-label=前月]').click()");await sleep(150);}
+  assert(await js("!!document.querySelector('[data-record-day=\""+day+"\"]')"),"old day visible");
+  await js("document.querySelector('[data-record-day=\""+day+"\"]').click()");
+  await wait(()=>js("['#steps-day','#meal-day','#outing-day','#drink-day-new','#drink-history-to','#manual-history-to'].every(s=>document.querySelector(s)?.value==="+JSON.stringify(day)+")"),"old day propagated");
+  assert.equal(await js("document.querySelector('#drink-clock-new').value"),"");
+  await wait(()=>js("!document.querySelector('[aria-labelledby=meals-title] select').disabled"),"old month meal history loaded");
+  await setInput("[aria-labelledby=meals-title] select","home");
+  await click("食事区分を保存・訂正");
+  await wait(()=>js("(document.querySelector('[data-record-day=\""+day+"\"]')?.innerText??'').includes('記録あり')"),"calendar refreshed after save");
+  const monthData=await js("fetch('/api/mvp/record-month?month="+month+"').then(r=>r.json())");
+  assert.equal(monthData.days.find(d=>d.day===day).meals.lunch,"home");
+  await js("[...document.querySelectorAll('.calendar-nav button')].find(b=>b.textContent==='翌日').click()");
+  await wait(()=>js("document.querySelector('#meal-day').value!=="+JSON.stringify(day)),"move away");
+  await js("document.querySelector('[data-record-day=\""+day+"\"]').click()");
+  await wait(()=>js("document.querySelector('[aria-labelledby=meals-title] select').value==='home'"),"old meal read back");
+  assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false);
+  console.log("PASS RECORD_CALENDAR_INTEGRATION: real Owner/D1 month, dirty cancellation, prior month, save refresh and history readback");
+  // Use a fixed historical date carrying an existing precise observation.
+  const c2day="2025-01-02";
+  for(let i=0;i<48;i++){if(await js("!!document.querySelector('[data-record-day=\""+c2day+"\"]')"))break;await js("document.querySelector('[aria-label=前月]').click()");await sleep(110);}
+  await js("document.querySelector('[data-record-day=\""+c2day+"\"]').click()");
+  await wait(()=>contains(c2day+" ／ 実際の時刻が不明"),"C2 selected day");
+  const panel="document.querySelector('[aria-labelledby=drink-day-title]')";
+  await js(panel+".querySelector('[aria-label=ビールを増やす]').click()");
+  await js(panel+".querySelector('[aria-label=ビールを増やす]').click()");
+  await js(panel+".querySelector('div.calendar-nav').querySelector('input[type=checkbox]').click()");
+  await js("[..."+panel+".querySelectorAll('label')].find(x=>x.innerText.includes('既存記録に含まれない')).querySelector('input').click()");
+  await click("既存飲酒履歴と照合");
+  await wait(()=>contains("時刻付き：3杯"),"existing timed cups");
+  assert.equal(countRequests("/api/drink-day/confirm"),0);
+  await js("[..."+panel+".querySelectorAll('label')].find(x=>x.innerText.includes('照合結果を確認しました')).querySelector('input').click()");
+  const op=await js("[..."+panel+".querySelectorAll('label')].find(x=>x.innerText.includes('操作ID')).querySelector('input').value");
+  await click("まとめて確定する");
+  await wait(()=>contains("日付のみの記録を確定しました"),"C2 durable confirm");
+  assert.equal(countRequests("/api/drink-day/confirm"),1);
+  await click("まとめ入力の結果を照会");
+  await wait(()=>js("!"+panel+".querySelector('button[aria-label=ビールを増やす]').disabled===false"),"receipt state");
+  const result=await js("fetch('/api/drink-day/receipt',{method:'POST',headers:{'Content-Type':'application/json','X-Life-Log-Intent':'drink-day-v1'},body:JSON.stringify({operationId:"+JSON.stringify(op)+"})}).then(r=>r.json())");
+  assert.equal(result.day,c2day);assert.equal(result.state,"drank");assert.deepEqual(result.rows.map(x=>[x.kind,x.cups]),[["beer",2],["highball",null]]);
+  assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false);
+  const view=await js("fetch('/api/mvp/record-month?month=2025-01').then(r=>r.json())");
+  assert.deepEqual(view.days.find(d=>d.day===c2day).drinks,{state:"unknown-cups",cups:null,timedCups:3,dailyCups:null,dateOnlyKnownCups:2,dateOnlyUnknownCount:1,dateOnlyConflict:false});
+  const history=await js("fetch('/api/mvp/drinks?from=2025-01-01&to=2025-01-02').then(r=>r.json())");
+  assert.equal(history.dateOnly.length,1);assert.equal(history.entries.length,1);
+  const compare=await js("fetch('/api/mvp/compare?aFrom=2025-01-01&aTo=2025-01-02&bFrom=2025-01-03&bTo=2025-01-04').then(r=>r.json())");
+  assert.equal(compare.a.drinking.recordedAlcoholCups,5);assert.equal(compare.a.drinking.dateOnlyUnknownCount,1);
+  const csv=await js("fetch('/api/mvp/export?from=2025-01-01&to=2025-01-02').then(r=>r.text())");
+  const csvRows=csv.replace(/^\uFEFF/,"").trimEnd().split(/\r?\n/).map(line=>[...line.matchAll(/"((?:[^"]|"")*)"(?:,|$)/g)].map(m=>m[1].replaceAll('""','"')));
+  assert(csvRows.some(r=>r[0]==="drink_day_cups"&&r[1]===c2day&&r[2]==="2"&&r[4]==="manual:drink-day"&&r[6]==="present"));
+  assert(csvRows.some(r=>r[0]==="drink_day_cups"&&r[1]===c2day&&r[2]===""&&r[4]==="manual:drink-day"&&r[6]==="null"));
+  assert(csvRows.some(r=>r[0]==="drink"&&r[1]==="2025-01-02T20:00:00+09:00"&&r[2]==="3"));
+  assert(csvRows.filter(r=>r[0].startsWith("drink_day_")).every(r=>r[1]===c2day));
+  // Recent date: actual authenticated Worker requests from browser, no synthetic API interception.
+  const recent=await js("new Date(Date.now()+9*3600000-2*86400000).toISOString().slice(0,10)");
+  const call=async(path,data,intent)=>{const response=await js("(async()=>{const r=await fetch("+JSON.stringify(path)+",{method:'POST',headers:{'Content-Type':'application/json','X-Life-Log-Intent':"+JSON.stringify(intent)+"},body:"+JSON.stringify(JSON.stringify(data))+"});return {status:r.status,body:await r.json()}})()");assert.equal(response.status,200,JSON.stringify(response));return response.body;};
+  const get=async(path)=>js("fetch("+JSON.stringify(path)+").then(async r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json()})");
+  const candidate={version:1,day:recent,state:"drank",additional:true,rows:[{kind:"beer",cups:2,volumeMl:350,abvPct:5}]};
+  const pre=await call("/api/drink-day/preview",{candidate},"drink-day-v1");
+  const reg=await call("/api/drink-day/confirm",{candidate,operationId:pre.operationId,reviewToken:pre.reviewToken,confirmed:true},"drink-day-v1");
+  const metric=async()=>{const v=await get("/api/mvp/metrics?asOf="+recent);return v.daily.find(d=>d.day===recent);};
+  assert.equal((await metric()).dateOnlyKnownCups,2);assert.equal((await metric()).drinkingStatus,"yes");
+  const importBody={source:"lifestyle",csv:"local_day,drinking_presence,drink_cups,steps\n"+recent+",1,3,\n"};
+  const imp=await call("/api/import/preview",importBody,"manual-write-v1");assert.equal(imp.errors.length,0);
+  await call("/api/import/confirm",{...importBody,confirmed:true,hash:imp.hash},"manual-write-v1");
+  assert.equal((await metric()).dateOnlyConflict,true);assert.equal((await metric()).alcoholG,null);
+  const monthView=async()=>{const v=await get("/api/mvp/record-month?month="+recent.slice(0,7));return v.days.find(d=>d.day===recent).drinks;};
+  assert.equal((await monthView()).state,"conflict");
+  const amend=async(action,rev,replacement,coverage)=>{const candidate={targetId:reg.operationId,day:recent,expectedRevision:rev,action,reason:"synthetic acceptance",replacement,coverage};const a=await call("/api/drink-day-amend/preview",{candidate},"drink-day-amend-v1");return call("/api/drink-day-amend/confirm",{candidate,operationId:a.operationId,reviewToken:a.reviewToken,confirmed:true},"drink-day-amend-v1");};
+  await amend("coverage",0,null,"additional");
+  assert.equal((await monthView()).cups,5);assert.equal((await metric()).dateOnlyConflict,false);assert.equal((await metric()).alcoholG,null);
+  await amend("replace",1,{state:"drank",rows:[{kind:"beer",cups:4,volumeMl:350,abvPct:5}]},null);
+  assert.equal((await monthView()).state,"conflict");
+  await amend("coverage",2,null,"included");
+  assert.equal((await monthView()).cups,3);assert.equal((await metric()).dateOnlyKnownCups,0);
+  const history2=await get("/api/mvp/drinks?from="+recent+"&to="+recent);assert.equal(history2.dateOnly[0].projection.original.rows[0].cups,2);assert.equal(history2.dateOnly[0].rows[0].cups,4);
+  await amend("retract",3,null,null);
+  assert.equal((await monthView()).cups,3);assert.equal((await metric()).dateOnlyKnownCups,0);
+  const last=await get("/api/mvp/drinks?from="+recent+"&to="+recent);assert.equal(last.dateOnly[0].projection.active,false);assert.equal(last.dateOnly[0].projection.events.length,4);
+  const output=await js("fetch('/api/mvp/export?from="+recent+"&to="+recent+"').then(r=>r.text())");assert(output.includes('"drink_day_effective_state","'+recent+'","retracted"'));assert(output.includes('"drink_day_cups","'+recent+'","2"'));assert(output.includes('"drink_day_amendment"'));
+  console.log("PASS C2_AMENDMENT_RECENT_E2E: real registration, CSV import conflict, additional, correction invalidation, included, retraction, metrics and original audit");
+  console.log("PASS C2_CONSUMERS_BROWSER: month/history/compare/CSV day precision and unknown");
+  console.log("PASS C2_BROWSER_INTEGRATION: calendar, two kinds, existing history, explicit confirm and durable receipt");
   console.log(JSON.stringify({
     result:"PASS",realBrowser:true,realLocalWorker:true,realLocalD1:true,
     syntheticCredential:true,chromiumWidth:390,remoteD1:0,
@@ -174,6 +328,7 @@ try{
   }));
 }catch(error){
   console.error("Worker+D1+virtual passkey browser E2E failed:",error);
+  if(!ws)console.error("Chrome startup diagnostic",JSON.stringify({chromeExit,chromeError,stderr:chromeStderr.replace(/[a-f0-9]{64}/gi,"[redacted]")}));
   process.exitCode=1;
 }finally{
   try{ws?.close();}catch{}
