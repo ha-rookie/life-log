@@ -26,7 +26,7 @@ const fit=(s:string)=>s==="fit"||s==="google_fit"||s==="google-fit"||
   s.startsWith("fit:")||s.startsWith("google_fit:")||s.startsWith("google-fit:")||
   s.startsWith("csv:fit")||s.startsWith("csv:google_fit")||s.startsWith("csv:google-fit");
 const bodyRank=(s:string)=>isEclearWeightSource(s)?0:s.startsWith("manual:")?1:9;
-const stepRank=(s:string)=>fit(s)?0:s.startsWith("manual:")?1:9;
+const stepRank=(s:string)=>fit(s)?0:s.startsWith("manual:")?1:s==="screenshot:steps"?2:9;
 const valid=(n:number|null,min:number,max:number):n is number=>
   typeof n==="number"&&Number.isFinite(n)&&n>=min&&n<=max;
 const fields=["weight_kg","body_fat_pct","skeletal_muscle_pct","bmi",
@@ -76,7 +76,7 @@ export function buildAnalysisMetrics(input:MetricInput,asOf:string){
   for(const row of input.steps){
     if(parseDay(row.local_day)===null||row.local_day<first||row.local_day>asOf||
       !Number.isInteger(row.steps)||row.steps===null||row.steps<0||
-      stepRank(row.source_id)>1)continue;
+      stepRank(row.source_id)>2)continue;
     const current=steps.get(row.local_day);
     if(!current||stepRank(row.source_id)<stepRank(current.source_id)||
       (stepRank(row.source_id)===stepRank(current.source_id)&&row.source_id<current.source_id))
@@ -198,8 +198,8 @@ export function buildAnalysisMetrics(input:MetricInput,asOf:string){
     };
   });
   return {
-    asOf,timezone:"Asia/Tokyo" as const,ruleVersion:"metrics-2026-11-15-v1" as const,
-    sourcePriority:{weight:"ECLEAR_then_manual",steps:"Google_Fit_then_manual"},
+    asOf,timezone:"Asia/Tokyo" as const,ruleVersion:"metrics-2026-12-04-v2" as const,
+    sourcePriority:{weight:"ECLEAR_then_manual",steps:"Google_Fit_then_manual_then_screenshot"},
     excluded:{anomalyRows:excludedAnomalies,unsupportedBodyRows:excludedUnsupported},
     windows,daily,
     disclaimer:"欠測は0ではありません。体組成は家庭用計測器の推定値、アルコール量は入力値または個人用の簡易推定です。原因・将来の体重を断定しません。"
