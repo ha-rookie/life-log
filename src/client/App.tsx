@@ -21,7 +21,7 @@ const PAGES:readonly {id:Page;name:string}[]=[
 ];
 function pageFromHash():Page {
   const v=window.location.hash.slice(1);
-  return PAGES.some(x=>x.id===v)?v as Page:"home";
+  return PAGES.some(x=>x.id===v)?v as Page:window.location.pathname==="/share/csv"&&shareLocal()?"data":"home";
 }
 type LoadState =
   | { kind: "loading" }
