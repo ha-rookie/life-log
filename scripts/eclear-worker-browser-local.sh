@@ -65,6 +65,9 @@ npx --no-install wrangler dev --env uat --local --ip 127.0.0.1 --port 8787 \
   --var ECLEAR_ENRICHMENT_LOCAL_ONLY:true \
   --var ECLEAR_ENRICHMENT_REVIEW_KEY:synthetic-local-hmac-never-deploy-0000000000000001 \
   --var IMPORT_LOCAL_ONLY:true \
+  --var STEP_IMAGE_LOCAL_ONLY:true \
+  --var STEP_IMAGE_REVIEW_KEY:synthetic-local-step-review-never-deploy-000001 \
+  --var PRIVATE_SHARE_LOCAL_ONLY:true \
   --var MANUAL_REMOTE_WRITE_ENABLED:false >"$tmp/worker.log" 2>&1 &
 worker_pid=$!
 ready=0
@@ -94,5 +97,13 @@ const payload=JSON.parse(readFileSync(process.argv[2],"utf8"));
 const x=payload[0]?.results?.[0];
 if(x?.n!==2||x?.filled!==1)throw Error("Local D1 readback does not match 1 enriched + 1 normal row");
 console.log("PASS local D1: 1 enriched 7-field measurement preserved; 1 normal measurement; no duplicates");
+NODE
+npx --no-install wrangler d1 execute DB --env uat --local --persist-to "$state" --json \
+  --command "SELECT (SELECT count(*) FROM activity_daily WHERE owner_id='owner' AND source_id='screenshot:steps') AS steps,(SELECT count(*) FROM step_image_receipts WHERE owner_id='owner') AS receipts,(SELECT count(*) FROM step_image_receipt_rows WHERE owner_id='owner') AS audits,(SELECT count(*) FROM step_image_asserts) AS asserts" >"$tmp/step-results.json"
+node --input-type=module - "$tmp/step-results.json" <<'NODE'
+import {readFileSync} from "node:fs";
+const x=JSON.parse(readFileSync(process.argv[2],"utf8"))[0]?.results?.[0];
+if(x?.steps!==2||x?.receipts!==1||x?.audits!==2||x?.asserts!==0)throw Error("Integrated screenshot D1 readback mismatch");
+console.log("PASS STEP_IMAGE_D1_READBACK: two screenshot records, one receipt, two audits, no assertion residue");
 NODE
 echo "PASS: real browser -> real Worker -> synthetic local D1, virtual WebAuthn; remote accesses: 0"
