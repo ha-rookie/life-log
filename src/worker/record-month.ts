@@ -1,3 +1,5 @@
+import {loadDateBatches} from "./drink-day-read";
+import {groupDateBatches,resolveDateEvidence,type DateBatch} from "../shared/drink-day-evidence";
 import {buildWeightTrend,jstDay,parseDay,type Measurement} from "../shared/weight-trend";
 import {isFitSource} from "./steps-trend";
 type Stmt={bind(...args:unknown[]):Stmt;all<T>():Promise<{results:T[]}>};
@@ -16,12 +18,14 @@ function chooseField<T>(rows:Lifestyle[],f:(r:Lifestyle)=>T|null):{value:T|null;
  const chosen=manual.length?manual:observed;
  const values=[...new Set(chosen.map(f))];return {value:values.length===1?values[0]:null,conflict:values.length>1};
 }
-function drinkStatus(rows:Lifestyle[],drinks:Drink[]){
+function drinkStatus(rows:Lifestyle[],drinks:Drink[],batches:DateBatch[]=[]){
  const timedCups=drinks.filter(x=>x.alcohol===1).reduce((n,x)=>n+x.cups,0);
  const daily=rows.filter(x=>x.drinking_presence===0||x.drinking_presence===1);
  const presence=[...new Set(daily.map(x=>x.drinking_presence))];
  const counts=[...new Set(daily.map(x=>x.drink_cups).filter(x=>x!==null))];
  const dailyCups=counts.length===1?counts[0]:null;
+ if(batches.length){const e=resolveDateEvidence(batches,timedCups,rows);const extra={dateOnlyKnownCups:e.knownCups,dateOnlyUnknownCount:e.unknownCount,dateOnlyConflict:e.conflict};if(e.conflict)return {state:"conflict",cups:null,timedCups,dailyCups,...extra};if(e.yes)return {state:e.unknownCount?"unknown-cups":"recorded",cups:e.unknownCount?null:timedCups+e.knownCups,timedCups,dailyCups,...extra};if(e.none)return {state:"none",cups:0,timedCups,dailyCups,...extra};}
+
  const conflict=presence.length>1||counts.length>1||presence.includes(0)&&timedCups>0||(presence.includes(1)&&dailyCups!==null&&timedCups>dailyCups);
  if(conflict)return {state:"conflict",cups:null,timedCups,dailyCups};
  if(presence.includes(0))return {state:"none",cups:0,timedCups,dailyCups};
@@ -31,7 +35,7 @@ function drinkStatus(rows:Lifestyle[],drinks:Drink[]){
  }
  return timedCups>0?{state:"recorded",cups:timedCups,timedCups,dailyCups}:{state:"unobserved",cups:null,timedCups,dailyCups};
 }
-export async function handleRecordMonth(req:Request,db:MonthDb,owner:string,now=Date.now()):Promise<Response>{
+export async function handleRecordMonth(req:Request,db:MonthDb,owner:string,now=Date.now(),c2=false):Promise<Response>{
  if(owner!=="owner")return reply({error:"FORBIDDEN"},403);
  if(req.method!=="GET")return reply({error:"METHOD"},405);
  const q=new URL(req.url).searchParams,month=q.get("month");
@@ -52,12 +56,13 @@ export async function handleRecordMonth(req:Request,db:MonthDb,owner:string,now=
  const result=await db.batch(statements) as [{results:Measurement[]},{results:Step[]},{results:Lifestyle[]},{results:Drink[]},{results:Outing[]}];
  if(result.length!==5||result.some(x=>!Array.isArray(x.results)))throw Error("RESULT");
  if(result.some(x=>x.results.length>CAP))return reply({error:"TOO_MANY"},422);
+ const batches=groupDateBatches(c2?await loadDateBatches(db,owner,from,through):[]);
  const weights=buildWeightTrend(result[0].results,from,through).days;
  const step=group(result[1].results,x=>x.local_day),life=group(result[2].results,x=>x.local_day),drink=group(result[3].results,x=>jstDay(Date.parse(x.observed_at))),out=group(result[4].results,x=>x.local_day);
  return reply({version:1,month,through,days:days.map((day,i)=>{
  const w=weights[i],s=(step.get(day)??[]).filter(x=>x.steps!==null&&Number.isSafeInteger(x.steps)&&x.steps>=0&&rank(x.source_id)<9).sort((a,b)=>rank(a.source_id)-rank(b.source_id))[0];
  const l=life.get(day)??[],lunch=chooseField(l,x=>x.lunch_kind),dinner=chooseField(l,x=>x.dinner_kind),late=chooseField(l,x=>x.late_meal);
- return {day,weight:w.weightKg===null?null:{kg:w.weightKg,source:w.source},steps:s?{value:s.steps,source:s.source_id}:null,meals:{lunch:lunch.value,dinner:dinner.value,late:late.value,conflict:lunch.conflict||dinner.conflict||late.conflict},drinks:drinkStatus(l,drink.get(day)??[]),outings:out.get(day)?.length??0};
+ return {day,weight:w.weightKg===null?null:{kg:w.weightKg,source:w.source},steps:s?{value:s.steps,source:s.source_id}:null,meals:{lunch:lunch.value,dinner:dinner.value,late:late.value,conflict:lunch.conflict||dinner.conflict||late.conflict},drinks:drinkStatus(l,drink.get(day)??[],batches.get(day)??[]),outings:out.get(day)?.length??0};
  })});
  }catch{return reply({error:"DATA_UNAVAILABLE"},503);}
 }

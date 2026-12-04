@@ -219,6 +219,15 @@ try{
   const result=await js("fetch('/api/drink-day/receipt',{method:'POST',headers:{'Content-Type':'application/json','X-Life-Log-Intent':'drink-day-v1'},body:JSON.stringify({operationId:"+JSON.stringify(op)+"})}).then(r=>r.json())");
   assert.equal(result.day,c2day);assert.equal(result.state,"drank");assert.deepEqual(result.rows.map(x=>[x.kind,x.cups]),[["beer",2],["highball",null]]);
   assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false);
+  const view=await js("fetch('/api/mvp/record-month?month=2025-01').then(r=>r.json())");
+  assert.deepEqual(view.days.find(d=>d.day===c2day).drinks,{state:"unknown-cups",cups:null,timedCups:3,dailyCups:null,dateOnlyKnownCups:2,dateOnlyUnknownCount:1,dateOnlyConflict:false});
+  const history=await js("fetch('/api/mvp/drinks?from=2025-01-01&to=2025-01-02').then(r=>r.json())");
+  assert.equal(history.dateOnly.length,1);assert.equal(history.entries.length,1);
+  const compare=await js("fetch('/api/mvp/compare?aFrom=2025-01-01&aTo=2025-01-02&bFrom=2025-01-03&bTo=2025-01-04').then(r=>r.json())");
+  assert.equal(compare.a.drinking.recordedAlcoholCups,5);assert.equal(compare.a.drinking.dateOnlyUnknownCount,1);
+  const csv=await js("fetch('/api/mvp/export?from=2025-01-01&to=2025-01-02').then(r=>r.text())");
+  assert(csv.includes("drink_day_cups,2025-01-02,2,ordered_cups,manual:drink-day"));assert(csv.includes("2025-01-02T20:00:00+09:00"));
+  console.log("PASS C2_CONSUMERS_BROWSER: month/history/compare/CSV day precision and unknown");
   console.log("PASS C2_BROWSER_INTEGRATION: calendar, two kinds, existing history, explicit confirm and durable receipt");
   console.log(JSON.stringify({
     result:"PASS",realBrowser:true,realLocalWorker:true,realLocalD1:true,

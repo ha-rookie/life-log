@@ -1,3 +1,4 @@
+import type {DateBatch} from "../shared/drink-day-evidence";
 import { HypothesisDashboard } from "./HypothesisDashboard";
 import { redirectOnExpiredOwnerSession } from "./auth-recovery";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -27,7 +28,7 @@ type Period={from:string;to:string;calendarDays:number;
   drinking:{observedDays:number;drinkingDays:number;nondrinkingDays:number;missingDays:number;
     recordedAlcoholCups:number;recordedNonAlcoholCups:number;cupEntryCount:number;
   knownAlcoholG:number;estimatedAlcoholG:number;estimatedAlcoholCups:number;
-    unknownAlcoholCups:number;assumptionVersion:string};
+    unknownAlcoholCups:number;dateOnlyUnknownCount?:number;dateOnlyConflictDays?:number;dateOnlyKnownCups?:number;assumptionVersion:string};
   outings:{visits:number;work:number;bar:number;other:number};
   meals:{lateMealDays:number;lateMealObservedDays:number;observedLunchDays:number;observedDinnerDays:number;
     restaurantLunchDays:number;restaurantDinnerDays:number;takeoutLunchDays:number;takeoutDinnerDays:number}};
@@ -63,10 +64,11 @@ async function mutate(path:string,method:"POST"|"PUT"|"PATCH"|"DELETE",value:Rec
     "処理できませんでした（"+(data.error??res.status)+"）");
   return data;
 }
-export function MvpFeatures({onSaved,mode="record",selectedDay,guard}:{onSaved:()=>void;mode?:"quick"|"record"|"analysis"|"data";selectedDay?:string;guard?:{current:{dirty:boolean;blocked:boolean}}}){
+export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoch=0}:{onSaved:()=>void;refreshEpoch?:number;mode?:"quick"|"record"|"analysis"|"data";selectedDay?:string;guard?:{current:{dirty:boolean;blocked:boolean}}}){
   const [drinks,setDrinks]=useState<Drink[]>([]);
   const [historyTo,setHistoryTo]=useState(()=>selectedDay??jstDay());
   const [historyDrinks,setHistoryDrinks]=useState<Drink[]>([]);
+  const [dateOnly,setDateOnly]=useState<DateBatch[]>([]);
   const [historyError,setHistoryError]=useState("");
   const [historyBusy,setHistoryBusy]=useState(false);
   const historySequence=useRef(0);
@@ -145,16 +147,16 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard}:{onSaved:(
     const sequence=++historySequence.current;
     if(!range){
       setHistoryError("終了日を確認してください。未来の日付は指定できません。");
-      setHistoryDrinks([]);setHistoryBusy(false);return;
+      setHistoryDrinks([]);setDateOnly([]);setHistoryBusy(false);return;
     }
     setHistoryBusy(true);setHistoryError("");
     try{
       const query=new URLSearchParams(range).toString();
-      const r=await jsonGet<{entries:Drink[]}>("/api/mvp/drinks?"+query);
-      if(sequence===historySequence.current)setHistoryDrinks(r.entries);
+      const r=await jsonGet<{entries:Drink[];dateOnly?:DateBatch[]}>("/api/mvp/drinks?"+query);
+      if(sequence===historySequence.current){setHistoryDrinks(r.entries);setDateOnly(r.dateOnly??[]);}
     }catch(e){
       if(sequence===historySequence.current){
-        setHistoryDrinks([]);
+        setHistoryDrinks([]);setDateOnly([]);
         setHistoryError(e instanceof Error?e.message:"選択した期間の飲酒履歴を取得できません。");
       }
     }finally{if(sequence===historySequence.current)setHistoryBusy(false);}
@@ -169,7 +171,7 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard}:{onSaved:(
   useEffect(()=>{
     if(mode==="record")void loadHistory();
     return ()=>{historySequence.current+=1;};
-  },[mode,loadHistory]);
+  },[mode,loadHistory,refreshEpoch]);
   const mealSeq=useRef(0),outingSeq=useRef(0);
   const [mealLoaded,setMealLoaded]=useState(""),[outingLoaded,setOutingLoaded]=useState("");
   const loadMeals=useCallback(async()=>{
@@ -417,7 +419,7 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard}:{onSaved:(
     {mode==="analysis"&&<HypothesisDashboard/>}
     {(mode==="quick"||mode==="record")&&<section className="panel drinks-panel" aria-labelledby="drink-title">
       <h2 id="drink-title">{mode==="quick"?"今日の飲酒":"飲酒を記録・訂正"}</h2>
-      <p className="metric" aria-live="polite">{mode==="quick"?"今日":"選択日"}の注文杯数：お酒 {todayAlcohol} 杯 ／ ノンアル {todayNoAlcohol} 杯</p>
+      <p className="metric" aria-live="polite">{mode==="quick"?"今日":"選択日"}の時刻付き注文杯数：お酒 {todayAlcohol} 杯 ／ ノンアル {todayNoAlcohol} 杯</p>
       <p className="hint" aria-live="polite">参考純アルコール量：入力値からの計算 {Math.round(todayKnownG*10)/10}g
         ／ 簡易推定 約{Math.round(todayEstimatedG*10)/10}g
         {todayUnknownCups>0?` ／ 推定できないお酒 ${todayUnknownCups}杯`:""}。
@@ -492,7 +494,8 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard}:{onSaved:(
         {historyRange&&<p className="hint">表示期間：{historyRange.from} 〜 {historyRange.to}（30日間）</p>}
         {historyBusy&&<p role="status">履歴を取得中…</p>}
         {historyError&&<p role="alert">{historyError}</p>}
-        {!historyBusy&&!historyError&&historyDrinks.length===0&&<p className="hint">選択した期間に飲酒記録はありません。</p>}
+        {!historyBusy&&!historyError&&historyDrinks.length===0&&dateOnly.length===0&&<p className="hint">選択した期間に飲酒記録はありません。</p>}
+        {dateOnly.length>0&&<><h4>日付のみの追加記録（時刻不明・原本）</h4><ul>{dateOnly.map(b=><li key={b.operationId}>{b.day}：{b.state==="none"?"飲酒なし（明示）":b.rows.map(x=>drinkNames[x.kind]+" "+(x.cups===null?"杯数不明":x.cups+"杯")).join("、")} ／ revision {b.revision}</li>)}</ul><p className="hint">重複・競合の判定は月間カレンダーを参照してください。</p></>}
         <ul>{historyDrinks.map(d=><li key={d.key} className="mvp-entry">
           <span>{localTime(d.observedAt).replace("T"," ")} · {names[d.kind]} {d.cups}杯
             {d.size?" · "+sizeNames[d.size]:""}
@@ -624,7 +627,7 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard}:{onSaved:(
               <dt>平均歩数</dt><dd>{render(p.steps.mean," 歩")}（観測 {p.steps.observedDays}日／{p.calendarDays}日、欠測 {p.steps.missingDays}日、実測0歩 {p.steps.zeroDays}日）</dd>
               <dt>歩数の出典</dt><dd>{p.steps.sources.length?p.steps.sources.join("・"):"観測なし"}</dd>
               <dt>飲酒日数（あり・なし・不明）</dt><dd>飲酒あり {p.drinking.drinkingDays}日／飲酒なし {p.drinking.nondrinkingDays}日／不明 {p.drinking.missingDays}日（観測 {p.drinking.observedDays}日／{p.calendarDays}日）</dd>
-              <dt>実際に記録したお酒</dt><dd>{p.drinking.recordedAlcoholCups}杯（ノンアル {p.drinking.recordedNonAlcoholCups}杯）</dd>
+              <dt>実際に記録したお酒</dt><dd>{p.drinking.recordedAlcoholCups}杯（ノンアル {p.drinking.recordedNonAlcoholCups}杯）{p.drinking.dateOnlyUnknownCount?` ／ 杯数不明 ${p.drinking.dateOnlyUnknownCount}記録`:""}{p.drinking.dateOnlyConflictDays?` ／ 競合 ${p.drinking.dateOnlyConflictDays}日・追加分除外`:""}</dd>
               <dt>参考純アルコール（度数・容量が分かる分）</dt>
               <dd>{p.drinking.knownAlcoholG}g
                 {p.drinking.unknownAlcoholCups>0?` ／ 未算出 ${p.drinking.unknownAlcoholCups}杯`:""}

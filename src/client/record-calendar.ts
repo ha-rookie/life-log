@@ -1,5 +1,5 @@
 import {jstCalendarDay} from "./entry-date";
-export type DayStatus={day:string;weight:{kg:number;source:string}|null;steps:{value:number;source:string}|null;meals:{lunch:string|null;dinner:string|null;late:0|1|null;conflict:boolean};drinks:{state:"recorded"|"none"|"unknown-cups"|"unobserved"|"conflict";cups:number|null;timedCups:number;dailyCups:number|null};outings:number};
+export type DayStatus={day:string;weight:{kg:number;source:string}|null;steps:{value:number;source:string}|null;meals:{lunch:string|null;dinner:string|null;late:0|1|null;conflict:boolean};drinks:{state:"recorded"|"none"|"unknown-cups"|"unobserved"|"conflict";cups:number|null;timedCups:number;dailyCups:number|null;dateOnlyKnownCups?:number;dateOnlyUnknownCount?:number;dateOnlyConflict?:boolean};outings:number};
 export type MonthStatus={version:1;month:string;through:string|null;days:DayStatus[]};
 const ms=86400000;
 export function monthDays(month:string):string[]{

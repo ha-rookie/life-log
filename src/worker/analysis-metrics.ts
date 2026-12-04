@@ -1,3 +1,4 @@
+import {loadDateBatches} from "./drink-day-read";
 /** Owner-only GET metrics; read-only D1 queries, no persistence/backfill. */
 import { buildAnalysisMetrics, type MetricBodyRow, type MetricStepRow,
   type MetricLifestyleRow, type MetricDrinkRow } from "../shared/analysis-metrics";
@@ -11,7 +12,7 @@ const privateHeaders={"Cache-Control":"private, no-store",
   "X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
 const response=(value:unknown,status=200)=>Response.json(value,{status,headers:privateHeaders});
 const DAY=86400000;
-export async function handleAnalysisMetrics(req:Request,db:MetricDb,owner:string):Promise<Response>{
+export async function handleAnalysisMetrics(req:Request,db:MetricDb,owner:string,c2=false):Promise<Response>{
   if(req.method!=="GET")return response({error:"METHOD"},405);
   const q=new URL(req.url).searchParams;
   if([...q.keys()].some(k=>k!=="asOf")||q.getAll("asOf").length>1)
@@ -45,7 +46,7 @@ export async function handleAnalysisMetrics(req:Request,db:MetricDb,owner:string
     if([bodies,steps,lifestyles,drinks].some(x=>x.results.length>10000))
       return response({error:"TOO_MANY"},422);
     return response(buildAnalysisMetrics({
-      bodies:bodies.results,steps:steps.results,lifestyles:lifestyles.results,drinks:drinks.results
+      bodies:bodies.results,steps:steps.results,lifestyles:lifestyles.results,drinks:drinks.results,...(c2?{dateOnly:await loadDateBatches(db,owner,from,asOf)}:{})
     },asOf));
   }catch{
     return response({error:"DATA_UNAVAILABLE"},503);

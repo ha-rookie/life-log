@@ -24,7 +24,7 @@ export function RecordCalendar({selected,onSelect,refreshEpoch}:{selected:string
  {error&&<p role="alert">月間記録を取得できません。未記録とは判定しません。</p>}
  {!data&&!error&&<p role="status">月間記録を取得中です。</p>}
  <div className="calendar-nav"><button type="button" onClick={()=>moveDay(-1)}>前日</button><strong data-selected-day={selected}>{selected}</strong><button type="button" disabled={selected>=today} onClick={()=>moveDay(1)}>翌日</button></div>
- {row&&<p className="hint">体重 {row.weight===null?"未取得":row.weight.kg+"kg"} ／ 歩数 {row.steps===null?"未取得":row.steps.value+"歩"} ／ 食事 {row.meals.conflict?"要確認":row.meals.lunch&&row.meals.dinner&&row.meals.late!==null?"記録あり":row.meals.lunch||row.meals.dinner||row.meals.late!==null?"一部記録":"未確認"} ／ 飲酒 {row.drinks.state==="none"?"明示なし":row.drinks.state==="unobserved"?"未確認":row.drinks.state==="conflict"?"要確認":row.drinks.cups===null?"杯数不明":row.drinks.cups+"杯（記録分）"}</p>}
+ {row&&<p className="hint">体重 {row.weight===null?"未取得":row.weight.kg+"kg"} ／ 歩数 {row.steps===null?"未取得":row.steps.value+"歩"} ／ 食事 {row.meals.conflict?"要確認":row.meals.lunch&&row.meals.dinner&&row.meals.late!==null?"記録あり":row.meals.lunch||row.meals.dinner||row.meals.late!==null?"一部記録":"未確認"} ／ 飲酒 {row.drinks.state==="none"?"明示なし":row.drinks.state==="unobserved"?"未確認":row.drinks.state==="conflict"?"要確認":row.drinks.cups===null?"杯数不明":row.drinks.cups+"杯（記録分）"}{row.drinks.dateOnlyKnownCups!==undefined?` ／ 日付のみ既知 ${row.drinks.dateOnlyKnownCups}杯${row.drinks.dateOnlyUnknownCount?"・杯数不明 "+row.drinks.dateOnlyUnknownCount+"記録":""}`:""}</p>}
  <p className="hint">選択日は下の歩数・飲酒・食事・会食に引き継ぎます。体重と飲酒時刻は実際の日時を入力してください。</p>
  </section>;
 }

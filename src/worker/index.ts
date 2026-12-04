@@ -75,12 +75,13 @@ export function createHandler(authorize: Authorizer = verifyOwner) {
 
       const path = new URL(request.url).pathname;
       if (path.startsWith("/api/")) {
+        const c2=env.DRINK_DAY_LOCAL_ONLY==="true"&&ownerSession&&["localhost","127.0.0.1","[::1]"].includes(new URL(request.url).hostname)&&await sessionIsPasskey(request,env.DB as unknown as Parameters<typeof sessionIsPasskey>[1]).catch(()=>false);
         if (path === "/api/weight/trend") return handleWeightTrend(request, env.DB as unknown as TrendDb, ownerId);
         if (path === "/api/steps/trend") return handleStepsTrend(request,env.DB as unknown as StepsTrendDb,ownerId);
-        if (path === "/api/mvp/record-month") return handleRecordMonth(request,env.DB as unknown as MonthDb,ownerId);
+        if (path === "/api/mvp/record-month") return handleRecordMonth(request,env.DB as unknown as MonthDb,ownerId,Date.now(),c2);
         if(path.startsWith("/api/drink-day/")){if(!ownerSession)return Response.json({error:"PASSKEY_REQUIRED"},{status:403,headers:privateHeaders});return handleDrinkDayBatch(request,env.DB as unknown as ImportDb,ownerId,{enabled:env.DRINK_DAY_LOCAL_ONLY,reviewKey:env.DRINK_DAY_REVIEW_KEY});}
         if (path.startsWith("/api/mvp/")) return handleMvpFeatures(request,env.DB as unknown as MvpDb,ownerId,{
-          local:env.MANUAL_ENTRY_LOCAL_ONLY,
+          local:env.MANUAL_ENTRY_LOCAL_ONLY,c2,
           remote:{
             enabled:env.PASSWORD_ONLY_UAT === "true" && !ownerSession ? "false" : env.MANUAL_REMOTE_WRITE_ENABLED,
             target:env.MANUAL_REMOTE_TARGET,origin:env.MANUAL_REMOTE_ORIGIN

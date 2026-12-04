@@ -357,7 +357,7 @@ export function App() {
           {state.kind==="ok"&&<RecordCalendar selected={recordDay} onSelect={selectRecordDay} refreshEpoch={refreshEpoch}/>}
           {state.kind==="ok"&&["localhost","127.0.0.1","[::1]"].includes(window.location.hostname)&&<DrinkDayBatch key={"batch:"+recordDay} day={recordDay} guard={batchGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
           <ManualEntry key={"manual:"+recordDay} selectedDay={recordDay} guard={manualGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>
-          <MvpFeatures key={"mvp:"+recordDay} selectedDay={recordDay} guard={mvpGuard} mode="record" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
+          <MvpFeatures key={"mvp:"+recordDay} selectedDay={recordDay} guard={mvpGuard} refreshEpoch={refreshEpoch} mode="record" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
         </>}
         {page==="insights"&&<>
           <ProgressCharts view="analysis" refreshEpoch={refreshEpoch}/>
