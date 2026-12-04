@@ -7,6 +7,8 @@ import { normalizeOfficialCsv, decodeOfficialCsv, detectOfficialCsvSource, parti
 import { EclearEnrichment } from "./EclearEnrichment";
 import { ManualEntry } from "./ManualEntry";
 import { StepImageImport } from "./StepImageImport";
+import { StepImageRegistration } from "./StepImageRegistration";
+import { enablePrivateShare, takePrivateShare, shareLocal } from "./private-share";
 import { PasskeySetup } from "./PasskeySetup";
 import { MvpFeatures } from "./MvpFeatures";
 
@@ -21,7 +23,7 @@ const PAGES:readonly {id:Page;name:string}[]=[
 ];
 function pageFromHash():Page {
   const v=window.location.hash.slice(1);
-  return PAGES.some(x=>x.id===v)?v as Page:"home";
+  return PAGES.some(x=>x.id===v)?v as Page:window.location.pathname==="/share/csv"&&shareLocal()?"data":"home";
 }
 type LoadState =
   | { kind: "loading" }
@@ -336,7 +338,7 @@ export function App() {
                 : state.kind==="loading"?"…":"—"}</p>
               <p className="metric-meta">{state.kind==="ok"&&state.summary.stepsDay
                 ? state.summary.stepsDay.replaceAll("-","/")+
-                  (state.summary.stepsSource?.startsWith("manual:")?" · 手入力":" · Google Fit")
+                  (state.summary.stepsSource==="screenshot:steps"?" · 画像転記":state.summary.stepsSource?.startsWith("manual:")?" · 手入力":" · Google Fit")
                 : "歩数記録なし"}</p>
             </section>
           </div>
@@ -364,6 +366,10 @@ export function App() {
         <h2 id="csv-title">CSVを取り込む</h2>
         <p className="hint">Google Fitの歩数・ECLEARの体重を優先します。通常取込は同じ値をスキップし、異なる体重・体脂肪率を訂正します。体組成の不足項目補完とは別の操作です。</p>
         <p className="hint">ファイルを選ぶとECLEAR・Google Fit・生活記録を自動判別します。</p>
+        {state.kind==="ok"&&shareLocal()&&<div>
+          <button type="button" disabled={busy||compositionBusy} onClick={()=>void enablePrivateShare().then(()=>setImportStatus("ローカル共有を準備しました。端末のインストール可否は別途確認が必要です。")).catch(()=>setImportStatus("共有機能を有効にできません。従来のファイル選択を使用してください。"))}>共有機能を準備</button>
+          <button type="button" disabled={busy||compositionBusy} onClick={()=>void takePrivateShare().then(file=>{if(file)void selectCsv(file);else setImportStatus("受信済みCSVがありません。再共有またはファイル選択を使用してください。");}).catch(()=>setImportStatus("共有を確認できません。再共有またはファイル選択を使用してください。"))}>共有CSVを確認する</button>
+        </div>}
         <p>
           <input ref={fileInputRef} type="file" accept=".csv,text/csv" hidden
             disabled={busy||compositionBusy} aria-label="CSVファイルを選ぶ" onChange={e=>{
@@ -434,6 +440,7 @@ export function App() {
       </section>
 
           {state.kind==="ok"&&<StepImageImport/>}
+          {state.kind==="ok"&&shareLocal()&&<StepImageRegistration onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
           <details className="advanced-group">
             <summary>CSVを書き出す</summary>
             <MvpFeatures mode="data" onSaved={()=>setRefreshEpoch(n=>n+1)}/>

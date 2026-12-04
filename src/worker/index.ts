@@ -2,6 +2,7 @@ import { verifyOwner, type AccessEnv } from "./auth";
 import { localPreview } from "./local-preview";
 import { loginScreen } from "./login-screen";
 import { authRoute, sessionOwner, sessionIsPasskey } from "./password-auth";
+import { privateShareAssetAllowed, privateShareSession } from "./private-share-auth";
 import { getSummary, getDashboard, type Database } from "./summary";
 import { handleImport, isSafeLocalImport, type ImportDb } from "./import";
 import { handleEclearEnrichment, isSafeRemoteEclear } from "./eclear-enrichment-route";
@@ -20,6 +21,7 @@ export interface Env extends AccessEnv {
   AUTH_RATE_LIMITER?: { limit(input: { key: string }): Promise<{ success: boolean }> };
   // Opt-in must be set only in a trusted loopback-local runtime, never deployed.
   IMPORT_LOCAL_ONLY?: string;
+  PRIVATE_SHARE_LOCAL_ONLY?: string;
   // v2 enrichment is an independent local-only feature; never set on UAT/Production.
   ECLEAR_ENRICHMENT_LOCAL_ONLY?: string;
   ECLEAR_ENRICHMENT_REVIEW_KEY?: string;
@@ -74,6 +76,8 @@ export function createHandler(authorize: Authorizer = verifyOwner) {
       }
 
       const path = new URL(request.url).pathname;
+      if(path==="/api/private-share/session")return privateShareSession(request,env.DB as unknown as Parameters<typeof privateShareSession>[1],env.PRIVATE_SHARE_LOCAL_ONLY,ownerSession);
+      if((path==="/manifest.webmanifest"||path==="/share-sw.js")&&!await privateShareAssetAllowed(request,env.DB as unknown as Parameters<typeof privateShareAssetAllowed>[1],env.PRIVATE_SHARE_LOCAL_ONLY,ownerSession))return new Response("Forbidden",{status:403,headers:privateHeaders});
       if (path.startsWith("/api/")) {
         if (path.startsWith("/api/steps-image/")) {
           if(!ownerSession)return Response.json({error:"PASSKEY_REQUIRED"},{status:403,headers:privateHeaders});

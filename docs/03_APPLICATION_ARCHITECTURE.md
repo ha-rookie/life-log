@@ -361,3 +361,6 @@ The real credential selection, secret placement, Cron setup and additions to D1 
 
 ## APP-026 — Screenshot candidate preview (#320 A0)
 入力 {version:1, source:"screenshot_transcription", rows:[{date:"YYYY-MM-DD",steps:integer|null,weekday?:"月".."日"}]}。1–7行、UTF-8 8192 bytes以内、未知キー拒否、厳密日付・重複・未来・曜日・0..1000000を検証。JST今日未完了、null読取不明。年/日付を本人確認し、編集・除外はローカルstateのみ。画面切替/非表示/取消で破棄、登録API・永続化・自動clipboard・送信なし。App既存owner routeとdashboard成功時に表示。A1のsource_id/優先順位・競合・永続化、B OCR、C AI directは未決。ADR-0011参照。
+
+## APP-027 — Step image core (#325)
+POST /api/steps-image/{preview,confirm,receipt}（receiptはread-only）。候補 version=1/source=screenshot_transcription/confirmedDate=true/confirmedSource=true/rows:[{date,steps}]。confirmは candidate + operationId + reviewToken + confirmed=true。候補は日付順に正規化、過去JST日の整数0..300000。全出典activity/lifestyleの関連行を日単位上限12で比較し、異値/曖昧はhold、同値skip、空きのみinsert。review HMACはowner・passkey session hash・operationId・候補digest・完全snapshot digest・5分expiryを結合。confirmで再読後、D1 batch内でsession/expiry・各日の行数と完全行一致をCHECK assertionで保証し、receipt・行監査・新規データ・結果件数を一括確定。receiptは同一operation/digestを再実行せず返す。ACK不明はowner receipt照会、再送の自動化なし。ログ/画像/生tokenなし。A0 UI/consumer/AI契約/訂正取消は別。詳細ADR-0012。

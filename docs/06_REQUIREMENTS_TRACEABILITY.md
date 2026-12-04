@@ -223,3 +223,6 @@ Baseline main `9a6bf549707c0d726dd5b65e4fc0c7334799f340`。Phase Aの設計PRは
 
 ## #320 — REQ-015 / APP-026 / ADR-0011
  tests/step-image-candidates.test.ts と tests/step-image-import-ui.test.tsx で合成JSONの検証、NULL/0、編集・除外、明示未登録表示を確認予定。既存CIと別のAndroid受入・独立レビューを維持。A1/B/Cは未実装。
+
+## #325 — REQ-016 / ARCH-026 / APP-027 / ADR-0012
+src/worker/step-image-import.ts / index.ts、0007 migration、tests/step-image-import.test.ts、scripts/validate-schema.py。合成local D1の認証/CSRF、無変更preview、0/上限/日付、競合・stale、原子rollback、owner/session、receipt/replayを検証予定。実運用とUI・全consumer・AI bridge・訂正取消・独立レビューは未成立。
