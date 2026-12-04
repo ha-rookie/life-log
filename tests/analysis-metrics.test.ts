@@ -51,6 +51,23 @@ describe("Issue #229 observed-only derived metrics",()=>{
     expect(result.excluded.anomalyRows).toBe(1);
     expect(result.windows.map(x=>x.days)).toEqual([7,14,28]);
   });
+  it("includes exact screenshot fallback in daily and period evidence, not unknown sources",()=>{
+    const result=buildAnalysisMetrics({...empty,steps:[
+      {local_day:day(0),steps:0,source_id:"screenshot:steps"},
+      {local_day:day(1),steps:9000,source_id:"screenshot:steps"},
+      {local_day:day(1),steps:4000,source_id:"manual:steps"},
+      {local_day:day(2),steps:1000,source_id:"screenshot:steps"},
+      {local_day:day(2),steps:8000,source_id:"fit"},
+      {local_day:day(3),steps:7777,source_id:"screenshot:other"},
+      {local_day:day(4),steps:null,source_id:"screenshot:steps"}
+    ]},day(0));
+    expect(result.windows[0].steps).toMatchObject({observedDays:3,explicitZeroDays:1,mean:4000});
+    expect(result.daily.at(-1)).toMatchObject({steps:0,stepsSource:"screenshot:steps"});
+    expect(result.daily.at(-2)).toMatchObject({steps:4000,stepsSource:"manual:steps"});
+    expect(result.daily.at(-3)).toMatchObject({steps:8000,stepsSource:"fit"});
+    expect(result.daily.at(-4)).toMatchObject({steps:null,stepsSource:null});
+    expect(result.sourcePriority.steps).toBe("Google_Fit_then_manual_then_screenshot");
+  });
   it("distinct 7-day observations qualify the average; estimates keep their provenance",()=>{
     const result=buildAnalysisMetrics({
       ...empty,

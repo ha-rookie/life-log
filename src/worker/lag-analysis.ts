@@ -1,3 +1,4 @@
+import {loadEffectiveBatches} from "./drink-day-effective";
 /** Read-only Owner-scoped weekly lag evidence, never writes observations. */
 import { buildLagEvidence } from "../shared/lag-analysis";
 import { type MetricBodyRow,type MetricStepRow,type MetricLifestyleRow,
@@ -8,7 +9,7 @@ const DAY=86400000;
 const headers={"Cache-Control":"private, no-store",
   "X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
 const json=(value:unknown,status=200)=>Response.json(value,{status,headers});
-export async function handleLagAnalysis(req:Request,db:MetricDb,owner:string):Promise<Response>{
+export async function handleLagAnalysis(req:Request,db:MetricDb,owner:string,c2=false):Promise<Response>{
   if(req.method!=="GET")return json({error:"METHOD"},405);
   const q=new URL(req.url).searchParams;
   if([...q.keys()].some(k=>k!=="asOf")||q.getAll("asOf").length>1)
@@ -44,7 +45,7 @@ export async function handleLagAnalysis(req:Request,db:MetricDb,owner:string):Pr
     if([bodies,steps,lifestyles,drinks].some(x=>x.results.length>10000))
       return json({error:"TOO_MANY"},422);
     return json(buildLagEvidence({bodies:bodies.results,steps:steps.results,
-      lifestyles:lifestyles.results,drinks:drinks.results},asOf));
+      lifestyles:lifestyles.results,drinks:drinks.results,...(c2?{dateOnly:await loadEffectiveBatches(db,owner,from,until)}:{})},asOf));
   }catch{
     return json({error:"DATA_UNAVAILABLE"},503);
   }
