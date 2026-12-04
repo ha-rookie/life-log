@@ -495,7 +495,7 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
         {historyBusy&&<p role="status">履歴を取得中…</p>}
         {historyError&&<p role="alert">{historyError}</p>}
         {!historyBusy&&!historyError&&historyDrinks.length===0&&dateOnly.length===0&&<p className="hint">選択した期間に飲酒記録はありません。</p>}
-        {dateOnly.length>0&&<><h4>日付のみの追加記録（時刻不明・原本）</h4><ul>{dateOnly.map(b=><li key={b.operationId}>{b.day}：{b.state==="none"?"飲酒なし（明示）":b.rows.map(x=>drinkNames[x.kind]+" "+(x.cups===null?"杯数不明":x.cups+"杯")).join("、")} ／ revision {b.revision}</li>)}</ul><p className="hint">重複・競合の判定は月間カレンダーを参照してください。</p></>}
+        {dateOnly.length>0&&<><h4>日付のみの追加記録（時刻不明）</h4><ul>{dateOnly.map(b=><li key={b.operationId}>{b.day}：{b.state==="none"?"飲酒なし（明示）":b.rows.map(x=>drinkNames[x.kind]+" "+(x.cups===null?"杯数不明":x.cups+"杯")).join("、")} ／ revision {b.revision}{b.projection&&<><br/>原本：{b.projection.original.rows.map(x=>drinkNames[x.kind]+" "+(x.cups===null?"不明":x.cups+"杯")).join("、")||"飲酒なし"} ／ {b.projection.active?"訂正後":"取消済み"} ／ {b.projection.coverage==="included"?"CSVに含む":b.projection.coverage==="additional"?"追加分":"未解決"}{b.projection.sourceChanged?"（出典変更・再確認必要）":""}</>}</li>)}</ul><p className="hint">重複・競合の判定は月間カレンダーを参照してください。</p></>}
         <ul>{historyDrinks.map(d=><li key={d.key} className="mvp-entry">
           <span>{localTime(d.observedAt).replace("T"," ")} · {names[d.kind]} {d.cups}杯
             {d.size?" · "+sizeNames[d.size]:""}

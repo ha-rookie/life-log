@@ -1,4 +1,4 @@
-import {loadDateBatches} from "./drink-day-read";
+import {loadEffectiveBatches} from "./drink-day-effective";
 /** Owner-only GET metrics; read-only D1 queries, no persistence/backfill. */
 import { buildAnalysisMetrics, type MetricBodyRow, type MetricStepRow,
   type MetricLifestyleRow, type MetricDrinkRow } from "../shared/analysis-metrics";
@@ -46,7 +46,7 @@ export async function handleAnalysisMetrics(req:Request,db:MetricDb,owner:string
     if([bodies,steps,lifestyles,drinks].some(x=>x.results.length>10000))
       return response({error:"TOO_MANY"},422);
     return response(buildAnalysisMetrics({
-      bodies:bodies.results,steps:steps.results,lifestyles:lifestyles.results,drinks:drinks.results,...(c2?{dateOnly:await loadDateBatches(db,owner,from,asOf)}:{})
+      bodies:bodies.results,steps:steps.results,lifestyles:lifestyles.results,drinks:drinks.results,...(c2?{dateOnly:await loadEffectiveBatches(db,owner,from,asOf)}:{})
     },asOf));
   }catch{
     return response({error:"DATA_UNAVAILABLE"},503);

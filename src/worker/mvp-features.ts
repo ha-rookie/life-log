@@ -1,4 +1,4 @@
-import {loadDateBatches} from "./drink-day-read";
+import {loadEffectiveBatches} from "./drink-day-effective";
 import {groupDateBatches,resolveDateEvidence} from "../shared/drink-day-evidence";
 import { handleLagAnalysis } from "./lag-analysis";
 import { handleAnalysisMetrics } from "./analysis-metrics";
@@ -129,7 +129,7 @@ async function comparePeriod(db:MvpDb,owner:string,p:{from:string;to:string;days
   }
   // Do not impute drinking=0 for unobserved days or convert past 'drank' to one cup.
   const known=[...ls.values()].filter(l=>l.drinking_presence!==null);
-  const dateBatches=c2?await loadDateBatches(db,owner,p.from,p.to):[];
+  const dateBatches=c2?await loadEffectiveBatches(db,owner,p.from,p.to):[];
   const dayStates=new Map(known.map(x=>[x.local_day,x.drinking_presence]));
   const overlays=[...groupDateBatches(dateBatches)].map(([day,batches])=>{const e=resolveDateEvidence(batches,drinks.results.filter(x=>x.alcohol===1&&jstDate(x.observed_at)===day).reduce((n,x)=>n+x.cups,0),lifestyles.results.filter(x=>x.local_day===day));if(e.conflict)dayStates.delete(day);else if(e.yes)dayStates.set(day,1);else if(e.none)dayStates.set(day,0);return e;});
   const safe=overlays.filter(e=>!e.conflict),sum=(f:(e:typeof overlays[number])=>number)=>safe.reduce((n,e)=>n+f(e),0);
@@ -245,7 +245,7 @@ async function listDrinks(req:Request,db:MvpDb,owner:string,c2=false){
     alcohol:number;cups:number;volumeMl:number|null;abvPct:number|null;size:DrinkSize|null
   }>();
   if(rows.results.length>500)return fail("TOO_MANY",422);
-  return json({from:p.from,to:p.to,...(c2?{dateOnly:await loadDateBatches(db,owner,p.from,p.to)}:{}),entries:rows.results.map(row=>({
+  return json({from:p.from,to:p.to,...(c2?{dateOnly:await loadEffectiveBatches(db,owner,p.from,p.to)}:{}),entries:rows.results.map(row=>({
     key:row.key,observedAt:row.observedAt,
     kind:publicDrinkKind(row.storedKind,row.variant,row.sourceId),
     alcohol:row.alcohol,cups:row.cups,volumeMl:row.volumeMl,abvPct:row.abvPct,size:row.size
@@ -606,9 +606,14 @@ async function exportCsv(req:Request,db:MvpDb,owner:string,c2=false):Promise<Res
     parts.push(["drink_alcohol_basis",x.observed_at,assessment.basis,"basis",x.source_id,label]);
     parts.push(["drink_estimate_rule",x.observed_at,assessment.ruleVersion,"version",x.source_id,label]);
   }
-  if(c2)for(const b of await loadDateBatches(db,owner,p.from,p.to)){
-    parts.push(["drink_day_state",b.day,b.state,"day_precision","manual:drink-day",b.operationId]);
-    for(const x of b.rows){const detail=b.operationId+":"+x.kind;parts.push(["drink_day_cups",b.day,x.cups,"ordered_cups","manual:drink-day",detail],["drink_day_volume",b.day,x.volumeMl,"ml","manual:drink-day",detail],["drink_day_abv",b.day,x.abvPct,"percent","manual:drink-day",detail]);}
+  if(c2)for(const b of await loadEffectiveBatches(db,owner,p.from,p.to)){
+    const original=b.projection?.original??b;
+    parts.push(["drink_day_state",b.day,original.state,"day_precision","manual:drink-day",b.operationId]);
+    if(b.projection){parts.push(["drink_day_effective_state",b.day,b.projection.active?b.state:"retracted","day_precision","manual:drink-day",b.operationId],["drink_day_coverage",b.day,b.projection.coverage,"decision","manual:drink-day",b.operationId]);
+      for(const x of b.rows)parts.push(["drink_day_effective_cups",b.day,x.cups,"ordered_cups","manual:drink-day",b.operationId+":"+x.kind]);
+      for(const e of b.projection.events)parts.push(["drink_day_amendment",b.day,JSON.stringify(e),"audit","manual:drink-day",b.operationId+":"+e.operationId]);
+    }
+    for(const x of original.rows){const detail=b.operationId+":"+x.kind;parts.push(["drink_day_cups",b.day,x.cups,"ordered_cups","manual:drink-day",detail],["drink_day_volume",b.day,x.volumeMl,"ml","manual:drink-day",detail],["drink_day_abv",b.day,x.abvPct,"percent","manual:drink-day",detail]);}
   }
   const outings=await db.prepare("SELECT local_day,category,source_id FROM outings "+
     "WHERE owner_id=? AND local_day>=? AND local_day<=? LIMIT 10001").bind(owner,p.from,p.to)

@@ -1,4 +1,4 @@
-import {loadDateBatches} from "./drink-day-read";
+import {loadEffectiveBatches} from "./drink-day-effective";
 import {groupDateBatches,resolveDateEvidence,type DateBatch} from "../shared/drink-day-evidence";
 import {buildWeightTrend,jstDay,parseDay,type Measurement} from "../shared/weight-trend";
 import {isFitSource} from "./steps-trend";
@@ -24,7 +24,7 @@ function drinkStatus(rows:Lifestyle[],drinks:Drink[],batches:DateBatch[]=[]){
  const presence=[...new Set(daily.map(x=>x.drinking_presence))];
  const counts=[...new Set(daily.map(x=>x.drink_cups).filter(x=>x!==null))];
  const dailyCups=counts.length===1?counts[0]:null;
- if(batches.length){const e=resolveDateEvidence(batches,timedCups,rows);const extra={dateOnlyKnownCups:e.knownCups,dateOnlyUnknownCount:e.unknownCount,dateOnlyConflict:e.conflict};if(e.conflict)return {state:"conflict",cups:null,timedCups,dailyCups,...extra};if(e.yes)return {state:e.unknownCount?"unknown-cups":"recorded",cups:e.unknownCount?null:timedCups+e.knownCups,timedCups,dailyCups,...extra};if(e.none)return {state:"none",cups:0,timedCups,dailyCups,...extra};}
+ if(batches.length){const e=resolveDateEvidence(batches,timedCups,rows);const extra={dateOnlyKnownCups:e.knownCups,dateOnlyUnknownCount:e.unknownCount,dateOnlyConflict:e.conflict};if(e.conflict)return {state:"conflict",cups:null,timedCups,dailyCups,...extra};if(e.aggregate){if(presence.length>1||counts.length>1||dailyCups!==null&&timedCups>dailyCups)return {state:"conflict",cups:null,timedCups,dailyCups,...extra,dateOnlyConflict:true};const cups=dailyCups===null||e.unknownCount?null:dailyCups+e.knownCups;return {state:cups===null?"unknown-cups":"recorded",cups,timedCups,dailyCups,...extra};}if(e.yes)return {state:e.unknownCount?"unknown-cups":"recorded",cups:e.unknownCount?null:timedCups+e.knownCups,timedCups,dailyCups,...extra};if(e.none)return {state:"none",cups:0,timedCups,dailyCups,...extra};}
 
  const conflict=presence.length>1||counts.length>1||presence.includes(0)&&timedCups>0||(presence.includes(1)&&dailyCups!==null&&timedCups>dailyCups);
  if(conflict)return {state:"conflict",cups:null,timedCups,dailyCups};
@@ -56,7 +56,7 @@ export async function handleRecordMonth(req:Request,db:MonthDb,owner:string,now=
  const result=await db.batch(statements) as [{results:Measurement[]},{results:Step[]},{results:Lifestyle[]},{results:Drink[]},{results:Outing[]}];
  if(result.length!==5||result.some(x=>!Array.isArray(x.results)))throw Error("RESULT");
  if(result.some(x=>x.results.length>CAP))return reply({error:"TOO_MANY"},422);
- const batches=groupDateBatches(c2?await loadDateBatches(db,owner,from,through):[]);
+ const batches=groupDateBatches(c2?await loadEffectiveBatches(db,owner,from,through):[]);
  const weights=buildWeightTrend(result[0].results,from,through).days;
  const step=group(result[1].results,x=>x.local_day),life=group(result[2].results,x=>x.local_day),drink=group(result[3].results,x=>jstDay(Date.parse(x.observed_at))),out=group(result[4].results,x=>x.local_day);
  return reply({version:1,month,through,days:days.map((day,i)=>{

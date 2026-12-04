@@ -1,4 +1,4 @@
-import {loadDateBatches} from "./drink-day-read";
+import {loadEffectiveBatches} from "./drink-day-effective";
 /** Read-only Owner-scoped weekly lag evidence, never writes observations. */
 import { buildLagEvidence } from "../shared/lag-analysis";
 import { type MetricBodyRow,type MetricStepRow,type MetricLifestyleRow,
@@ -45,7 +45,7 @@ export async function handleLagAnalysis(req:Request,db:MetricDb,owner:string,c2=
     if([bodies,steps,lifestyles,drinks].some(x=>x.results.length>10000))
       return json({error:"TOO_MANY"},422);
     return json(buildLagEvidence({bodies:bodies.results,steps:steps.results,
-      lifestyles:lifestyles.results,drinks:drinks.results,...(c2?{dateOnly:await loadDateBatches(db,owner,from,until)}:{})},asOf));
+      lifestyles:lifestyles.results,drinks:drinks.results,...(c2?{dateOnly:await loadEffectiveBatches(db,owner,from,until)}:{})},asOf));
   }catch{
     return json({error:"DATA_UNAVAILABLE"},503);
   }

@@ -191,7 +191,7 @@ export function buildAnalysisMetrics(input:MetricInput,asOf:string){
     let alcoholG=drinkingStatus==="no"?0:
       drinkingStatus==="yes"&&fullyQuantified
         ?rounded(assessed.reduce((n,a)=>n+(a?.grams??0),0)):null;
-    const e=c2.get(localDay);if(e){if(e.conflict){drinkingStatus="unknown";alcoholG=null;}else if(e.yes){drinkingStatus="yes";alcoholG=e.fullyQuantified&&(alcoholEntries.length===0||fullyQuantified)?rounded((alcoholEntries.length?assessed.reduce((n,a)=>n+(a?.grams??0),0):0)+e.enteredG):null;}else if(e.none){drinkingStatus="no";alcoholG=0;}else if(drinkingStatus==="no"&&statedDrinks?.drinking_presence!==0){drinkingStatus="unknown";alcoholG=null;}}
+    const e=c2.get(localDay);if(e){if(e.conflict){drinkingStatus="unknown";alcoholG=null;}else if(e.aggregate){drinkingStatus="yes";alcoholG=null;}else if(e.yes){drinkingStatus="yes";alcoholG=e.fullyQuantified&&(alcoholEntries.length===0||fullyQuantified)?rounded((alcoholEntries.length?assessed.reduce((n,a)=>n+(a?.grams??0),0):0)+e.enteredG):null;}else if(e.none){drinkingStatus="no";alcoholG=0;}else if(drinkingStatus==="no"&&statedDrinks?.drinking_presence!==0){drinkingStatus="unknown";alcoholG=null;}}
     const bodyValues=body?composition(body):null;
     return {
       day:localDay,
@@ -205,7 +205,7 @@ export function buildAnalysisMetrics(input:MetricInput,asOf:string){
     };
   });
   return {
-    asOf,timezone:"Asia/Tokyo" as const,ruleVersion:input.dateOnly?"metrics-2026-12-04-c2-v1" as const:"metrics-2026-11-15-v1" as const,
+    asOf,timezone:"Asia/Tokyo" as const,ruleVersion:input.dateOnly?"metrics-2026-12-04-c2-v2" as const:"metrics-2026-11-15-v1" as const,
     sourcePriority:{weight:"ECLEAR_then_manual",steps:"Google_Fit_then_manual"},
     excluded:{anomalyRows:excludedAnomalies,unsupportedBodyRows:excludedUnsupported},
     windows,daily,
