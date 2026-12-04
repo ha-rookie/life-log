@@ -16,5 +16,6 @@ it("requires a complete atomic read batch rather than independent fallback SELEC
  const extra={results:[{sentinel:1}]};const db={prepare,batch:async(s:unknown[])=>{calls++;expect(s).toHaveLength(3);return [extra,{results:[]},{results:[]}];}};
  expect(await readC2Snapshot(db,"owner",day,day,[{}])).toEqual({extra:[extra],dateOnly:[]});expect(calls).toBe(1);expect(queries).toHaveLength(2);
  await expect(readC2Snapshot({prepare},"owner",day,day)).rejects.toThrow("SNAPSHOT_UNAVAILABLE");
- await expect(readC2Snapshot({prepare,batch:async()=>[{results:[]}]},"owner",day,day)).rejects.toThrow("SNAPSHOT_RESULT");
+ const incomplete={prepare,batch:async()=>[{results:[]}]};
+ await expect(readC2Snapshot(incomplete,"owner",day,day)).rejects.toThrow("SNAPSHOT_RESULT");
 });

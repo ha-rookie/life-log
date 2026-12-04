@@ -1,4 +1,5 @@
 import {isSafeLocalImport,type ImportDb,type Statement} from "./import";
+import {loadAmendmentState,eventQuery} from "./drink-day-amend";
 import {jstDay,parseDay} from "../shared/weight-trend";
 import {isDrinkKind,type DrinkKind} from "../shared/drink-measures";
 const VERSION="drink-day-v1",CAP=10;
@@ -38,15 +39,16 @@ export function args(o:string,d:string){const min=Math.floor(Date.parse(d+"T00:0
 export const snapshotSql="SELECT ("+queries[0]+") timed,("+queries[1]+") daily,("+queries[2]+") batches,("+queries[3]+") items";
 export function validateSnapshot(s:Snapshot|null){if(!s||Object.values(s).some(x=>typeof x!=="string"||!Array.isArray(JSON.parse(x))||JSON.parse(x).length>50))throw Error("CAP");return s;}
 export async function snapshot(db:ImportDb,o:string,d:string){return validateSnapshot(await db.prepare(snapshotSql).bind(...args(o,d).flat()).first<Snapshot>());}
-function evidence(s:Snapshot,c:Candidate){
- const timed=JSON.parse(s.timed) as unknown[][],daily=JSON.parse(s.daily) as unknown[][],batches=JSON.parse(s.batches) as unknown[][],items=JSON.parse(s.items) as unknown[][];
+function evidence(st:Awaited<ReturnType<typeof loadAmendmentState>>,c:Candidate){
+ const timed=JSON.parse(st.snap.timed) as unknown[][],daily=JSON.parse(st.snap.daily) as unknown[][],batches=JSON.parse(st.snap.batches) as unknown[][];
  const timedCups=timed.filter(x=>x[3]===1).reduce((n,x)=>n+Number(x[4]),0);
- const known=items.filter(x=>x[1]!=="non_alcohol"),additionalKnownCups=known.reduce((n,x)=>n+(typeof x[2]==="number"?x[2]:0),0);
- const dailyCounts=daily.filter(x=>x[2]===0||x[2]===1).map(x=>({presence:x[2],cups:x[3],source:x[0]}));
- const hasAlcohol=timedCups>0||batches.some(x=>x[2]==="drank")||dailyCounts.some(x=>x.presence===1);
- const hasNone=batches.some(x=>x[2]==="none")||dailyCounts.some(x=>x.presence===0);
- const conflict=c.state==="none"?(hasAlcohol||hasNone):c.state==="drank"&&(hasNone||dailyCounts.some(x=>x.presence===1));
- return {revision:batches.length,timedCups,dailyCounts,additionalKnownCups,additionalUnknown:known.some(x=>x[2]===null),conflict};
+ const live=st.targets.filter(t=>t.current.active),dailyCounts=daily.filter(x=>x[2]===0||x[2]===1).map(x=>({presence:x[2],cups:x[3],source:x[0]}));
+ const csvYes=dailyCounts.some(x=>x.presence===1),csvNone=dailyCounts.some(x=>x.presence===0);
+ const known=live.filter(t=>!(csvYes&&!csvNone&&t.current.coverage==="included"&&t.current.sourceDigest===st.source)).flatMap(t=>t.current.rows.filter(x=>x.kind!=="non_alcohol"));
+ const hasAlcohol=timedCups>0||live.some(t=>t.current.state==="drank")||csvYes;
+ const hasNone=live.some(t=>t.current.state==="none")||csvNone;
+ const conflict=c.state==="none"?(hasAlcohol||hasNone):c.state==="drank"&&(hasNone||csvYes);
+ return {revision:batches.length,timedCups,dailyCounts,additionalKnownCups:known.reduce((n,x)=>n+(x.cups??0),0),additionalUnknown:known.some(x=>x.cups===null),conflict};
 }
 const canonical=(c:Candidate)=>JSON.stringify(c);
 export async function mac(key:string,input:string,signature?:string){const k=await crypto.subtle.importKey("raw",enc.encode(key),{name:"HMAC",hash:"SHA-256"},false,["sign","verify"]);return signature===undefined?hex(new Uint8Array(await crypto.subtle.sign("HMAC",k,enc.encode(input)))):crypto.subtle.verify("HMAC",k,Uint8Array.from(signature.match(/../g)!,x=>parseInt(x,16)),enc.encode(input));}
@@ -60,7 +62,6 @@ async function receipt(db:ImportDb,o:string,op:string,expected?:string){
  return json({status:"confirmed",operationId:op,day:x.local_day,revision:x.revision,state:x.state,recordedAt:x.recorded_at,rows:candidate.rows});
 }
 export function assertion(db:ImportDb,o:string,op:string,n:number,condition:string,values:unknown[]){return db.prepare("INSERT INTO drink_day_asserts VALUES(?,?,?,CASE WHEN "+condition+" THEN 1 ELSE 0 END)").bind(o,op,n,...values);}
-async function amended(db:ImportDb,o:string,d:string){return !!await db.prepare("SELECT operation_id FROM drink_day_amendments WHERE owner_id=? AND local_day=? LIMIT 1").bind(o,d).first();}
 export async function handleDrinkDayBatch(req:Request,db:ImportDb,o:string,config:Config={}):Promise<Response>{
  const url=new URL(req.url),key=config.reviewKey;
  if(o!=="owner"||!isSafeLocalImport(req,config.enabled)||url.search||req.headers.get("Sec-Fetch-Site")!=="same-origin"||req.headers.get("X-Life-Log-Intent")!==VERSION||req.headers.get("Content-Type")?.split(";")[0].trim()!=="application/json"||!key||enc.encode(key).length<32)return fail("DISABLED",403);
@@ -74,7 +75,7 @@ export async function handleDrinkDayBatch(req:Request,db:ImportDb,o:string,confi
   let c:Candidate;try{c=normalize(v.candidate);}catch{return fail("CANDIDATE",422);}
   const raw=canonical(c),d=await digest(raw),now=Math.floor(Date.now()/1000);
   if(action==="preview"){
-   const snap=await snapshot(db,o,c.day),ev=evidence(snap,c);if(await amended(db,o,c.day))ev.conflict=true;const op=crypto.randomUUID(),expiry=now+300,h=await digest(JSON.stringify(snap));
+   const st=await loadAmendmentState(db,o,c.day),ev=evidence(st,c);const op=crypto.randomUUID(),expiry=now+300,h=await digest(JSON.stringify([st.snap,st.eventJson]));
    const token=expiry+"."+await mac(key,JSON.stringify([VERSION,o,s,op,d,h,expiry]));
    return json({status:"preview",operationId:op,reviewToken:token,day:c.day,evidence:ev,rows:c.rows});
   }
@@ -83,12 +84,12 @@ export async function handleDrinkDayBatch(req:Request,db:ImportDb,o:string,confi
   const prior=await receipt(db,o,op,d);if(prior)return prior;
   const m=/^(\d{1,12})\.([a-f0-9]{64})$/.exec(t),expiry=m?Number(m[1]):0;
   if(!m||expiry<=now||expiry>now+300)return fail("REVIEW_STALE",409);
-  const snap=await snapshot(db,o,c.day),ev=evidence(snap,c),h=await digest(JSON.stringify(snap));
+  const st=await loadAmendmentState(db,o,c.day),snap=st.snap,ev=evidence(st,c),h=await digest(JSON.stringify([snap,st.eventJson]));
   if(!await mac(key,JSON.stringify([VERSION,o,s,op,d,h,expiry]),m[2]))return await receipt(db,o,op,d)??fail("REVIEW_STALE",409);
-  if(ev.conflict||await amended(db,o,c.day))return fail("SOURCE_CONFLICT",409);
+  if(ev.conflict)return fail("SOURCE_CONFLICT",409);
   const guardArgs=args(o,c.day),values=Object.values(snap);
   const ops:Statement[]=[assertion(db,o,op,0,SESSION+" AND unixepoch()<?",[o,s,expiry]),assertion(db,o,op,1,queries.map(q=>"("+q+")=?").join(" AND "),guardArgs.flatMap((a,i)=>[...a,values[i]]))];
-  ops.push(assertion(db,o,op,3,"NOT EXISTS(SELECT 1 FROM drink_day_amendments WHERE owner_id=? AND local_day=?)",[o,c.day]));
+  ops.push(assertion(db,o,op,3,"("+eventQuery+")=?",[o,c.day,st.eventJson]));
   ops.push(db.prepare("INSERT INTO drink_day_batches VALUES(?,?,?,?,?,'manual:drink-day',?,?,?,?,?)").bind(o,op,c.day,ev.revision+1,c.state,new Date().toISOString(),d,h,raw,c.rows.length));
   for(const row of c.rows)ops.push(db.prepare("INSERT INTO drink_day_batch_rows VALUES(?,?,?,?,?,?)").bind(o,op,row.kind,row.cups,row.volumeMl,row.abvPct));
   ops.push(assertion(db,o,op,2,"(SELECT count(*) FROM drink_day_batch_rows WHERE owner_id=? AND operation_id=?)=?",[o,op,c.rows.length]));
