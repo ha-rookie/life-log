@@ -61,7 +61,7 @@ const isFitStepSource=(s:string):boolean=>
   s.startsWith("google-fit:")||s.startsWith("csv:fit")||
   s.startsWith("csv:google_fit")||s.startsWith("csv:google-fit");
 const stepRank=(s:string):number=>
-  isFitStepSource(s)?0:s.startsWith("manual:")?1:2;
+  isFitStepSource(s)?0:s.startsWith("manual:")?1:s==="screenshot:steps"?2:3;
 const preferStep=(old:S|undefined,next:S):S=>
   !old||stepRank(next.source_id)<stepRank(old.source_id)?next:old;
 const weightRank=(s:string):number=>
@@ -112,7 +112,7 @@ async function comparePeriod(db:MvpDb,owner:string,p:{from:string;to:string;days
     // Google Fit is the canonical step record, never sum duplicate sources.
     // CSV lifestyle steps are reference-only; explicit manual inputs remain
     // eligible if that day has no Fit observation.
-    if(s.steps===null||!(isFitStepSource(s.source_id)||s.source_id.startsWith("manual:")))continue;
+    if(s.steps===null||stepRank(s.source_id)===3)continue;
     days.set(s.local_day,preferStep(days.get(s.local_day),s));
   }
   const ls=new Map<string,L>();

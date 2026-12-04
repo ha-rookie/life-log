@@ -1,0 +1,26 @@
+{
+  "name": "ライフログ",
+  "short_name": "ライフログ",
+  "id": "/",
+  "start_url": "/#data",
+  "scope": "/",
+  "display": "standalone",
+  "share_target": {
+    "action": "/share/csv",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "files": [
+        {
+          "name": "file",
+          "accept": [
+            "text/csv",
+            ".csv",
+            "application/vnd.ms-excel",
+            "application/octet-stream"
+          ]
+        }
+      ]
+    }
+  }
+}
