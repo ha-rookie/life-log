@@ -100,11 +100,11 @@ if(x?.n!==2||x?.filled!==1)throw Error("Local D1 readback does not match 1 enric
 console.log("PASS local D1: 1 enriched 7-field measurement preserved; 1 normal measurement; no duplicates");
 NODE
 npx --no-install wrangler d1 execute DB --env uat --local --persist-to "$state" --json \
- --command "SELECT (SELECT count(*) FROM drink_day_batches WHERE owner_id='owner') AS batches,(SELECT count(*) FROM drink_day_batch_rows WHERE owner_id='owner') AS items,(SELECT count(*) FROM drink_day_batch_rows WHERE cups IS NULL) AS unknowns,(SELECT count(*) FROM drink_day_asserts) AS guards,(SELECT count(*) FROM drink_entries WHERE id='synthetic-c2-timed' AND observed_at='2025-01-02T20:00:00+09:00' AND cups=3) AS originals,(SELECT count(*) FROM drink_entries) AS timed" >"$tmp/c2-results.json"
+ --command "SELECT (SELECT count(*) FROM drink_day_batches WHERE owner_id='owner') AS batches,(SELECT count(*) FROM drink_day_batch_rows WHERE owner_id='owner') AS items,(SELECT count(*) FROM drink_day_batch_rows WHERE cups IS NULL) AS unknowns,(SELECT count(*) FROM drink_day_asserts) AS guards,(SELECT count(*) FROM drink_entries WHERE id='synthetic-c2-timed' AND observed_at='2025-01-02T20:00:00+09:00' AND cups=3) AS originals,(SELECT count(*) FROM drink_entries) AS timed,(SELECT count(*) FROM drink_day_amendments WHERE owner_id='owner') AS amendments" >"$tmp/c2-results.json"
 node --input-type=module - "$tmp/c2-results.json" <<'NODE'
 import {readFileSync} from "node:fs";
 const x=JSON.parse(readFileSync(process.argv[2],"utf8"))[0]?.results?.[0];
-if(x?.batches!==1||x?.items!==2||x?.unknowns!==1||x?.guards!==0||x?.originals!==1||x?.timed!==1)throw Error("C2 SQL readback mismatch");
-console.log("PASS C2_D1_READBACK: one batch, two kind rows, one unknown, original timed record preserved");
+if(x?.batches!==2||x?.items!==3||x?.unknowns!==1||x?.guards!==0||x?.originals!==1||x?.timed!==1||x?.amendments!==4)throw Error("C2 SQL readback mismatch");
+console.log("PASS C2_D1_READBACK: two batches, three kind rows, one unknown, four amendments, original timed record preserved");
 NODE
 echo "PASS: real browser -> real Worker -> synthetic local D1, virtual WebAuthn; remote accesses: 0"

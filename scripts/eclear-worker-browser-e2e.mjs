@@ -231,6 +231,34 @@ try{
   assert(csvRows.some(r=>r[0]==="drink_day_cups"&&r[1]===c2day&&r[2]===""&&r[4]==="manual:drink-day"&&r[6]==="null"));
   assert(csvRows.some(r=>r[0]==="drink"&&r[1]==="2025-01-02T20:00:00+09:00"&&r[2]==="3"));
   assert(csvRows.filter(r=>r[0].startsWith("drink_day_")).every(r=>r[1]===c2day));
+  // Recent date: actual authenticated Worker requests from browser, no synthetic API interception.
+  const recent=await js("new Date(Date.now()+9*3600000-2*86400000).toISOString().slice(0,10)");
+  const call=async(path,data,intent)=>{const response=await js("(async()=>{const r=await fetch("+JSON.stringify(path)+",{method:'POST',headers:{'Content-Type':'application/json','X-Life-Log-Intent':"+JSON.stringify(intent)+"},body:"+JSON.stringify(JSON.stringify(data))+"});return {status:r.status,body:await r.json()}})()");assert.equal(response.status,200,JSON.stringify(response));return response.body;};
+  const get=async(path)=>js("fetch("+JSON.stringify(path)+").then(async r=>{if(!r.ok)throw Error('HTTP '+r.status);return r.json()})");
+  const candidate={version:1,day:recent,state:"drank",additional:true,rows:[{kind:"beer",cups:2,volumeMl:350,abvPct:5}]};
+  const pre=await call("/api/drink-day/preview",{candidate},"drink-day-v1");
+  const reg=await call("/api/drink-day/confirm",{candidate,operationId:pre.operationId,reviewToken:pre.reviewToken,confirmed:true},"drink-day-v1");
+  const metric=async()=>{const v=await get("/api/mvp/metrics?asOf="+recent);return v.daily.find(d=>d.day===recent);};
+  assert.equal((await metric()).dateOnlyKnownCups,2);assert.equal((await metric()).drinkingStatus,"yes");
+  const importBody={source:"lifestyle",csv:"local_day,drinking_presence,drink_cups,steps\n"+recent+",1,3,\n"};
+  const imp=await call("/api/import/preview",importBody,"manual-write-v1");assert.equal(imp.errors.length,0);
+  await call("/api/import/confirm",{...importBody,confirmed:true,hash:imp.hash},"manual-write-v1");
+  assert.equal((await metric()).dateOnlyConflict,true);assert.equal((await metric()).alcoholG,null);
+  const monthView=async()=>{const v=await get("/api/mvp/record-month?month="+recent.slice(0,7));return v.days.find(d=>d.day===recent).drinks;};
+  assert.equal((await monthView()).state,"conflict");
+  const amend=async(action,rev,replacement,coverage)=>{const candidate={targetId:reg.operationId,day:recent,expectedRevision:rev,action,reason:"synthetic acceptance",replacement,coverage};const a=await call("/api/drink-day-amend/preview",{candidate},"drink-day-amend-v1");return call("/api/drink-day-amend/confirm",{candidate,operationId:a.operationId,reviewToken:a.reviewToken,confirmed:true},"drink-day-amend-v1");};
+  await amend("coverage",0,null,"additional");
+  assert.equal((await monthView()).cups,5);assert.equal((await metric()).dateOnlyConflict,false);assert.equal((await metric()).alcoholG,null);
+  await amend("replace",1,{state:"drank",rows:[{kind:"beer",cups:4,volumeMl:350,abvPct:5}]},null);
+  assert.equal((await monthView()).state,"conflict");
+  await amend("coverage",2,null,"included");
+  assert.equal((await monthView()).cups,3);assert.equal((await metric()).dateOnlyKnownCups,0);
+  const history2=await get("/api/mvp/drinks?from="+recent+"&to="+recent);assert.equal(history2.dateOnly[0].projection.original.rows[0].cups,2);assert.equal(history2.dateOnly[0].rows[0].cups,4);
+  await amend("retract",3,null,null);
+  assert.equal((await monthView()).cups,3);assert.equal((await metric()).dateOnlyKnownCups,0);
+  const last=await get("/api/mvp/drinks?from="+recent+"&to="+recent);assert.equal(last.dateOnly[0].projection.active,false);assert.equal(last.dateOnly[0].projection.events.length,4);
+  const output=await js("fetch('/api/mvp/export?from="+recent+"&to="+recent+"').then(r=>r.text())");assert(output.includes('"drink_day_effective_state","'+recent+'","retracted"'));assert(output.includes('"drink_day_cups","'+recent+'","2"'));assert(output.includes('"drink_day_amendment"'));
+  console.log("PASS C2_AMENDMENT_RECENT_E2E: real registration, CSV import conflict, additional, correction invalidation, included, retraction, metrics and original audit");
   console.log("PASS C2_CONSUMERS_BROWSER: month/history/compare/CSV day precision and unknown");
   console.log("PASS C2_BROWSER_INTEGRATION: calendar, two kinds, existing history, explicit confirm and durable receipt");
   console.log(JSON.stringify({
