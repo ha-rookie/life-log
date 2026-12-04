@@ -44,11 +44,11 @@ export async function getDashboard(db:Database,ownerId:string):Promise<Dashboard
       " AND steps IS NOT NULL AND"+
       " (source_id='fit' OR source_id='google_fit' OR source_id='google-fit'"+
       " OR source_id LIKE 'fit:%' OR source_id LIKE 'google_fit:%'"+
-      " OR source_id LIKE 'csv:fit%' OR source_id LIKE 'manual:%')"+
+      " OR source_id LIKE 'csv:fit%' OR source_id LIKE 'manual:%' OR source_id='screenshot:steps')"+
       " ORDER BY local_day DESC,CASE"+
       " WHEN source_id='fit' OR source_id='google_fit' OR source_id='google-fit'"+
       " OR source_id LIKE 'fit:%' OR source_id LIKE 'google_fit:%'"+
-      " OR source_id LIKE 'csv:fit%' THEN 0 ELSE 1 END ASC LIMIT 1"
+      " OR source_id LIKE 'csv:fit%' THEN 0 WHEN source_id LIKE 'manual:%' THEN 1 ELSE 2 END ASC LIMIT 1"
     ).bind(ownerId).first<{steps:number;local_day:string;source_id:string}>()
   ]);
   return {

@@ -1,0 +1,3 @@
+# [#289][C2-UI] Date-only drink entry from selected calendar day
+Fixed #344 baseline, inherited paths explicitly scoped for main-based CI. Local-only panel linked to selected day, existing timed/daily/supplemental evidence from C2 preview, per-kind plus/minus/direct input, unknown cups and explicit none, no time, explicit nonoverlap and confirmation, durable receipt and uncertain result lock. No existing mutation or Consumers changes. UI independent from unmerged Core, synthetic tests; combined Core+UI verification later. Verification branch not release candidate.
+Base 2a91ebc6c78aa40aa01dd768b72ce9ab90c371d2. Local synthetic only; no remote activation or merge.

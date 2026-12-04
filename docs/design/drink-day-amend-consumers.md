@@ -1,0 +1,2 @@
+# Amendment Consumers #360
+Base c69d10a50f0119e7e73cb31b0564f812b38a0e33; immutable history readback, verified event chain, current source fingerprint. Retracted or included-in-CSV rows excluded from contributions but original retained. Additional decision applies only to current exact source; CSV aggregate plus additional, no sum with overlapping timed entries. Unresolved or changed source holds addition, unknown count and grams remain unknown. Calendar/history/compare/metrics/lag/CSV and actual recent synthetic import E2E. No AI Bridge, remote operations or merge.
