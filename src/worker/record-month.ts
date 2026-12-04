@@ -1,4 +1,4 @@
-import {loadEffectiveBatches} from "./drink-day-effective";
+import {readC2Snapshot} from "./drink-day-effective";
 import {groupDateBatches,resolveDateEvidence,type DateBatch} from "../shared/drink-day-evidence";
 import {buildWeightTrend,jstDay,parseDay,type Measurement} from "../shared/weight-trend";
 import {isFitSource} from "./steps-trend";
@@ -53,10 +53,11 @@ export async function handleRecordMonth(req:Request,db:MonthDb,owner:string,now=
  db.prepare("SELECT local_day,drinking_presence,drink_cups,lunch_kind,dinner_kind,late_meal,source_id FROM lifestyle_days WHERE owner_id=? AND local_day>=? AND local_day<=? ORDER BY local_day,source_id LIMIT 10001").bind(owner,from,through),
  db.prepare("SELECT observed_at,alcohol,cups FROM drink_entries WHERE owner_id=? AND unixepoch(observed_at)>=? AND unixepoch(observed_at)<? ORDER BY observed_at,id LIMIT 10001").bind(owner,min,max),
  db.prepare("SELECT local_day FROM outings WHERE owner_id=? AND local_day>=? AND local_day<=? ORDER BY local_day,id LIMIT 10001").bind(owner,from,through)];
- const result=await db.batch(statements) as [{results:Measurement[]},{results:Step[]},{results:Lifestyle[]},{results:Drink[]},{results:Outing[]}];
+ const snapshot=c2?await readC2Snapshot(db,owner,from,through,statements):null;
+ const result=(snapshot?snapshot.extra:await db.batch(statements)) as [{results:Measurement[]},{results:Step[]},{results:Lifestyle[]},{results:Drink[]},{results:Outing[]}];
  if(result.length!==5||result.some(x=>!Array.isArray(x.results)))throw Error("RESULT");
  if(result.some(x=>x.results.length>CAP))return reply({error:"TOO_MANY"},422);
- const batches=groupDateBatches(c2?await loadEffectiveBatches(db,owner,from,through):[]);
+ const batches=groupDateBatches(snapshot?.dateOnly??[]);
  const weights=buildWeightTrend(result[0].results,from,through).days;
  const step=group(result[1].results,x=>x.local_day),life=group(result[2].results,x=>x.local_day),drink=group(result[3].results,x=>jstDay(Date.parse(x.observed_at))),out=group(result[4].results,x=>x.local_day);
  return reply({version:1,month,through,days:days.map((day,i)=>{

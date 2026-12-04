@@ -2,9 +2,14 @@ import {validDateItem,type DateBatch,type DateItem} from "../shared/drink-day-ev
 import {parseDay} from "../shared/weight-trend";
 type ReadDb={prepare(s:string):{bind(...v:unknown[]):{all<T>():Promise<{results:T[]}>}}};
 type Row={operation_id:string;local_day:string;revision:number;state:DateBatch["state"];recorded_at:string;request_digest:string;candidate_json:string;expected_rows:number;kind:DateItem["kind"]|null;cups:number|null;volume_ml:number|null;abv_pct:number|null};
+export const dateBatchSql="SELECT b.operation_id,b.local_day,b.revision,b.state,b.recorded_at,b.request_digest,b.candidate_json,b.expected_rows,r.kind,r.cups,r.volume_ml,r.abv_pct FROM drink_day_batches b LEFT JOIN drink_day_batch_rows r ON b.owner_id=r.owner_id AND b.operation_id=r.operation_id WHERE b.owner_id=? AND b.local_day>=? AND b.local_day<=? ORDER BY b.local_day,b.revision,r.kind LIMIT 10001";
 export async function loadDateBatches(db:ReadDb,owner:string,from:string,to:string):Promise<DateBatch[]>{
  if(owner!=="owner"||parseDay(from)===null||parseDay(to)===null||from>to)throw Error("RANGE");
- const {results}=await db.prepare("SELECT b.operation_id,b.local_day,b.revision,b.state,b.recorded_at,b.request_digest,b.candidate_json,b.expected_rows,r.kind,r.cups,r.volume_ml,r.abv_pct FROM drink_day_batches b LEFT JOIN drink_day_batch_rows r ON b.owner_id=r.owner_id AND b.operation_id=r.operation_id WHERE b.owner_id=? AND b.local_day>=? AND b.local_day<=? ORDER BY b.local_day,b.revision,r.kind LIMIT 10001").bind(owner,from,to).all<Row>();
+ const {results}=await db.prepare(dateBatchSql).bind(owner,from,to).all<Row>();
+ return decodeDateBatches(results);
+}
+export async function decodeDateBatches(results:Row[]):Promise<DateBatch[]>{
+ if(!Array.isArray(results))throw Error("RESULT");
  if(results.length>10000)throw Error("TOO_MANY");
  const map=new Map<string,{head:Row;batch:DateBatch}>();
  for(const r of results){let item=map.get(r.operation_id);if(!item){item={head:r,batch:{operationId:r.operation_id,day:r.local_day,revision:r.revision,state:r.state,recordedAt:r.recorded_at,rows:[]}};map.set(r.operation_id,item);}

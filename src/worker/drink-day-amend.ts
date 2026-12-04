@@ -1,6 +1,6 @@
 import {isSafeLocalImport,type ImportDb,type Statement} from "./import";
-import {digest,uuid,exact,SESSION,active,normalize,read,session,snapshot,queries,args,mac,assertion} from "./drink-day-batch";
-import {loadDateBatches} from "./drink-day-read";
+import {digest,uuid,exact,SESSION,active,normalize,read,session,snapshotSql,validateSnapshot,queries,args,mac,assertion} from "./drink-day-batch";
+import {dateBatchSql,decodeDateBatches} from "./drink-day-read";
 import {parseDay,jstDay} from "../shared/weight-trend";
 import type {DateItem,DateBatch} from "../shared/drink-day-evidence";
 type Effective={state:DateBatch["state"];rows:DateItem[];active:boolean;coverage:"included"|"additional"|"unresolved";sourceDigest:string|null};
@@ -38,10 +38,12 @@ export async function replayEvents(b:DateBatch,events:Event[]){
  const next=transition(current,c,e.source_digest);if(JSON.stringify(next)!==e.after_json)throw Error("EVENT_TRANSITION");current=next;revision++;}
  return {current,revision};
 }
-async function state(db:ImportDb,o:string,day:string){
- const snap=await snapshot(db,o,day),v=await db.prepare("SELECT ("+eventQuery+") events").bind(o,day).first<{events:string}>();
+export async function loadAmendmentState(db:ImportDb,o:string,day:string){
+ const out=await db.batch([db.prepare(snapshotSql).bind(...args(o,day).flat()),db.prepare("SELECT ("+eventQuery+") events").bind(o,day),db.prepare(dateBatchSql).bind(o,day,day)]) as {results:unknown[]}[];
+ if(out.length!==3||out.some(x=>!Array.isArray(x.results))||out[0].results.length!==1||out[1].results.length!==1)throw Error("SNAPSHOT_RESULT");
+ const snap=validateSnapshot(out[0].results[0] as Parameters<typeof validateSnapshot>[0]),v=out[1].results[0] as {events:string};
  if(!v||typeof v.events!=="string")throw Error("EVENTS");const rows=JSON.parse(v.events) as unknown[][];if(!Array.isArray(rows)||rows.length>100)throw Error("CAP");
- const original=await loadDateBatches(db,o,day,day),events=rows.map(rowToEvent),source=await sourceFingerprint(snap);
+ const original=await decodeDateBatches(out[2].results as Parameters<typeof decodeDateBatches>[0]),events=rows.map(rowToEvent),source=await sourceFingerprint(snap);
  const targets=await Promise.all(original.map(async b=>({original:b,...await replayEvents(b,events.filter(e=>e.target_id===b.operationId))})));
  if(events.some(e=>!original.some(b=>b.operationId===e.target_id)))throw Error("ORPHAN");
  return {snap,eventJson:v.events,source,targets,events};
@@ -57,13 +59,13 @@ export async function handleDrinkDayAmend(req:Request,db:ImportDb,o:string,confi
  let v:unknown;try{v=await read(req);}catch{return fail("PAYLOAD");}
  const action=u.pathname.slice("/api/drink-day-amend/".length);
  if(action==="receipt"){if(!exact(v,["operationId"])||typeof v.operationId!=="string"||!uuid.test(v.operationId))return fail("PAYLOAD");return await receipt(db,o,v.operationId)??fail("NOT_FOUND",404);}
- if(action==="inspect"){if(!exact(v,["day"])||typeof v.day!=="string"||parseDay(v.day)===null||v.day>=jstDay(Date.now()))return fail("DAY");const st=await state(db,o,v.day);return json({day:v.day,targets:st.targets,sourceDigest:st.source,daily:JSON.parse(st.snap.daily),timed:JSON.parse(st.snap.timed)});}
+ if(action==="inspect"){if(!exact(v,["day"])||typeof v.day!=="string"||parseDay(v.day)===null||v.day>=jstDay(Date.now()))return fail("DAY");const st=await loadAmendmentState(db,o,v.day);return json({day:v.day,targets:st.targets,sourceDigest:st.source,daily:JSON.parse(st.snap.daily),timed:JSON.parse(st.snap.timed)});}
  if(action!=="preview"&&action!=="confirm")return fail("NOT_FOUND",404);
  if(!exact(v,action==="preview"?["candidate"]:["candidate","operationId","reviewToken","confirmed"]))return fail("PAYLOAD");
  let c:Candidate;try{c=candidate(v.candidate);}catch{return fail("CANDIDATE",422);}
  const raw=JSON.stringify(c),d=await digest(raw),now=Math.floor(Date.now()/1000);
  if(action==="confirm"){if(v.confirmed!==true||typeof v.operationId!=="string"||!uuid.test(v.operationId)||typeof v.reviewToken!=="string")return fail("CONFIRM");const prior=await receipt(db,o,v.operationId,d);if(prior)return prior;}
- const st=await state(db,o,c.day),target=st.targets.find(t=>t.original.operationId===c.targetId);if(!target||!target.current.active||target.revision!==c.expectedRevision)return fail("STALE_REVISION",409);
+ const st=await loadAmendmentState(db,o,c.day),target=st.targets.find(t=>t.original.operationId===c.targetId);if(!target||!target.current.active||target.revision!==c.expectedRevision)return fail("STALE_REVISION",409);
  const daily=JSON.parse(st.snap.daily) as unknown[][],timed=JSON.parse(st.snap.timed) as unknown[][];
  // Positive overlap decisions require actual aggregate drinking evidence and an alcohol batch.
  if(c.action==="coverage"&&c.coverage!=="unresolved"&&(!daily.some(x=>x[2]===1)||daily.some(x=>x[2]===0)||target.current.state!=="drank"))return fail("SOURCE_CONFLICT",409);

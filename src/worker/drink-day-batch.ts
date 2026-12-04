@@ -35,8 +35,9 @@ export const queries=[
  "SELECT json_group_array(json(a)) FROM (SELECT json_array(r.operation_id,r.kind,r.cups,r.volume_ml,r.abv_pct) a FROM drink_day_batch_rows r JOIN drink_day_batches b ON b.owner_id=r.owner_id AND b.operation_id=r.operation_id WHERE b.owner_id=? AND b.local_day=? ORDER BY b.revision,r.kind LIMIT 51)"
 ];
 export function args(o:string,d:string){const min=Math.floor(Date.parse(d+"T00:00:00+09:00")/1000);return [[o,min,min+86400],[o,d],[o,d],[o,d]];}
-const snapshotSql="SELECT ("+queries[0]+") timed,("+queries[1]+") daily,("+queries[2]+") batches,("+queries[3]+") items";
-export async function snapshot(db:ImportDb,o:string,d:string){const s=await db.prepare(snapshotSql).bind(...args(o,d).flat()).first<Snapshot>();if(!s||Object.values(s).some(x=>typeof x!=="string"||!Array.isArray(JSON.parse(x))||JSON.parse(x).length>50))throw Error("CAP");return s;}
+export const snapshotSql="SELECT ("+queries[0]+") timed,("+queries[1]+") daily,("+queries[2]+") batches,("+queries[3]+") items";
+export function validateSnapshot(s:Snapshot|null){if(!s||Object.values(s).some(x=>typeof x!=="string"||!Array.isArray(JSON.parse(x))||JSON.parse(x).length>50))throw Error("CAP");return s;}
+export async function snapshot(db:ImportDb,o:string,d:string){return validateSnapshot(await db.prepare(snapshotSql).bind(...args(o,d).flat()).first<Snapshot>());}
 function evidence(s:Snapshot,c:Candidate){
  const timed=JSON.parse(s.timed) as unknown[][],daily=JSON.parse(s.daily) as unknown[][],batches=JSON.parse(s.batches) as unknown[][],items=JSON.parse(s.items) as unknown[][];
  const timedCups=timed.filter(x=>x[3]===1).reduce((n,x)=>n+Number(x[4]),0);
