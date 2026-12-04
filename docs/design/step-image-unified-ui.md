@@ -1,0 +1,2 @@
+# #340 Unified step image UI
+Based on exact #339 integration evidence. One shared candidate panel, single paste and edit, common A0 parser, remote preview only; loopback registration mode explicitly labeled. Date/source confirmation before parsing/review, completed selected rows <=300000, null/today/over-limit excluded, conflict stops, separate confirm and durable receipt; unknown result remains locked, manual lookup. No backend/auth/remote changes. Inherited verification snapshots not a release candidate.
