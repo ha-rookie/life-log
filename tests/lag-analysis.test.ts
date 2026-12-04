@@ -54,6 +54,13 @@ describe("Issue #228 non-overlapping time-lag evidence",()=>{
    }
    expect(data.disclaimer).toContain("因果");
  });
+ it("keeps screenshot-only weekly evidence equivalent to observed Fit values",()=>{
+   const baseline=buildLagEvidence(syntheticWeeks(),asOf);
+   const image=syntheticWeeks();for(const row of image.steps)row.source_id="screenshot:steps";
+   const result=buildLagEvidence(image,asOf);
+   expect(result.weeks.map(w=>[w.stepsObservedDays,w.stepsMean])).toEqual(baseline.weeks.map(w=>[w.stepsObservedDays,w.stepsMean]));
+   expect(result.lags.map(l=>l.stepHypothesis.verdict)).toEqual(baseline.lags.map(l=>l.stepHypothesis.verdict));
+ });
  it("opposite weight direction reverses exploratory evidence without treating it as causality",()=>{
    const result=buildLagEvidence(syntheticWeeks(1),asOf);
    expect(result.lags[0].stepHypothesis.verdict).toBe("counter_observations");

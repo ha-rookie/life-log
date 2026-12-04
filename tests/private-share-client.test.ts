@@ -1,0 +1,3 @@
+import {describe,it,expect} from "vitest";
+import {validSharedFile} from "../src/client/private-share";
+describe("private share file client boundary",()=>{it("accepts a bounded CSV only",()=>{expect(validSharedFile(new File(["synthetic"],"sample.csv",{type:"text/csv"}))).toBe(true);expect(validSharedFile(new File([""],"sample.csv"))).toBe(false);expect(validSharedFile(new File(["x"],"sample.jpg"))).toBe(false);expect(validSharedFile(new File(["x".repeat(2000001)],"sample.csv"))).toBe(false);expect(validSharedFile(new File(["x"],"sample.csv",{type:"image/png"}))).toBe(false);});});
