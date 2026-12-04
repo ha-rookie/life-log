@@ -335,7 +335,7 @@ export function App() {
                 : state.kind==="loading"?"…":"—"}</p>
               <p className="metric-meta">{state.kind==="ok"&&state.summary.stepsDay
                 ? state.summary.stepsDay.replaceAll("-","/")+
-                  (state.summary.stepsSource?.startsWith("manual:")?" · 手入力":" · Google Fit")
+                  (state.summary.stepsSource==="screenshot:steps"?" · 画像転記":state.summary.stepsSource?.startsWith("manual:")?" · 手入力":" · Google Fit")
                 : "歩数記録なし"}</p>
             </section>
           </div>
