@@ -7,6 +7,7 @@ import { normalizeOfficialCsv, decodeOfficialCsv, detectOfficialCsvSource, parti
 import { EclearEnrichment } from "./EclearEnrichment";
 import { ManualEntry } from "./ManualEntry";
 import {RecordCalendar} from "./RecordCalendar";
+import {DrinkDayBatch} from "./DrinkDayBatch";
 import {initialRecordDay,type FormGuard} from "./record-calendar";
 import { PasskeySetup } from "./PasskeySetup";
 import { MvpFeatures } from "./MvpFeatures";
@@ -48,7 +49,8 @@ export function App() {
   const [page,setPage]=useState<Page>(pageFromHash);
   const [recordDay,setRecordDay]=useState(initialRecordDay);
   const manualGuard=useRef<FormGuard>({dirty:false,blocked:false}),mvpGuard=useRef<FormGuard>({dirty:false,blocked:false});
-  function selectRecordDay(day:string){if(day===recordDay)return true;const guards=[manualGuard.current,mvpGuard.current];if(guards.some(g=>g.blocked)){window.alert("保存中または結果未確認です。現在の記録を確認してください。");return false;}if(guards.some(g=>g.dirty)&&!window.confirm("未保存の入力を破棄して日付を変更しますか？ 保存する場合はキャンセルしてください。"))return false;setRecordDay(day);return true;}
+  const batchGuard=useRef<FormGuard>({dirty:false,blocked:false});
+  function selectRecordDay(day:string){if(day===recordDay)return true;const guards=[manualGuard.current,mvpGuard.current,batchGuard.current];if(guards.some(g=>g.blocked)){window.alert("保存中または結果未確認です。現在の記録を確認してください。");return false;}if(guards.some(g=>g.dirty)&&!window.confirm("未保存の入力を破棄して日付を変更しますか？ 保存する場合はキャンセルしてください。"))return false;setRecordDay(day);return true;}
   useEffect(()=>{
     const changed=()=>setPage(pageFromHash());
     window.addEventListener("hashchange",changed);
@@ -353,6 +355,7 @@ export function App() {
         </>}
         {page==="record"&&<>
           {state.kind==="ok"&&<RecordCalendar selected={recordDay} onSelect={selectRecordDay} refreshEpoch={refreshEpoch}/>}
+          {state.kind==="ok"&&["localhost","127.0.0.1","[::1]"].includes(window.location.hostname)&&<DrinkDayBatch key={"batch:"+recordDay} day={recordDay} guard={batchGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
           <ManualEntry key={"manual:"+recordDay} selectedDay={recordDay} guard={manualGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>
           <MvpFeatures key={"mvp:"+recordDay} selectedDay={recordDay} guard={mvpGuard} mode="record" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
         </>}
