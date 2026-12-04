@@ -12,7 +12,7 @@ const [cookieFile,eclearFile,conflictFile,normalFile]=process.argv.slice(2);
 assert(cookieFile&&eclearFile&&conflictFile&&normalFile,"synthetic fixture paths required");
 const origin="https://localhost:8787";
 const dir=await mkdtemp(join(tmpdir(),"lifelog-virtual-passkey-"));
-let chrome,ws,id=0;
+let chrome,ws,id=0,chromeExit=null,chromeError=null,chromeStderr="";
 const pending=new Map(),requests=[];
 function cmd(method,params={}){
   return new Promise((resolve,reject)=>{
@@ -71,14 +71,18 @@ try{
     "--disable-background-networking","--no-first-run","--no-default-browser-check",
     "--no-proxy-server","--ignore-certificate-errors","--remote-debugging-port=0",
     "--user-data-dir="+join(dir,"chrome"),"about:blank"
-  ],{stdio:"ignore"});
+  ],{stdio:["ignore","ignore","pipe"]});
+  chrome.on("error",e=>{chromeError=e.message;});
+  chrome.on("exit",(code,signal)=>{chromeExit={code,signal};});
+  chrome.stderr.on("data",chunk=>{chromeStderr=(chromeStderr+String(chunk)).slice(-2000);});
   let port=0;
   await wait(async()=>{
+    if(chromeError||chromeExit)throw Error("Chrome startup failed: "+JSON.stringify({chromeError,chromeExit}));
     try{
       port=Number((await readFile(join(dir,"chrome","DevToolsActivePort"),"utf8")).split("\n")[0]);
       return port>0;
     }catch{return false;}
-  },"Chrome DevTools",30000);
+  },"Chrome DevTools",45000);
   const tabs=await (await fetch("http://127.0.0.1:"+port+"/json/list")).json();
   ws=new WebSocket(tabs.find(x=>x.type==="page").webSocketDebuggerUrl);
   await new Promise((resolve,reject)=>{
@@ -165,6 +169,58 @@ try{
   await wait(()=>contains("登録完了：追加 1件"),"real Worker existing normal import",24000);
   assert.equal(countRequests("/api/import/confirm"),1);
   assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false,"390px overflow");
+  // Actual A1 React screen -> authenticated local Worker -> durable D1 receipt -> consumers.
+  const dates=await js("[2,1].map(n=>new Date(Date.now()+9*3600000-n*86400000).toISOString().slice(0,10))");
+  const raw=JSON.stringify({version:1,source:"screenshot_transcription",rows:[{date:dates[0],steps:0},{date:dates[1],steps:8765}]});
+  const panel="document.querySelector('#step-registration-title').closest('section')";
+  const setText=async(selector,value)=>js("(()=>{const x="+selector+";Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(x,"+JSON.stringify(value)+");x.dispatchEvent(new Event('input',{bubbles:true}));return true})()");
+  await wait(()=>js("!!document.querySelector('#step-registration-title')"),"local registration panel");
+  await setText(panel+".querySelector('textarea')",raw);
+  const clickLabel=async(t)=>assert.equal(await js("(()=>{const l=[..."+panel+".querySelectorAll('label')].find(x=>x.textContent.includes("+JSON.stringify(t)+"));const c=l?.querySelector('input');if(!c||c.disabled)return false;c.click();return true})()"),true);
+  await clickLabel("日付・年・画像転記の出典");
+  await click("候補を確認する");
+  await wait(()=>contains(dates[1]+" を対象にする"),"A1 candidate rows");
+  assert.equal(countRequests("/api/steps-image/confirm"),0);
+
+  await click("既存値と照合する");
+  await wait(()=>js("!![..."+panel+".querySelectorAll('label')].find(x=>x.textContent.includes('照合結果を確認し、登録を承認する'))"),"A1 server review");
+  assert.equal(countRequests("/api/steps-image/confirm"),0,"no write before explicit confirm");
+  const before=await js("fetch('/api/steps/trend?from="+dates[0]+"&to="+dates[1]+"').then(r=>r.json())");
+  assert.equal(before.observedDays,0);
+  await clickLabel("照合結果を確認し、登録を承認する");
+  await click("確認して一括登録");
+  await wait(()=>contains("確定済み：追加 2件"),"A1 durable receipt");
+  assert.equal(countRequests("/api/steps-image/confirm"),1);
+  await click("登録結果を照会");
+  await wait(()=>contains("確定済み：追加 2件"),"A1 receipt lookup");
+  const trend=await js("fetch('/api/steps/trend?from="+dates[0]+"&to="+dates[1]+"').then(r=>r.json())");
+  assert.deepEqual(trend.days.map(x=>[x.steps,x.source]),[[0,"画像転記"],[8765,"画像転記"]]);
+  const dash=await js("fetch('/api/dashboard').then(r=>r.json())");
+  assert.equal(dash.latestSteps,8765);assert.equal(dash.stepsSource,"screenshot:steps");
+  const metrics=await js("fetch('/api/mvp/metrics').then(r=>r.json())");
+  assert.equal(metrics.daily.find(x=>x.day===dates[0]).steps,0);
+  assert.equal(metrics.daily.find(x=>x.day===dates[1]).stepsSource,"screenshot:steps");
+  await js("location.hash='home'");
+  await wait(()=>js("document.querySelector('[aria-labelledby=overview-steps]')?.innerText.includes('画像転記')"),"dashboard source label");
+  await js("document.querySelector('.progress-switch button:last-child').click()");
+  await wait(()=>js("!!document.querySelector('.progress-steps svg rect')"),"actual steps chart bars");
+  assert(await js("[...document.querySelectorAll('.progress-steps svg rect title')].some(x=>x.textContent.includes('8,765'))"),"registered value appears in chart");
+  await js("location.hash='data'");
+  await wait(()=>contains("共有機能を準備"),"private share controls");
+  // Actual authenticated SW registration and controlled same-origin POST, no app CSV import.
+  await click("共有機能を準備");
+  await wait(()=>js("!!navigator.serviceWorker.controller"),"private SW control",20000);
+  const synthetic=await readFile(eclearFile,"utf8");
+  const shareStatus=await js("(async()=>{const f=new FormData();f.append('file',new File(["+JSON.stringify(synthetic)+"],'synthetic.csv',{type:'text/csv'}));const r=await fetch('/share/csv',{method:'POST',mode:'same-origin',body:f});return r.status})()");
+  assert.equal(shareStatus,200,"private SW accepted authenticated synthetic multipart");
+  await click("共有CSVを確認する");
+  await wait(()=>contains("ECLEARの読み込みが完了しました"),"private share -> existing CSV preview");
+  assert.equal(countRequests("/api/import/confirm"),1,"share never auto-imports");
+  await click("共有CSVを確認する");
+  await wait(()=>contains("受信済みCSVがありません"),"private share one-use replay refusal");
+  assert.equal(await js("caches.keys().then(x=>x.length)"),0);
+  assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false);
+  console.log("PASS STEP_IMAGE_AND_PRIVATE_SHARE_BROWSER_INTEGRATION: UI receipt/trend/metrics; Owner SW CSV preview/no auto import");
   console.log(JSON.stringify({
     result:"PASS",realBrowser:true,realLocalWorker:true,realLocalD1:true,
     syntheticCredential:true,chromiumWidth:390,remoteD1:0,
@@ -174,6 +230,7 @@ try{
   }));
 }catch(error){
   console.error("Worker+D1+virtual passkey browser E2E failed:",error);
+  if(!ws)console.error("Chrome startup diagnostic",JSON.stringify({chromeExit,chromeError,stderr:chromeStderr.replace(/[a-f0-9]{64}/gi,"[redacted]")}));
   process.exitCode=1;
 }finally{
   try{ws?.close();}catch{}

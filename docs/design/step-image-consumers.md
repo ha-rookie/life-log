@@ -1,0 +1,2 @@
+# A1 consumers #330
+Read-only local app consumers for REQ-016/APP-027 (#326): exact screenshot:steps third priority after existing Fit and manual. Preserve each existing alias and tie behavior; no unrelated reconciliation. Null missing, zero observed, no sums. Dashboard labels screenshot, trend labels screenshot, comparison/analysis uses canonical values, raw export preserves distinct source. No data writes, no AI contract, no manual correction. Test synthetic D1; release blocked until AI bridge and correction gates.

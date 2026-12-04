@@ -30,6 +30,7 @@ const auditRequestLog=[];
 const syntheticManualDay=new Date(Date.now()+9*3600000-45*86400000).toISOString().slice(0,10);
 const pending=new Map();
 const calls=[];
+let a0Checking=false,a0Mutation=0,a0Leak=0;
 const blockedRemoteOrigins=new Set();
 // All Chromium HTTP(S) traffic is intercepted: localhost is the *only*
 // allowed host. Test data must never reach any live UAT or production endpoint.
@@ -46,6 +47,17 @@ const encode=x=>Buffer.from(JSON.stringify(x)).toString("base64");
 const roundSynthetic=x=>Math.round(x*100)/100;
 async function intercept(p){
  const url=new URL(p.request.url);
+ if(a0Checking){
+   // PasskeySetup mounts again when entering the data page; status is a
+   // read-only POST (verified passkey-auth.ts status handler). Only the exact
+   // endpoint with an empty JSON object is exempt; all other POSTs fail.
+   if(url.pathname.startsWith("/api/")&&!["GET","HEAD"].includes(p.request.method)&&
+     !(url.pathname==="/api/auth/passkey/status"&&!url.search&&p.request.method==="POST"&&p.request.postData==="{}")){
+     a0Mutation++;console.error("A0 unexpected mutation",p.request.method,url.pathname);
+   }
+   if((p.request.url+" "+(p.request.postData??"")).includes("screenshot_transcription")||
+      (p.request.postData??"").includes("876543"))a0Leak++;
+ }
  if(url.protocol==="http:"||url.protocol==="https:"){
    if(url.origin!=="http://127.0.0.1:5187"){
      blockedRemoteOrigins.add(url.origin);
@@ -318,6 +330,68 @@ try{
  await cmd("Page.navigate",{url:"http://127.0.0.1:5187/#data"});
  await wait(()=>contains("CSVを取り込む"),"React app mounted");
  assert.equal(await js("window.innerWidth"),390);
+ // #320 A0: real React DOM interactions with synthetic values only.
+ const a0="document.querySelector('#step-image-title').closest('section')";
+ const a0Text=t=>js(a0+".innerText.includes("+JSON.stringify(t)+")");
+ const a0Set=async(selector,value)=>{
+   await js("(()=>{const el="+a0+".querySelector("+JSON.stringify(selector)+");"+
+     "const proto=el instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;"+
+     "Object.getOwnPropertyDescriptor(proto,'value').set.call(el,"+JSON.stringify(value)+");"+
+     "el.dispatchEvent(new Event('input',{bubbles:true}));})()");
+ };
+ const a0Click=async(selector)=>assert(await js("(()=>{const e="+a0+".querySelector("+JSON.stringify(selector)+");if(!e||e.disabled)return false;e.click();return true})()"));
+ const a0Button=async(t)=>assert(await js("(()=>{const e=[..."+a0+".querySelectorAll('button')].find(b=>b.textContent.trim()==="+JSON.stringify(t)+");if(!e||e.disabled)return false;e.click();return true})()"));
+ await wait(()=>js("!!document.querySelector('#step-image-title')"),"A0 owner dashboard ready");
+ const a0Today=await js("new Date(Date.now()+9*3600000).toISOString().slice(0,10)");
+ const a0Json=JSON.stringify({version:1,source:"screenshot_transcription",rows:[
+   {date:"2025-12-31",steps:0,weekday:"水"},{date:"2026-01-01",steps:null,weekday:"木"},
+   {date:a0Today,steps:876543}
+ ]});
+ a0Checking=true;
+ const a0InitialCalls=calls.length;
+ async function fillA0(value=a0Json){
+   await a0Set("textarea",value);
+   await wait(()=>js(a0+".querySelector('textarea').value==="+JSON.stringify(value)),"A0 paste");
+   assert.equal(await js(a0+".querySelector('button').disabled"),true,"explicit date confirmation required");
+   await a0Click('p input[type="checkbox"]');
+   await a0Button("候補を確認する");
+ }
+ await fillA0();
+ await wait(()=>a0Text("未登録：1日分"),"unified eligible preview");
+ assert(await a0Text("読取不明"));assert(await a0Text("当日途中・未確定"));
+ assert.equal(await js(a0+".querySelectorAll('li input[type=text]')[0].value"),"0");
+ assert.equal(await js(a0+".querySelectorAll('li input[type=text]')[1].value"),"");
+ await a0Click("li:nth-child(2) input[type=checkbox]");
+ await a0Set("li:nth-child(2) input[type=text]","1234");
+ await wait(()=>js(a0+".querySelectorAll('li input[type=text]')[1].value==='1234'"),"A0 edit");
+ await a0Set("li:nth-child(2) input[type=text]","1000001");
+ await wait(()=>a0Text("0〜1000000"),"A0 invalid edit");
+ assert.equal(await js(a0+".querySelectorAll('li input[type=text]')[1].value"),"1234");
+ await a0Click("li:nth-child(2) input[type=checkbox]");
+ await wait(()=>a0Text("未登録：1日分"),"A0 exclude");
+ assert.equal(await js(a0+".querySelectorAll('li input[type=text]')[1].disabled"),true);
+ assert.equal(await js("!!"+a0+".querySelector('textarea')&&[..."+a0+".querySelectorAll('button')].some(b=>b.textContent.includes('確認して一括登録'))"),false);
+ assert.equal(calls.length,a0InitialCalls,"A0 paste/edit/exclude made API calls");
+ assert.equal(await js("JSON.stringify([Object.entries(localStorage),Object.entries(sessionStorage)]).includes('876543')"),false);
+ await a0Set("textarea",a0Json+" ");
+ await wait(()=>js(a0+".querySelectorAll('li').length===0&&"+a0+".querySelector('button').disabled"),"A0 invalidated on raw edit");
+ await a0Button("候補を消去");
+ await fillA0(JSON.stringify({version:1,source:"fit",rows:[{date:"2026-01-01",steps:1}]}));
+ await wait(()=>a0Text("登録は行っていません"),"A0 wrong source rejected");
+ assert.equal(await js(a0+".querySelectorAll('li').length"),0);
+ await a0Button("候補を消去");
+ await fillA0();await wait(()=>a0Text("未登録：1日分"),"A0 re-preview");
+ await js("window.dispatchEvent(new PageTransitionEvent('pagehide'))");
+ await wait(()=>js(a0+".querySelector('textarea').value===''&&"+a0+".querySelectorAll('li').length===0"),"A0 simulated pagehide clears");
+ await fillA0();await wait(()=>a0Text("未登録：1日分"),"A0 before navigate");
+ await js("location.hash='home'");
+ await wait(()=>js("!document.querySelector('#step-image-title')"),"A0 unmount");
+ await js("location.hash='data'");
+ await wait(()=>js("!!document.querySelector('#step-image-title')&&"+a0+".querySelector('textarea').value===''"),"A0 re-entry cleared");
+ assert.equal(a0Mutation,0,"A0 must not write");assert.equal(a0Leak,0,"A0 must not transmit candidates");
+ assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false,"A0 390px overflow");
+ a0Checking=false;
+ console.log("STEP_IMAGE_A0_CHROMIUM_INTERACTION_PASS");
  await upload();
  await click("体組成の不足項目だけ補完");
  await click("不足項目を確認する");
@@ -646,9 +720,10 @@ try{
  await wait(()=>contains("SYNTHETIC LOGIN ENTRY"),"raw 403 drinks API redirects to login",22000);
  assert.equal(await js("location.pathname"),"/login","drink 403 directs to passkey login");
  mode="dashboard-expired";
- await cmd("Page.navigate",{url:"http://127.0.0.1:5187/?syntheticAuthCase=403#home"});
+ await cmd("Page.navigate",{url:"http://127.0.0.1:5187/?syntheticAuthCase=403#data"});
  await wait(()=>contains("SYNTHETIC LOGIN ENTRY"),"403 dashboard routes to same-origin login",22000);
  assert.equal(await js("location.pathname"),"/login","403 directs to local passkey login entry");
+ assert.equal(await js("!!document.querySelector('#step-image-title')"),false,"no A0 panel after denial");
  assert.deepEqual([...blockedRemoteOrigins],[],"Chrome tried to request a non-local host");
  console.log(JSON.stringify({result:"PASS",browser:"Chromium",viewport:390,
   verified:["React UI","file picker","normal import isolation","preview","conflict",
