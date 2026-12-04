@@ -116,7 +116,7 @@ function MetricPanel({metric,points,range}:{metric:Metric;points:Point[];range:s
     </div>
     <Graph metric={metric} points={points}/>
     <p className="progress-footnote">{range} · 観測{valid.reduce((n,p)=>n+p.count,0)}日
-      {metric==="steps"?" · 歩数はGoogle Fitを優先":" · 体重はECLEARを優先"}</p>
+      {metric==="steps"?" · 歩数はGoogle Fit ＞ 手入力 ＞ 画像転記":" · 体重はECLEARを優先"}</p>
     <details className="progress-table">
       <summary>{labels[metric]}の期間別データを見る</summary>
       <div className="progress-table-scroll" tabIndex={0}>
