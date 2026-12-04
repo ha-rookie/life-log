@@ -1,0 +1,2 @@
+# Screenshot analysis consumers #335
+D01–D07 approved. Exact screenshot:steps fallback after existing Fit/manual; preserve tie rules and zero/null. Shared analysis selector serves metrics, daily hypotheses and lag. Metadata version changes to disclose new source; previous persisted evidence untouched, no health interpretation or AI bridge change. No remote data, deployment or merge.
