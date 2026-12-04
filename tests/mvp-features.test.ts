@@ -269,6 +269,18 @@ describe("MVP: Owner drinks, periods, experiments and private CSV (local D1)",()
   expect(result.a.steps).toMatchObject({mean:500,observedDays:2,zeroDays:1});
   expect(result.a.steps.sources).toEqual(["google_fit","fit"]);
  });
+ it("includes screenshot fallback in comparison, not unrelated sources or sums",async()=>{
+   const a=day(10),b=day(9),c=day(8);
+   const step=async(id:string,date:string,n:number,source:string)=>db.prepare("INSERT INTO activity_daily(id,owner_id,local_day,steps,source_id,source_row_key) VALUES(?,?,?,?,?,?)").bind(id,"owner",date,n,source,id).run();
+   await step("s1",a,0,"screenshot:steps");await step("s2",b,9000,"screenshot:steps");
+   await step("m2",b,4000,"manual:steps");await step("s3",c,9999,"screenshot:other");
+   const q=new URLSearchParams({aFrom:day(11),aTo:c,bFrom:day(7),bTo:day(5)});
+   const res=await call(db,"/api/mvp/compare?"+q);
+   expect(res.status).toBe(200);expect(await res.json()).toMatchObject({a:{steps:{mean:2000,observedDays:2,zeroDays:1,sources:expect.arrayContaining(["screenshot:steps","manual:steps"])}}});
+   await step("f1",a,6000,"fit");
+   const later=await call(db,"/api/mvp/compare?"+q);
+   expect(await later.json()).toMatchObject({a:{steps:{mean:5000,observedDays:2,zeroDays:0}}});
+ });
  it("keeps one-observation and empty comparison endpoints null without leaking another Owner",async()=>{
   await db.prepare("INSERT INTO body_measurements(id,owner_id,measured_at,weight_kg,source_id,source_row_key,source_kind) "+
     "VALUES(?,?,?,?,?,?,?)").bind("one-owner","owner",time(3),75,"manual:weight","single","measured").run();
