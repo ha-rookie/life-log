@@ -52,9 +52,9 @@ export function StepImageRegistration({onSaved,registrationEnabled=true}:{onSave
  <button type="button" disabled={locked||!raw||!confirmed} onClick={parse}>候補を確認する</button>
  {rows.length>0&&<><p role="status">未登録：{rows.filter(x=>!excluded.includes(x.date)).length}日分の候補</p><ul>{rows.map(row=><li key={row.date}>
  <label><input type="checkbox" disabled={locked} checked={!excluded.includes(row.date)} onChange={e=>{setExcluded(old=>e.target.checked?old.filter(x=>x!==row.date):[...old,row.date]);invalidate();}}/>{row.date} を対象にする</label>
- <label>歩数<input type="text" inputMode="numeric" disabled={locked||excluded.includes(row.date)} value={row.steps??""} onChange={e=>{try{const edited=editCandidateSteps(row,e.target.value);setRows(old=>old.map(x=>x.date===row.date?edited:x));setMessage("");invalidate();}catch{setMessage("歩数は0〜1000000の整数または空欄にしてください。");}}}/></label>
+ <label>歩数<input type="text" inputMode="numeric" disabled={locked||excluded.includes(row.date)} value={row.steps??""} onChange={e=>{try{const edited=editCandidateSteps(row,e.target.value);setRows(old=>old.map(x=>x.date===row.date?edited:x));setMessage("");invalidate();}catch{invalidate();setMessage("歩数は0〜1000000の整数または空欄にしてください。");}}}/></label>
  {row.date>=today?"当日途中・未確定":row.steps===null?"読取不明":row.steps>300000?"登録上限超過（30万歩）":""}</li>)}</ul>
- {registrationEnabled&&<button type="button" disabled={locked||!confirmed||!rows.some(x=>!excluded.includes(x.date))} onClick={()=>void preview()}>既存値と照合する（未登録）</button>}</>}
+ {registrationEnabled&&<button type="button" disabled={locked||!confirmed||!rows.some(x=>!excluded.includes(x.date))||rows.some(x=>!excluded.includes(x.date)&&(x.date>=today||x.steps===null||!Number.isSafeInteger(x.steps)||x.steps<0||x.steps>300000))} onClick={()=>void preview()}>既存値と照合する（未登録）</button>}</>}
  {review&&<><ul>{review.rows.map(x=><li key={x.date}>{x.date}：{x.steps}歩 — {x.decision==="inserted"?"追加":x.decision==="skipped"?"同値スキップ":"競合・保留"} {x.existing.map(v=>v.source+" "+(v.steps??"欠測")).join("／")}</li>)}</ul>
  <label><input type="checkbox" disabled={locked||review.rows.some(x=>x.decision==="conflict")} checked={ack} onChange={e=>setAck(e.target.checked)}/>照合結果を確認し、登録を承認する</label>
  <button type="button" disabled={locked||!ack||review.rows.some(x=>x.decision==="conflict")} onClick={()=>void confirm()}>確認して一括登録</button></>}
