@@ -256,6 +256,7 @@ async function intercept(p){
      b:summary(q.get("bFrom"),q.get("bTo"),false),
      disclaimer:"Synthetic only; no causal claim."};
  }
+ else if(path==="/api/mvp/record-month"){const month=url.searchParams.get("month");const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);const days=Array.from({length:31},(_,i)=>new Date(Date.parse(month+"-01T00:00:00Z")+i*86400000).toISOString().slice(0,10)).filter(d=>d.startsWith(month)&&d<=today).map(day=>({day,weight:null,steps:null,meals:{lunch:null,dinner:null,late:null,conflict:false},drinks:{state:"unobserved",cups:null,timedCups:0,dailyCups:null},outings:0}));data={version:1,month,through:days.at(-1)?.day??null,days};}
  else if(path==="/api/mvp/meals"||path==="/api/mvp/outings")data={entries:[]};
  else {code=404;data={error:"SYNTHETIC_UNHANDLED"};}
  await cmd("Fetch.fulfillRequest",{requestId:p.requestId,responseCode:code,responseHeaders:[{name:"content-type",value:"application/json"}],body:encode(data)});
@@ -423,6 +424,16 @@ try{
  await cmd("Page.navigate",{url:"http://127.0.0.1:5187/#record"});
  await wait(()=>js("Boolean(document.querySelector('#drink-cups-new'))"),"drink form mounted");
  await wait(()=>js("Boolean(document.querySelector('#steps-day'))"),"daily manual fields mounted");
+ await wait(()=>js("!!document.querySelector('[data-selected-day]')"),"calendar mounted");
+ const originalDay=await js("document.querySelector('[data-selected-day]').dataset.selectedDay");
+ await js("[...document.querySelectorAll('.calendar-nav button')].find(b=>b.textContent==='前日').click()");
+ const chosenDay=await js("document.querySelector('[data-selected-day]').dataset.selectedDay");
+ assert.notEqual(chosenDay,originalDay);
+ await wait(()=>js("['#steps-day','#meal-day','#outing-day','#drink-day-new'].every(s=>document.querySelector(s)?.value==="+JSON.stringify(chosenDay)+")"),"calendar date propagated");
+ assert.equal(await js("document.querySelector('#drink-clock-new').value"),"");
+ await js("[...document.querySelectorAll('.calendar-nav button')].find(b=>b.textContent==='翌日').click()");
+ await wait(()=>js("document.querySelector('#steps-day').value==="+JSON.stringify(originalDay)),"calendar return");
+ assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false);
  const jstYesterday=new Date(Date.now()+9*3600000-86400000).toISOString().slice(0,10);
  const completedDefault=await js(`(()=>({
    steps:document.querySelector('#steps-day')?.value,
