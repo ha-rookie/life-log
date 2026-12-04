@@ -182,7 +182,7 @@ try{
   const clickLabel=async(t)=>assert.equal(await js("(()=>{const l=[..."+panel+".querySelectorAll('label')].find(x=>x.textContent.includes("+JSON.stringify(t)+"));const c=l?.querySelector('input');if(!c||c.disabled)return false;c.click();return true})()"),true);
   await clickLabel("日付・年・画像転記の出典");
   await click("既存値と照合する");
-  await wait(()=>contains("追加"),"A1 server review");
+  await wait(()=>js("!![..."+panel+".querySelectorAll('label')].find(x=>x.textContent.includes('照合結果を確認し、登録を承認する'))"),"A1 server review");
   assert.equal(countRequests("/api/steps-image/confirm"),0,"no write before explicit confirm");
   const before=await js("fetch('/api/steps/trend?from="+dates[0]+"&to="+dates[1]+"').then(r=>r.json())");
   assert.equal(before.observedDays,0);
@@ -200,7 +200,10 @@ try{
   assert.equal(metrics.daily.find(x=>x.day===dates[0]).steps,0);
   assert.equal(metrics.daily.find(x=>x.day===dates[1]).stepsSource,"screenshot:steps");
   await js("location.hash='home'");
-  await wait(()=>contains("画像転記"),"dashboard source label");
+  await wait(()=>js("document.querySelector('[aria-labelledby=overview-steps]')?.innerText.includes('画像転記')"),"dashboard source label");
+  await js("document.querySelector('.progress-switch button:last-child').click()");
+  await wait(()=>js("!!document.querySelector('.progress-steps svg rect')"),"actual steps chart bars");
+  assert(await js("[...document.querySelectorAll('.progress-steps svg rect title')].some(x=>x.textContent.includes('8,765'))"),"registered value appears in chart");
   await js("location.hash='data'");
   await wait(()=>contains("共有機能を準備"),"private share controls");
   // Actual authenticated SW registration and controlled same-origin POST, no app CSV import.
