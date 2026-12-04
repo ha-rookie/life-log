@@ -419,7 +419,7 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
     {mode==="analysis"&&<HypothesisDashboard/>}
     {(mode==="quick"||mode==="record")&&<section className="panel drinks-panel" aria-labelledby="drink-title">
       <h2 id="drink-title">{mode==="quick"?"今日の飲酒":"飲酒を記録・訂正"}</h2>
-      <p className="metric" aria-live="polite">{mode==="quick"?"今日":"選択日"}の時刻付き注文杯数：お酒 {todayAlcohol} 杯 ／ ノンアル {todayNoAlcohol} 杯</p>
+      <p className="metric" aria-live="polite">{mode==="quick"?"今日":"選択日"}の注文杯数：お酒 {todayAlcohol} 杯 ／ ノンアル {todayNoAlcohol} 杯</p>{dateOnly.some(b=>b.day===drinkDay)&&<p className="hint">上記は時刻付き記録のみです。日付のみの追加記録と重複判定は下の履歴・カレンダーを参照してください。</p>}
       <p className="hint" aria-live="polite">参考純アルコール量：入力値からの計算 {Math.round(todayKnownG*10)/10}g
         ／ 簡易推定 約{Math.round(todayEstimatedG*10)/10}g
         {todayUnknownCups>0?` ／ 推定できないお酒 ${todayUnknownCups}杯`:""}。

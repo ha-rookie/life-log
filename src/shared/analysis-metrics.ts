@@ -191,7 +191,7 @@ export function buildAnalysisMetrics(input:MetricInput,asOf:string){
     let alcoholG=drinkingStatus==="no"?0:
       drinkingStatus==="yes"&&fullyQuantified
         ?rounded(assessed.reduce((n,a)=>n+(a?.grams??0),0)):null;
-    const e=c2.get(localDay);if(e){if(e.conflict){drinkingStatus="unknown";alcoholG=null;}else if(e.yes){drinkingStatus="yes";alcoholG=e.fullyQuantified&&(alcoholEntries.length===0||fullyQuantified)?rounded((alcoholEntries.length?assessed.reduce((n,a)=>n+(a?.grams??0),0):0)+e.enteredG):null;}else if(e.none){drinkingStatus="no";alcoholG=0;}}
+    const e=c2.get(localDay);if(e){if(e.conflict){drinkingStatus="unknown";alcoholG=null;}else if(e.yes){drinkingStatus="yes";alcoholG=e.fullyQuantified&&(alcoholEntries.length===0||fullyQuantified)?rounded((alcoholEntries.length?assessed.reduce((n,a)=>n+(a?.grams??0),0):0)+e.enteredG):null;}else if(e.none){drinkingStatus="no";alcoholG=0;}else if(drinkingStatus==="no"&&statedDrinks?.drinking_presence!==0){drinkingStatus="unknown";alcoholG=null;}}
     const bodyValues=body?composition(body):null;
     return {
       day:localDay,

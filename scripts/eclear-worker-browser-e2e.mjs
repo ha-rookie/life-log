@@ -226,7 +226,11 @@ try{
   const compare=await js("fetch('/api/mvp/compare?aFrom=2025-01-01&aTo=2025-01-02&bFrom=2025-01-03&bTo=2025-01-04').then(r=>r.json())");
   assert.equal(compare.a.drinking.recordedAlcoholCups,5);assert.equal(compare.a.drinking.dateOnlyUnknownCount,1);
   const csv=await js("fetch('/api/mvp/export?from=2025-01-01&to=2025-01-02').then(r=>r.text())");
-  assert(csv.includes("drink_day_cups,2025-01-02,2,ordered_cups,manual:drink-day"));assert(csv.includes("2025-01-02T20:00:00+09:00"));
+  const csvRows=csv.replace(/^\uFEFF/,"").trimEnd().split(/\r?\n/).map(line=>[...line.matchAll(/"((?:[^"]|"")*)"(?:,|$)/g)].map(m=>m[1].replaceAll('""','"')));
+  assert(csvRows.some(r=>r[0]==="drink_day_cups"&&r[1]===c2day&&r[2]==="2"&&r[4]==="manual:drink-day"&&r[6]==="present"));
+  assert(csvRows.some(r=>r[0]==="drink_day_cups"&&r[1]===c2day&&r[2]===""&&r[4]==="manual:drink-day"&&r[6]==="null"));
+  assert(csvRows.some(r=>r[0]==="drink"&&r[1]==="2025-01-02T20:00:00+09:00"&&r[2]==="3"));
+  assert(csvRows.filter(r=>r[0].startsWith("drink_day_")).every(r=>r[1]===c2day));
   console.log("PASS C2_CONSUMERS_BROWSER: month/history/compare/CSV day precision and unknown");
   console.log("PASS C2_BROWSER_INTEGRATION: calendar, two kinds, existing history, explicit confirm and durable receipt");
   console.log(JSON.stringify({
