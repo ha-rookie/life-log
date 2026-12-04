@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { StepImageRegistration } from "./StepImageRegistration";
 import { WeightTrendPanel } from "./WeightTrend";
 import { ProgressCharts } from "./ProgressCharts";
 
@@ -432,6 +433,7 @@ export function App() {
         {importStatus && <p role="status">{importStatus}</p>}
       </section>
 
+          {state.kind==="ok"&&["localhost","127.0.0.1","[::1]"].includes(window.location.hostname)&&<StepImageRegistration onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
           <details className="advanced-group">
             <summary>CSVを書き出す</summary>
             <MvpFeatures mode="data" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
