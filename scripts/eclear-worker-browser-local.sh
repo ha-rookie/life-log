@@ -30,7 +30,8 @@ const statements=[
   "INSERT INTO owners(id,created_at) VALUES('owner','2026-01-01T00:00:00Z');",
   "INSERT INTO owner_sessions(token_hash,owner_id,expires_at,created_at) VALUES('"+
     digest+"','owner',"+(now+1800)+","+now+");",
-  "INSERT INTO body_measurements(id,owner_id,measured_at,source_timezone,weight_kg,body_fat_pct,source_id,source_row_key,source_kind) VALUES('synthetic-existing','owner','2026-01-02T07:40:00+09:00','Asia/Tokyo',75,25,'csv:eclear','synthetic-v1','measured');"
+  "INSERT INTO body_measurements(id,owner_id,measured_at,source_timezone,weight_kg,body_fat_pct,source_id,source_row_key,source_kind) VALUES('synthetic-existing','owner','2026-01-02T07:40:00+09:00','Asia/Tokyo',75,25,'csv:eclear','synthetic-v1','measured');",
+  "INSERT INTO drink_entries(id,owner_id,observed_at,drink_kind,alcohol,cups,source_id,source_row_key) VALUES('synthetic-c2-timed','owner','2025-01-02T20:00:00+09:00','highball',1,3,'manual:drink','synthetic-c2-timed');"
 ];
 writeFileSync(sqlFile,statements.join("\n"),{mode:0o600});
 writeFileSync(cookieFile,cookie,{mode:0o600});
@@ -65,6 +66,9 @@ npx --no-install wrangler dev --env uat --local --ip 127.0.0.1 --port 8787 \
   --var ECLEAR_ENRICHMENT_LOCAL_ONLY:true \
   --var ECLEAR_ENRICHMENT_REVIEW_KEY:synthetic-local-hmac-never-deploy-0000000000000001 \
   --var IMPORT_LOCAL_ONLY:true \
+  --var MANUAL_ENTRY_LOCAL_ONLY:true \
+  --var DRINK_DAY_LOCAL_ONLY:true \
+  --var DRINK_DAY_REVIEW_KEY:synthetic-c2-local-test-only-never-deploy-000001 \
   --var MANUAL_REMOTE_WRITE_ENABLED:false >"$tmp/worker.log" 2>&1 &
 worker_pid=$!
 ready=0
@@ -94,5 +98,13 @@ const payload=JSON.parse(readFileSync(process.argv[2],"utf8"));
 const x=payload[0]?.results?.[0];
 if(x?.n!==2||x?.filled!==1)throw Error("Local D1 readback does not match 1 enriched + 1 normal row");
 console.log("PASS local D1: 1 enriched 7-field measurement preserved; 1 normal measurement; no duplicates");
+NODE
+npx --no-install wrangler d1 execute DB --env uat --local --persist-to "$state" --json \
+ --command "SELECT (SELECT count(*) FROM drink_day_batches WHERE owner_id='owner') AS batches,(SELECT count(*) FROM drink_day_batch_rows WHERE owner_id='owner') AS items,(SELECT count(*) FROM drink_day_batch_rows WHERE cups IS NULL) AS unknowns,(SELECT count(*) FROM drink_day_asserts) AS guards,(SELECT count(*) FROM drink_entries WHERE id='synthetic-c2-timed' AND observed_at='2025-01-02T20:00:00+09:00' AND cups=3) AS originals,(SELECT count(*) FROM drink_entries) AS timed,(SELECT count(*) FROM drink_day_amendments WHERE owner_id='owner') AS amendments" >"$tmp/c2-results.json"
+node --input-type=module - "$tmp/c2-results.json" <<'NODE'
+import {readFileSync} from "node:fs";
+const x=JSON.parse(readFileSync(process.argv[2],"utf8"))[0]?.results?.[0];
+if(x?.batches!==2||x?.items!==3||x?.unknowns!==1||x?.guards!==0||x?.originals!==1||x?.timed!==1||x?.amendments!==4)throw Error("C2 SQL readback mismatch");
+console.log("PASS C2_D1_READBACK: two batches, three kind rows, one unknown, four amendments, original timed record preserved");
 NODE
 echo "PASS: real browser -> real Worker -> synthetic local D1, virtual WebAuthn; remote accesses: 0"

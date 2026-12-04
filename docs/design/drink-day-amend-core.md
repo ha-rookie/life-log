@@ -1,0 +1,2 @@
+# C2 amendment Core #356
+Base ca297cb26282cb6a2d48c7339443fdc735115999. Immutable event ledger, original batch id, expected event revision, complete replacement or retract or source coverage choice; reason, before/after and source fingerprint, durable receipt. Session-bound HMAC and exact same-day source snapshot guard inside D1 batch. Coverage is per original batch, invalidated by source change or correction. Hold new append on amended days conservatively pending effective-write integration. Local only. UI and Consumers independent.
