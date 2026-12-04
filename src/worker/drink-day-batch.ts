@@ -24,7 +24,7 @@ function normalize(v:unknown):Candidate{
  return {version:1,day:v.day,state,additional:true,rows};
 }
 async function read(req:Request){const reader=req.body?.getReader();if(!reader)throw Error("BODY");let size=0;const chunks:Uint8Array<ArrayBuffer>[]=[];try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.length;if(size>8192){await reader.cancel();throw Error("SIZE");}chunks.push(Uint8Array.from(value));}}finally{reader.releaseLock();}return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(await new Blob(chunks).arrayBuffer()));}
-async function session(req:Request){const cookies=(req.headers.get("Cookie")??"").split(";").map(x=>x.trim()).filter(x=>x.startsWith("__Host-life_log_session="));const token=cookies.length===1?cookies[0].split("=")[1]:"";return /^[0-9a-f]{64}$/.test(token)?digest(token):null;}
+async function session(req:Request){const cookies=(req.headers.get("Cookie")??"").split(";").map(x=>x.trim()).filter(x=>x.startsWith("__Host-life_log_session="));const token=cookies.length===1?cookies[0].slice("__Host-life_log_session=".length):"";return /^[0-9a-f]{64}$/.test(token)?digest(token):null;}
 const active=async(db:ImportDb,o:string,s:string)=>(await db.prepare("SELECT CASE WHEN "+SESSION+" THEN 1 ELSE 0 END ok").bind(o,s).first<{ok:number}>())?.ok===1;
 // Stable SQL JSON snapshots, bounded to 51 evidence rows per source. Same SQL is
 // evaluated inside the write transaction, so intervening inserts/updates/deletes fail.
@@ -65,7 +65,7 @@ export async function handleDrinkDayBatch(req:Request,db:ImportDb,o:string,confi
  try{
   const s=await session(req);if(!s||!await active(db,o,s))return fail("PASSKEY_REQUIRED",403);
   let v:unknown;try{v=await read(req);}catch{return fail("PAYLOAD");}
-  const action=url.pathname.split("/").at(-1);
+  const action=url.pathname.startsWith("/api/drink-day/")?url.pathname.slice("/api/drink-day/".length):"";
   if(action==="receipt"){if(!exact(v,["operationId"])||typeof v.operationId!=="string"||!uuid.test(v.operationId))return fail("PAYLOAD");return await receipt(db,o,v.operationId)??fail("NOT_FOUND",404);}
   if(action!=="preview"&&action!=="confirm")return fail("NOT_FOUND",404);
   if(!exact(v,action==="preview"?["candidate"]:["candidate","operationId","reviewToken","confirmed"]))return fail("PAYLOAD");
