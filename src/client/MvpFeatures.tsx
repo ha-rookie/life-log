@@ -63,9 +63,9 @@ async function mutate(path:string,method:"POST"|"PUT"|"PATCH"|"DELETE",value:Rec
     "処理できませんでした（"+(data.error??res.status)+"）");
   return data;
 }
-export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"quick"|"record"|"analysis"|"data"}){
+export function MvpFeatures({onSaved,mode="record",selectedDay,guard}:{onSaved:()=>void;mode?:"quick"|"record"|"analysis"|"data";selectedDay?:string;guard?:{current:{dirty:boolean;blocked:boolean}}}){
   const [drinks,setDrinks]=useState<Drink[]>([]);
-  const [historyTo,setHistoryTo]=useState(jstDay);
+  const [historyTo,setHistoryTo]=useState(()=>selectedDay??jstDay());
   const [historyDrinks,setHistoryDrinks]=useState<Drink[]>([]);
   const [historyError,setHistoryError]=useState("");
   const [historyBusy,setHistoryBusy]=useState(false);
@@ -76,7 +76,7 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
   const [drinkKind,setDrinkKind]=useState<Kind>("highball");
   const [drinkSize,setDrinkSize]=useState<DrinkSize>("custom");
   const [drinkCups,setDrinkCups]=useState("1");
-  const [drinkDay,setDrinkDay]=useState(()=>mode==="quick"?jstDay():defaultCompletedDay());
+  const [drinkDay,setDrinkDay]=useState(()=>mode==="quick"?jstDay():selectedDay??defaultCompletedDay());
   // Do not invent an exact time for a drink entered after the day is complete.
   const [drinkClock,setDrinkClock]=useState(()=>mode==="quick"?jstNow().slice(11,16):"");
   const drinkTime=drinkClock?drinkDay+"T"+drinkClock:"";
@@ -90,14 +90,14 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
   const [editKind,setEditKind]=useState<Kind>("highball");
   const [editTime,setEditTime]=useState("");
   const [meals,setMeals]=useState<Meal[]>([]);
-  const [mealDay,setMealDay]=useState(defaultCompletedDay);
+  const [mealDay,setMealDay]=useState(()=>selectedDay??defaultCompletedDay());
   const [mealLunch,setMealLunch]=useState("");
   const [mealDinner,setMealDinner]=useState("");
   const [mealLate,setMealLate]=useState("");
   const [mealsError,setMealsError]=useState("");
   const [mealBusy,setMealBusy]=useState(false);
   const [outings,setOutings]=useState<Outing[]>([]);
-  const [outingDay,setOutingDay]=useState(defaultCompletedDay);
+  const [outingDay,setOutingDay]=useState(()=>selectedDay??defaultCompletedDay());
   const [outingKind,setOutingKind]=useState<Outing["category"]>("bar");
   const [outingEdit,setOutingEdit]=useState<Outing|null>(null);
   const [outingError,setOutingError]=useState("");
@@ -190,6 +190,8 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
     setMealLate(row?.lateMeal===null||row?.lateMeal===undefined?"":String(row.lateMeal));
   },[meals,mealDay]);
 
+  useEffect(()=>{const current=meals.find(x=>x.day===mealDay);if(guard)guard.current={blocked:drinksBusy||mealBusy||outingBusy||pending.current!==null||pendingOuting.current!==null,dirty:!!(editing||outingEdit||drinkClock||drinkCups!=="1"||drinkKind!=="highball"||drinkSize!=="custom"||drinkVolume||drinkAbv||mealLunch!==(current?.lunchKind??"")||mealDinner!==(current?.dinnerKind??"")||mealLate!==(current?.lateMeal==null?"":String(current.lateMeal))||outingKind!=="bar")};},[guard,drinksBusy,mealBusy,outingBusy,editing,outingEdit,drinkClock,drinkCups,drinkKind,drinkSize,drinkVolume,drinkAbv,mealLunch,mealDinner,mealLate,mealDay,meals,outingKind]);
+  useEffect(()=>()=>{if(guard)guard.current={dirty:false,blocked:false};},[guard]);
   const historyRange=drinkHistoryRange(historyTo,jstDay());
   // The default GET is bounded to recent days. An explicitly selected older
   // day may only be present in the separately loaded history window.

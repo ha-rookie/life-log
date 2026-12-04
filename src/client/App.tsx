@@ -6,6 +6,9 @@ import { previewCsv, MAX_BYTES, type CsvSource, type Preview } from "../shared/c
 import { normalizeOfficialCsv, decodeOfficialCsv, detectOfficialCsvSource, partitionOfficialEclearComposition, originalUtf8Proof } from "../shared/source-adapter";
 import { EclearEnrichment } from "./EclearEnrichment";
 import { ManualEntry } from "./ManualEntry";
+import {RecordCalendar} from "./RecordCalendar";
+import {DrinkDayBatch} from "./DrinkDayBatch";
+import {initialRecordDay,type FormGuard} from "./record-calendar";
 import { PasskeySetup } from "./PasskeySetup";
 import { MvpFeatures } from "./MvpFeatures";
 
@@ -44,6 +47,10 @@ const showValue=(n:number|null)=>n===null?"欠測（NULL）":String(n);
 export function App() {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [page,setPage]=useState<Page>(pageFromHash);
+  const [recordDay,setRecordDay]=useState(initialRecordDay);
+  const manualGuard=useRef<FormGuard>({dirty:false,blocked:false}),mvpGuard=useRef<FormGuard>({dirty:false,blocked:false});
+  const batchGuard=useRef<FormGuard>({dirty:false,blocked:false});
+  function selectRecordDay(day:string){if(day===recordDay)return true;const guards=[manualGuard.current,mvpGuard.current,batchGuard.current];if(guards.some(g=>g.blocked)){window.alert("保存中または結果未確認です。現在の記録を確認してください。");return false;}if(guards.some(g=>g.dirty)&&!window.confirm("未保存の入力を破棄して日付を変更しますか？ 保存する場合はキャンセルしてください。"))return false;setRecordDay(day);return true;}
   useEffect(()=>{
     const changed=()=>setPage(pageFromHash());
     window.addEventListener("hashchange",changed);
@@ -347,8 +354,10 @@ export function App() {
           <MvpFeatures mode="quick" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
         </>}
         {page==="record"&&<>
-          <ManualEntry onSaved={()=>setRefreshEpoch(n=>n+1)}/>
-          <MvpFeatures mode="record" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
+          {state.kind==="ok"&&<RecordCalendar selected={recordDay} onSelect={selectRecordDay} refreshEpoch={refreshEpoch}/>}
+          {state.kind==="ok"&&["localhost","127.0.0.1","[::1]"].includes(window.location.hostname)&&<DrinkDayBatch key={"batch:"+recordDay} day={recordDay} guard={batchGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
+          <ManualEntry key={"manual:"+recordDay} selectedDay={recordDay} guard={manualGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>
+          <MvpFeatures key={"mvp:"+recordDay} selectedDay={recordDay} guard={mvpGuard} mode="record" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
         </>}
         {page==="insights"&&<>
           <ProgressCharts view="analysis" refreshEpoch={refreshEpoch}/>
