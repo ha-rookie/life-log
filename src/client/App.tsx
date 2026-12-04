@@ -6,7 +6,6 @@ import { previewCsv, MAX_BYTES, type CsvSource, type Preview } from "../shared/c
 import { normalizeOfficialCsv, decodeOfficialCsv, detectOfficialCsvSource, partitionOfficialEclearComposition, originalUtf8Proof } from "../shared/source-adapter";
 import { EclearEnrichment } from "./EclearEnrichment";
 import { ManualEntry } from "./ManualEntry";
-import { StepImageImport } from "./StepImageImport";
 import { StepImageRegistration } from "./StepImageRegistration";
 import { enablePrivateShare, takePrivateShare, shareLocal } from "./private-share";
 import { PasskeySetup } from "./PasskeySetup";
@@ -439,8 +438,7 @@ export function App() {
         {importStatus && <p role="status">{importStatus}</p>}
       </section>
 
-          {state.kind==="ok"&&<StepImageImport/>}
-          {state.kind==="ok"&&shareLocal()&&<StepImageRegistration onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
+          {state.kind==="ok"&&<StepImageRegistration registrationEnabled={shareLocal()} onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
           <details className="advanced-group">
             <summary>CSVを書き出す</summary>
             <MvpFeatures mode="data" onSaved={()=>setRefreshEpoch(n=>n+1)}/>

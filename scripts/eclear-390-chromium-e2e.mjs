@@ -357,19 +357,20 @@ try{
    await a0Button("候補を確認する");
  }
  await fillA0();
- await wait(()=>a0Text("未登録：3日分"),"A0 valid preview");
+ await wait(()=>a0Text("未登録：1日分"),"unified eligible preview");
  assert(await a0Text("読取不明"));assert(await a0Text("当日途中・未確定"));
  assert.equal(await js(a0+".querySelectorAll('li input[type=text]')[0].value"),"0");
  assert.equal(await js(a0+".querySelectorAll('li input[type=text]')[1].value"),"");
+ await a0Click("li:nth-child(2) input[type=checkbox]");
  await a0Set("li:nth-child(2) input[type=text]","1234");
  await wait(()=>js(a0+".querySelectorAll('li input[type=text]')[1].value==='1234'"),"A0 edit");
  await a0Set("li:nth-child(2) input[type=text]","1000001");
  await wait(()=>a0Text("0〜1000000"),"A0 invalid edit");
  assert.equal(await js(a0+".querySelectorAll('li input[type=text]')[1].value"),"1234");
  await a0Click("li:nth-child(2) input[type=checkbox]");
- await wait(()=>a0Text("未登録：2日分"),"A0 exclude");
+ await wait(()=>a0Text("未登録：1日分"),"A0 exclude");
  assert.equal(await js(a0+".querySelectorAll('li input[type=text]')[1].disabled"),true);
- assert.equal(await js("[..."+a0+".querySelectorAll('button')].map(b=>b.textContent.trim()).join('|')"),"候補を確認する|候補を消去");
+ assert.equal(await js("!!"+a0+".querySelector('textarea')&&[..."+a0+".querySelectorAll('button')].some(b=>b.textContent.includes('確認して一括登録'))"),false);
  assert.equal(calls.length,a0InitialCalls,"A0 paste/edit/exclude made API calls");
  assert.equal(await js("JSON.stringify([Object.entries(localStorage),Object.entries(sessionStorage)]).includes('876543')"),false);
  await a0Set("textarea",a0Json+" ");
@@ -379,10 +380,10 @@ try{
  await wait(()=>a0Text("登録は行っていません"),"A0 wrong source rejected");
  assert.equal(await js(a0+".querySelectorAll('li').length"),0);
  await a0Button("候補を消去");
- await fillA0();await wait(()=>a0Text("未登録：3日分"),"A0 re-preview");
+ await fillA0();await wait(()=>a0Text("未登録：1日分"),"A0 re-preview");
  await js("window.dispatchEvent(new PageTransitionEvent('pagehide'))");
  await wait(()=>js(a0+".querySelector('textarea').value===''&&"+a0+".querySelectorAll('li').length===0"),"A0 simulated pagehide clears");
- await fillA0();await wait(()=>a0Text("未登録：3日分"),"A0 before navigate");
+ await fillA0();await wait(()=>a0Text("未登録：1日分"),"A0 before navigate");
  await js("location.hash='home'");
  await wait(()=>js("!document.querySelector('#step-image-title')"),"A0 unmount");
  await js("location.hash='data'");

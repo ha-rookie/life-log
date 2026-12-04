@@ -1,3 +1,4 @@
+import {parseStepCandidates} from "../shared/step-image-candidates";
 import {parseDay} from "../shared/weight-trend";
 export type Row={date:string;steps:number|null};
 export type Candidate={version:1;source:"screenshot_transcription";confirmedDate:true;confirmedSource:true;rows:{date:string;steps:number}[]};
@@ -5,19 +6,10 @@ export type Review={operationId:string;reviewToken:string;rows:{date:string;step
 export type Receipt={status:"confirmed";operationId:string;confirmedAt:string;inserted:number;skipped:number;rows:{date:string;steps:number;decision:"inserted"|"skipped";reason:string;source:string}[]};
 export const operationIdValid=(v:unknown):v is string=>typeof v==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v);
 const obj=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
-const exact=(v:Record<string,unknown>,keys:string[])=>Object.keys(v).every(k=>keys.includes(k));
 const validStep=(v:unknown):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0&&v<=300000;
 const validDate=(v:unknown):v is string=>typeof v==="string"&&!v.startsWith("0000")&&parseDay(v)!==null;
 export function parseRegistrationRows(raw:string,today:string):Row[]{
- if(new TextEncoder().encode(raw).length>8192)throw Error("SIZE");
- const v:unknown=JSON.parse(raw);
- if(!obj(v)||!exact(v,["version","source","rows"])||v.version!==1||v.source!=="screenshot_transcription"||!Array.isArray(v.rows)||v.rows.length<1||v.rows.length>7)throw Error("FORMAT");
- const seen=new Set<string>();
- return v.rows.map((x:unknown)=>{
-   if(!obj(x)||!exact(x,["date","steps","weekday"])||!validDate(x.date)||x.date>today||seen.has(x.date)||!(x.steps===null||(typeof x.steps==="number"&&Number.isSafeInteger(x.steps)&&x.steps>=0&&x.steps<=1000000)))throw Error("ROW");
-   if("weekday" in x&&x.weekday!==["日","月","火","水","木","金","土"][new Date(parseDay(x.date)!).getUTCDay()])throw Error("WEEKDAY");
-   seen.add(x.date);return {date:x.date,steps:x.steps as number|null};
- });
+ return parseStepCandidates(raw,today,true).map(({date,steps})=>({date,steps}));
 }
 export function registrationCandidate(rows:Row[],excluded:string[],today:string,confirmed:boolean):Candidate{
  if(!confirmed)throw Error("CONFIRM");

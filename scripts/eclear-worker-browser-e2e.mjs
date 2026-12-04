@@ -176,11 +176,12 @@ try{
   const setText=async(selector,value)=>js("(()=>{const x="+selector+";Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(x,"+JSON.stringify(value)+");x.dispatchEvent(new Event('input',{bubbles:true}));return true})()");
   await wait(()=>js("!!document.querySelector('#step-registration-title')"),"local registration panel");
   await setText(panel+".querySelector('textarea')",raw);
-  await click("候補を読み込む");
-  await wait(()=>contains(dates[1]+" を対象にする"),"A1 candidate rows");
-  assert.equal(countRequests("/api/steps-image/confirm"),0);
   const clickLabel=async(t)=>assert.equal(await js("(()=>{const l=[..."+panel+".querySelectorAll('label')].find(x=>x.textContent.includes("+JSON.stringify(t)+"));const c=l?.querySelector('input');if(!c||c.disabled)return false;c.click();return true})()"),true);
   await clickLabel("日付・年・画像転記の出典");
+  await click("候補を確認する");
+  await wait(()=>contains(dates[1]+" を対象にする"),"A1 candidate rows");
+  assert.equal(countRequests("/api/steps-image/confirm"),0);
+
   await click("既存値と照合する");
   await wait(()=>js("!![..."+panel+".querySelectorAll('label')].find(x=>x.textContent.includes('照合結果を確認し、登録を承認する'))"),"A1 server review");
   assert.equal(countRequests("/api/steps-image/confirm"),0,"no write before explicit confirm");
