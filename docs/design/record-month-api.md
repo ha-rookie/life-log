@@ -1,0 +1,2 @@
+# #289 C1b (#342)
+Owner-only GET /api/mvp/record-month?month=YYYY-MM, version 1, coverage through today, future days excluded. Five bounded owner-filtered queries. Weight ECLEAR>manual>reported daily fallback, steps Fit>manual>exact screenshot; missing differs from zero. Per-field meal evidence; timed drinking entries and daily aggregates potentially overlap, never sum between them; disclose conflict/unknown. No C2 writes, migrations, credentials or remote operations. Response fields: month, through, days[{day,weight,steps,meals,drinks,outings}].
