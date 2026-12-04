@@ -1,0 +1,2 @@
+# #289 C1a (#341)
+Monthly grid and common selected day; initial previous JST day, month navigation does not discard edits; explicit selection remounts existing forms after dirty confirmation, blocked on pending writes or unknown retry. Existing weight timestamp not synthesized; quick +1 unchanged. Bounded GET /api/mvp/record-month?month=YYYY-MM (C1b #342), version 1; loading/error/future distinct. Day selection preselects steps/drinks/meals/outings and history, no new write API or C2. No persistence on client.

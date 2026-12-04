@@ -55,6 +55,16 @@ describe("canonical, read-only home metrics on local D1",()=>{
     expect(result.latestSteps).toBe(4400);
     expect(result.stepsSource).toBe("manual:steps");
   },100_000);
+  it("shows screenshot fallback with zero, then manual and Fit take precedence",async()=>{
+    const st="INSERT INTO activity_daily(id,owner_id,local_day,steps,source_id,source_row_key) VALUES(?,?,?,?,?,?)";
+    await db.prepare(st).bind("s","owner","2026-11-07",0,"screenshot:steps","s").run();
+    await db.prepare(st).bind("unknown","owner","2026-11-08",999,"screenshot:other","u").run();
+    expect(await getDashboard(db,"owner")).toMatchObject({latestSteps:0,stepsSource:"screenshot:steps"});
+    await db.prepare(st).bind("m","owner","2026-11-07",500,"manual:steps","m").run();
+    expect(await getDashboard(db,"owner")).toMatchObject({latestSteps:500,stepsSource:"manual:steps"});
+    await db.prepare(st).bind("f","owner","2026-11-07",800,"fit","f").run();
+    expect(await getDashboard(db,"owner")).toMatchObject({latestSteps:800,stepsSource:"fit"});
+  });
   it("never exposes owner dashboard to anonymous or forged identity; POST forbidden",async()=>{
     const env={
       DB:{prepare:vi.fn(()=>{throw Error("Do not read owner DB");})},

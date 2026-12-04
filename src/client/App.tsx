@@ -6,6 +6,12 @@ import { previewCsv, MAX_BYTES, type CsvSource, type Preview } from "../shared/c
 import { normalizeOfficialCsv, decodeOfficialCsv, detectOfficialCsvSource, partitionOfficialEclearComposition, originalUtf8Proof } from "../shared/source-adapter";
 import { EclearEnrichment } from "./EclearEnrichment";
 import { ManualEntry } from "./ManualEntry";
+import { StepImageRegistration } from "./StepImageRegistration";
+import { enablePrivateShare, takePrivateShare, shareLocal } from "./private-share";
+import {RecordCalendar} from "./RecordCalendar";
+import {DrinkDayBatch} from "./DrinkDayBatch";
+import {DrinkDayAmend} from "./DrinkDayAmend";
+import {initialRecordDay,type FormGuard} from "./record-calendar";
 import { PasskeySetup } from "./PasskeySetup";
 import { MvpFeatures } from "./MvpFeatures";
 
@@ -20,7 +26,7 @@ const PAGES:readonly {id:Page;name:string}[]=[
 ];
 function pageFromHash():Page {
   const v=window.location.hash.slice(1);
-  return PAGES.some(x=>x.id===v)?v as Page:"home";
+  return PAGES.some(x=>x.id===v)?v as Page:window.location.pathname==="/share/csv"&&shareLocal()?"data":"home";
 }
 type LoadState =
   | { kind: "loading" }
@@ -44,6 +50,10 @@ const showValue=(n:number|null)=>n===null?"欠測（NULL）":String(n);
 export function App() {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [page,setPage]=useState<Page>(pageFromHash);
+  const [recordDay,setRecordDay]=useState(initialRecordDay);
+  const manualGuard=useRef<FormGuard>({dirty:false,blocked:false}),mvpGuard=useRef<FormGuard>({dirty:false,blocked:false});
+  const batchGuard=useRef<FormGuard>({dirty:false,blocked:false}),amendGuard=useRef<FormGuard>({dirty:false,blocked:false});
+  function selectRecordDay(day:string){if(day===recordDay)return true;const guards=[manualGuard.current,mvpGuard.current,batchGuard.current,amendGuard.current];if(guards.some(g=>g.blocked)){window.alert("保存中または結果未確認です。現在の記録を確認してください。");return false;}if(guards.some(g=>g.dirty)&&!window.confirm("未保存の入力を破棄して日付を変更しますか？ 保存する場合はキャンセルしてください。"))return false;setRecordDay(day);return true;}
   useEffect(()=>{
     const changed=()=>setPage(pageFromHash());
     window.addEventListener("hashchange",changed);
@@ -335,7 +345,7 @@ export function App() {
                 : state.kind==="loading"?"…":"—"}</p>
               <p className="metric-meta">{state.kind==="ok"&&state.summary.stepsDay
                 ? state.summary.stepsDay.replaceAll("-","/")+
-                  (state.summary.stepsSource?.startsWith("manual:")?" · 手入力":" · Google Fit")
+                  (state.summary.stepsSource==="screenshot:steps"?" · 画像転記":state.summary.stepsSource?.startsWith("manual:")?" · 手入力":" · Google Fit")
                 : "歩数記録なし"}</p>
             </section>
           </div>
@@ -347,8 +357,11 @@ export function App() {
           <MvpFeatures mode="quick" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
         </>}
         {page==="record"&&<>
-          <ManualEntry onSaved={()=>setRefreshEpoch(n=>n+1)}/>
-          <MvpFeatures mode="record" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
+          {state.kind==="ok"&&<RecordCalendar selected={recordDay} onSelect={selectRecordDay} refreshEpoch={refreshEpoch}/>}
+          {state.kind==="ok"&&["localhost","127.0.0.1","[::1]"].includes(window.location.hostname)&&<DrinkDayBatch key={"batch:"+recordDay} day={recordDay} guard={batchGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
+          {state.kind==="ok"&&["localhost","127.0.0.1","[::1]"].includes(window.location.hostname)&&<DrinkDayAmend key={"amend:"+recordDay} day={recordDay} refreshEpoch={refreshEpoch} guard={amendGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
+          <ManualEntry key={"manual:"+recordDay} selectedDay={recordDay} guard={manualGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>
+          <MvpFeatures key={"mvp:"+recordDay} selectedDay={recordDay} guard={mvpGuard} refreshEpoch={refreshEpoch} mode="record" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
         </>}
         {page==="insights"&&<>
           <ProgressCharts view="analysis" refreshEpoch={refreshEpoch}/>
@@ -363,6 +376,10 @@ export function App() {
         <h2 id="csv-title">CSVを取り込む</h2>
         <p className="hint">Google Fitの歩数・ECLEARの体重を優先します。通常取込は同じ値をスキップし、異なる体重・体脂肪率を訂正します。体組成の不足項目補完とは別の操作です。</p>
         <p className="hint">ファイルを選ぶとECLEAR・Google Fit・生活記録を自動判別します。</p>
+        {state.kind==="ok"&&shareLocal()&&<div>
+          <button type="button" disabled={busy||compositionBusy} onClick={()=>void enablePrivateShare().then(()=>setImportStatus("ローカル共有を準備しました。端末のインストール可否は別途確認が必要です。")).catch(()=>setImportStatus("共有機能を有効にできません。従来のファイル選択を使用してください。"))}>共有機能を準備</button>
+          <button type="button" disabled={busy||compositionBusy} onClick={()=>void takePrivateShare().then(file=>{if(file)void selectCsv(file);else setImportStatus("受信済みCSVがありません。再共有またはファイル選択を使用してください。");}).catch(()=>setImportStatus("共有を確認できません。再共有またはファイル選択を使用してください。"))}>共有CSVを確認する</button>
+        </div>}
         <p>
           <input ref={fileInputRef} type="file" accept=".csv,text/csv" hidden
             disabled={busy||compositionBusy} aria-label="CSVファイルを選ぶ" onChange={e=>{
@@ -432,6 +449,7 @@ export function App() {
         {importStatus && <p role="status">{importStatus}</p>}
       </section>
 
+          {state.kind==="ok"&&<StepImageRegistration registrationEnabled={shareLocal()} onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
           <details className="advanced-group">
             <summary>CSVを書き出す</summary>
             <MvpFeatures mode="data" onSaved={()=>setRefreshEpoch(n=>n+1)}/>

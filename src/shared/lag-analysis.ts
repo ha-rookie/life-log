@@ -31,7 +31,7 @@ export function buildLagEvidence(input:MetricInput,asOf:string){
     // Lifestyle "drank" with no calculable drink detail is unknown, never 0g.
     // A week with any such day is ineligible for a grams-based lag comparison.
     const alcoholUnquantifiedDays=observed.daily.slice(-7)
-      .filter(d=>d.drinkingStatus==="yes"&&d.alcoholG===null).length;
+      .filter(d=>d.dateOnlyConflict||d.drinkingStatus==="yes"&&d.alcoholG===null).length;
     const measured=metrics.weight.qualifiedMeanKg;
     return {
       from,to,weightMeanKg:measured,weightObservedDays:metrics.weight.observedDays,
