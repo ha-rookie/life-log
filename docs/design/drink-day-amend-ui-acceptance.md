@@ -1,0 +1,2 @@
+# C2 UI acceptance #368
+Base 1f7eddea2592bb450a8a8deb1201ba4b992c0474. Actual calendar-selected recent day and amendment controls; target, reason, coverage/replace/retract, preview, separate confirmation checkbox, receipt lookup. Explicit refresh discards draft only after confirmation, blocked during unknown result or busy. Re-read current source before new preview; stale review never auto-retried. Preserve original and effective history. Local synthetic only.

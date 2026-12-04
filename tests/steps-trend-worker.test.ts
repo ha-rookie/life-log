@@ -59,6 +59,20 @@ describe("Owner-only steps trend based on canonical Google Fit",()=>{
    const after=await db.prepare("SELECT COUNT(*) AS n FROM activity_daily").bind().all<{n:number}>();
    expect(after.results).toEqual(before.results);
  },100_000);
+ it("screenshot fallback is explicit and later Fit wins without deletion",async()=>{
+   await put("owner","2026-01-02",0,"screenshot:steps");
+   await put("owner","2026-01-03",9000,"screenshot:steps");
+   await put("owner","2026-01-03",5000,"manual:steps");
+   await put("owner","2026-01-04",null,"screenshot:steps");
+   await put("owner","2026-01-04",8000,"screenshot:other");
+   await put("other","2026-01-04",70000,"screenshot:steps");
+   const first=await get("?from=2026-01-02&to=2026-01-04");
+   expect(first.data.days).toEqual([{day:"2026-01-02",steps:0,source:"画像転記"},{day:"2026-01-03",steps:5000,source:"手入力"},{day:"2026-01-04",steps:null,source:null}]);
+   await put("owner","2026-01-02",7000,"fit");
+   const later=await get("?from=2026-01-02&to=2026-01-04");
+   expect(later.data).toMatchObject({meanSteps:6000,observedDays:2,zeroDays:0});
+   expect((await db.prepare("SELECT steps FROM activity_daily WHERE owner_id='owner' AND source_id='screenshot:steps' AND local_day='2026-01-02'").bind().all<{steps:number}>()).results).toEqual([{steps:0}]);
+ });
  it("rejects unauthorized access without D1 inspection",async()=>{
    const spy=vi.fn();
    const handler=createHandler(async()=>null);

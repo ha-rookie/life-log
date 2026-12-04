@@ -1,3 +1,5 @@
+import {readC2Snapshot} from "./drink-day-effective";
+import {groupDateBatches,resolveDateEvidence} from "../shared/drink-day-evidence";
 import { handleLagAnalysis } from "./lag-analysis";
 import { handleAnalysisMetrics } from "./analysis-metrics";
 import { isSafeLocalManual, isSafeRemoteManual, type RemoteWriteConfig } from "./manual-entry";
@@ -12,7 +14,7 @@ type Stmt={bind(...args:unknown[]):{
   run():Promise<{meta?:{changes?:number}}>;
 }};
 export type MvpDb={prepare(sql:string):Stmt;batch?(stmts:unknown[]):Promise<unknown[]>};
-export type MvpConfig={local?:string;remote?:RemoteWriteConfig};
+export type MvpConfig={local?:string;remote?:RemoteWriteConfig;c2?:boolean};
 const headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
 const json=(o:unknown,status=200)=>Response.json(o,{status,headers});
 const fail=(reason:string,status=422)=>json({error:reason},status);
@@ -61,29 +63,31 @@ const isFitStepSource=(s:string):boolean=>
   s.startsWith("google-fit:")||s.startsWith("csv:fit")||
   s.startsWith("csv:google_fit")||s.startsWith("csv:google-fit");
 const stepRank=(s:string):number=>
-  isFitStepSource(s)?0:s.startsWith("manual:")?1:2;
+  isFitStepSource(s)?0:s.startsWith("manual:")?1:s==="screenshot:steps"?2:3;
 const preferStep=(old:S|undefined,next:S):S=>
   !old||stepRank(next.source_id)<stepRank(old.source_id)?next:old;
 const weightRank=(s:string):number=>
   isEclearWeightSource(s)?0:s.startsWith("manual:")?1:2;
-async function comparePeriod(db:MvpDb,owner:string,p:{from:string;to:string;days:number}){
+async function comparePeriod(db:MvpDb,owner:string,p:{from:string;to:string;days:number},c2=false){
   const [fromSec,toSec]=dateBounds(p);
-  const weights=await db.prepare("SELECT id,measured_at,weight_kg,source_id,anomaly_flag FROM body_measurements "+
+  const statements=[db.prepare("SELECT id,measured_at,weight_kg,source_id,anomaly_flag FROM body_measurements "+
     "WHERE owner_id=? AND unixepoch(measured_at)>=? AND unixepoch(measured_at)<? "+
     "ORDER BY unixepoch(measured_at),id LIMIT 10001")
-    .bind(owner,fromSec,toSec).all<W>();
-  const steps=await db.prepare("SELECT local_day,steps,source_id FROM activity_daily "+
+    .bind(owner,fromSec,toSec),
+  db.prepare("SELECT local_day,steps,source_id FROM activity_daily "+
     "WHERE owner_id=? AND local_day>=? AND local_day<=? ORDER BY local_day,source_id LIMIT 10001")
-    .bind(owner,p.from,p.to).all<S>();
-  const lifestyles=await db.prepare("SELECT local_day,drinking_presence,drink_cups,lunch_kind,dinner_kind,late_meal,source_id FROM lifestyle_days "+
+    .bind(owner,p.from,p.to),
+  db.prepare("SELECT local_day,drinking_presence,drink_cups,lunch_kind,dinner_kind,late_meal,source_id FROM lifestyle_days "+
     "WHERE owner_id=? AND local_day>=? AND local_day<=? ORDER BY local_day,source_id LIMIT 10001")
-    .bind(owner,p.from,p.to).all<L>();
-  const drinks=await db.prepare("SELECT id,observed_at,drink_kind,source_id,alcohol,cups,volume_ml,abv_pct,drink_variant,size_label,source_row_key FROM drink_entries "+
+    .bind(owner,p.from,p.to),
+  db.prepare("SELECT id,observed_at,drink_kind,source_id,alcohol,cups,volume_ml,abv_pct,drink_variant,size_label,source_row_key FROM drink_entries "+
     "WHERE owner_id=? AND unixepoch(observed_at)>=? AND unixepoch(observed_at)<? LIMIT 10001")
-    .bind(owner,fromSec,toSec).all<D>();
-  const visitRows=await db.prepare("SELECT local_day,category FROM outings "+
+    .bind(owner,fromSec,toSec),
+  db.prepare("SELECT local_day,category FROM outings "+
     "WHERE owner_id=? AND local_day>=? AND local_day<=? LIMIT 10001")
-    .bind(owner,p.from,p.to).all<{local_day:string;category:string}>();
+    .bind(owner,p.from,p.to),];
+  const snapshot=c2?await readC2Snapshot(db,owner,p.from,p.to,statements):null;
+  const [weights,steps,lifestyles,drinks,visitRows]=(snapshot?snapshot.extra:await Promise.all(statements.map(s=>s.all()))) as [{results:W[]},{results:S[]},{results:L[]},{results:D[]},{results:{local_day:string;category:string}[]}];
   if([weights,steps,lifestyles,drinks,visitRows].some(x=>x.results.length>10000))throw Error("TOO_MANY");
   const measures=new Map<string,W>();
   for(const w of weights.results){
@@ -112,7 +116,7 @@ async function comparePeriod(db:MvpDb,owner:string,p:{from:string;to:string;days
     // Google Fit is the canonical step record, never sum duplicate sources.
     // CSV lifestyle steps are reference-only; explicit manual inputs remain
     // eligible if that day has no Fit observation.
-    if(s.steps===null||!(isFitStepSource(s.source_id)||s.source_id.startsWith("manual:")))continue;
+    if(s.steps===null||stepRank(s.source_id)===3)continue;
     days.set(s.local_day,preferStep(days.get(s.local_day),s));
   }
   const ls=new Map<string,L>();
@@ -127,6 +131,10 @@ async function comparePeriod(db:MvpDb,owner:string,p:{from:string;to:string;days
   }
   // Do not impute drinking=0 for unobserved days or convert past 'drank' to one cup.
   const known=[...ls.values()].filter(l=>l.drinking_presence!==null);
+  const dateBatches=snapshot?.dateOnly??[];
+  const dayStates=new Map(known.map(x=>[x.local_day,x.drinking_presence]));
+  const overlays=[...groupDateBatches(dateBatches)].map(([day,batches])=>{const e=resolveDateEvidence(batches,drinks.results.filter(x=>x.alcohol===1&&jstDate(x.observed_at)===day).reduce((n,x)=>n+x.cups,0),lifestyles.results.filter(x=>x.local_day===day));if(e.conflict)dayStates.delete(day);else if(e.yes)dayStates.set(day,1);else if(e.none)dayStates.set(day,0);return e;});
+  const safe=overlays.filter(e=>!e.conflict),sum=(f:(e:typeof overlays[number])=>number)=>safe.reduce((n,e)=>n+f(e),0);
   const stepValues=[...days.values()].map(s=>s.steps!).filter(n=>Number.isFinite(n));
   const lunch=[...ls.values()].filter(l=>l.lunch_kind!==null);
   const dinner=[...ls.values()].filter(l=>l.dinner_kind!==null);
@@ -156,15 +164,16 @@ async function comparePeriod(db:MvpDb,owner:string,p:{from:string;to:string;days
     steps:{mean:stepValues.length?Math.round(stepValues.reduce((a,b)=>a+b,0)/stepValues.length):null,
       observedDays:stepValues.length,missingDays:p.days-stepValues.length,zeroDays:stepValues.filter(x=>x===0).length,
       sources:[...new Set([...days.values()].map(x=>x.source_id))]},
-    drinking:{observedDays:known.length,
-      drinkingDays:known.filter(x=>x.drinking_presence===1).length,
-      nondrinkingDays:known.filter(x=>x.drinking_presence===0).length,
-      missingDays:p.days-known.length,
-      recordedAlcoholCups:alcoholCups,recordedNonAlcoholCups:nonAlcoholCups,
-      cupEntryCount:drinks.results.length,
-      knownAlcoholG:Math.round(knownAlcoholG*10)/10,
+    drinking:{observedDays:dayStates.size,
+      drinkingDays:[...dayStates.values()].filter(x=>x===1).length,
+      nondrinkingDays:[...dayStates.values()].filter(x=>x===0).length,
+      missingDays:p.days-dayStates.size,
+      recordedAlcoholCups:alcoholCups+sum(e=>e.knownCups),recordedNonAlcoholCups:nonAlcoholCups+sum(e=>e.nonAlcoholKnownCups),
+      cupEntryCount:drinks.results.length+sum(e=>e.rowCount),
+      ...(c2?{dateOnlyKnownCups:sum(e=>e.knownCups),dateOnlyUnknownCount:sum(e=>e.unknownCount),dateOnlyConflictDays:overlays.filter(e=>e.conflict).length}:{}),
+      knownAlcoholG:Math.round((knownAlcoholG+sum(e=>e.enteredG))*10)/10,
       estimatedAlcoholG:Math.round(estimatedAlcoholG*10)/10,estimatedAlcoholCups,
-      unknownAlcoholCups,assumptionVersion:personalAlcoholRule},
+      unknownAlcoholCups:unknownAlcoholCups+sum(e=>e.unknownGramsCups),assumptionVersion:personalAlcoholRule},
     meals:{observedLunchDays:lunch.length,observedDinnerDays:dinner.length,
       restaurantLunchDays:lunch.filter(x=>x.lunch_kind==="restaurant").length,
       restaurantDinnerDays:dinner.filter(x=>x.dinner_kind==="restaurant").length,
@@ -178,17 +187,17 @@ async function comparePeriod(db:MvpDb,owner:string,p:{from:string;to:string;days
       other:visitRows.results.filter(x=>x.category==="other").length}
   };
 }
-async function compare(req:Request,db:MvpDb,owner:string){
+async function compare(req:Request,db:MvpDb,owner:string,c2=false){
   const q=new URL(req.url).searchParams;
   if([...q.keys()].some(k=>!["aFrom","aTo","bFrom","bTo"].includes(k)))return fail("RANGE",400);
   const a=range(q.get("aFrom"),q.get("aTo"));
   const b=range(q.get("bFrom"),q.get("bTo"));
   if(!a||!b||!(a.to<b.from||b.to<a.from))return fail("RANGE",400);
-  return json({a:await comparePeriod(db,owner,a),b:await comparePeriod(db,owner,b),
+  return json({a:await comparePeriod(db,owner,a,c2),b:await comparePeriod(db,owner,b,c2),
     disclaimer:"観測データの比較です。欠測を0とせず、体重変化の原因や飲酒の効果は断定しません。"});
 }
 // Read-only evidence tied to a saved Owner experiment, not an AI outcome verdict.
-async function experimentEvidence(req:Request,db:MvpDb,owner:string){
+async function experimentEvidence(req:Request,db:MvpDb,owner:string,c2=false){
   const q=new URL(req.url).searchParams;
   const id=q.get("id");
   if(q.size!==1||typeof id!=="string"||!uuid.test(id))return fail("PAYLOAD",400);
@@ -212,33 +221,35 @@ async function experimentEvidence(req:Request,db:MvpDb,owner:string){
   const baselineFrom=new Date(millis(startsOn)-n*dayMs).toISOString().slice(0,10);
   const baselineTo=new Date(millis(startsOn)-dayMs).toISOString().slice(0,10);
   if(!validDay(baselineFrom)||!validDay(baselineTo))return fail("RANGE",422);
-  const before=await comparePeriod(db,owner,{from:baselineFrom,to:baselineTo,days:n});
-  const during=await comparePeriod(db,owner,{from:startsOn,to:through,days:n});
+  const before=await comparePeriod(db,owner,{from:baselineFrom,to:baselineTo,days:n},c2);
+  const during=await comparePeriod(db,owner,{from:startsOn,to:through,days:n},c2);
   return json({id:id.toLowerCase(),status:endsOn<=currentDay?"finished":"in_progress",
     asOf:currentDay,plannedFrom:startsOn,plannedTo:endsOn,before,during,
     disclaimer:"同日数の実測記録を並べた観察結果です。記録なし≠0、飲酒有無≠杯数。因果効果や継続・修正・終了の本人判定は自動で決めません。"});
 }
 
 const manualSourcesSql=manualDrinkSources.map(()=>"?").join(",");
-async function listDrinks(req:Request,db:MvpDb,owner:string){
+async function listDrinks(req:Request,db:MvpDb,owner:string,c2=false){
   const q=new URL(req.url).searchParams;
   if([...q.keys()].some(k=>!["from","to"].includes(k)))return fail("RANGE",400);
   const p=range(q.get("from")??new Date(Date.now()+9*3600000-29*dayMs).toISOString().slice(0,10),
     q.get("to")??today(),60);
   if(!p)return fail("RANGE",400);
   const [a,b]=dateBounds(p);
-  const rows=await db.prepare("SELECT source_row_key AS key,observed_at AS observedAt,"+
+  const statement= db.prepare("SELECT source_row_key AS key,observed_at AS observedAt,"+
     " drink_kind AS storedKind,drink_variant AS variant,source_id AS sourceId,"+
     " alcohol,cups,volume_ml AS volumeMl,abv_pct AS abvPct,size_label AS size"+
     " FROM drink_entries WHERE owner_id=? AND source_id IN ("+manualSourcesSql+")"+
     " AND unixepoch(observed_at)>=? AND unixepoch(observed_at)<?"+
     " ORDER BY unixepoch(observed_at) DESC,id DESC LIMIT 501"
-  ).bind(owner,...manualDrinkSources,a,b).all<{
+  ).bind(owner,...manualDrinkSources,a,b);
+  const snapshot=c2?await readC2Snapshot(db,owner,p.from,p.to,[statement]):null;
+  const rows=(snapshot?snapshot.extra[0]:await statement.all()) as {results:Array<{
     key:string;observedAt:string;storedKind:StoredDrinkKind;variant:string|null;sourceId:string;
     alcohol:number;cups:number;volumeMl:number|null;abvPct:number|null;size:DrinkSize|null
-  }>();
+  }>};
   if(rows.results.length>500)return fail("TOO_MANY",422);
-  return json({from:p.from,to:p.to,entries:rows.results.map(row=>({
+  return json({from:p.from,to:p.to,...(snapshot?{dateOnly:snapshot.dateOnly}:{}),entries:rows.results.map(row=>({
     key:row.key,observedAt:row.observedAt,
     kind:publicDrinkKind(row.storedKind,row.variant,row.sourceId),
     alcohol:row.alcohol,cups:row.cups,volumeMl:row.volumeMl,abvPct:row.abvPct,size:row.size
@@ -556,7 +567,7 @@ const csvSafe=(x:unknown)=>{
   const safe=/^[=+\-@\t\r]/.test(value)?"'"+value:value;
   return '"'+safe.replace(/"/g,'""')+'"';
 };
-async function exportCsv(req:Request,db:MvpDb,owner:string):Promise<Response>{
+async function exportCsv(req:Request,db:MvpDb,owner:string,c2=false):Promise<Response>{
   const q=new URL(req.url).searchParams;
   if([...q.keys()].some(k=>!["from","to"].includes(k))||
     q.getAll("from").length!==1||q.getAll("to").length!==1)return fail("RANGE",400);
@@ -564,24 +575,25 @@ async function exportCsv(req:Request,db:MvpDb,owner:string):Promise<Response>{
   if(!p)return fail("RANGE",400);
   const [a,b]=dateBounds(p);
   const parts:unknown[][]=[["record_type","observed_at_or_day","value","unit","source","detail","value_state"]];
-  const w=await db.prepare("SELECT measured_at,weight_kg,source_id,source_kind FROM body_measurements "+
-    "WHERE owner_id=? AND unixepoch(measured_at)>=? AND unixepoch(measured_at)<? LIMIT 10001").bind(owner,a,b)
-    .all<{measured_at:string;weight_kg:number|null;source_id:string;source_kind:string}>();
+  const statements=[db.prepare("SELECT measured_at,weight_kg,source_id,source_kind FROM body_measurements "+
+    "WHERE owner_id=? AND unixepoch(measured_at)>=? AND unixepoch(measured_at)<? LIMIT 10001").bind(owner,a,b),
+db.prepare("SELECT local_day,steps,source_id FROM activity_daily "+
+    "WHERE owner_id=? AND local_day>=? AND local_day<=? LIMIT 10001").bind(owner,p.from,p.to),
+db.prepare("SELECT local_day,drinking_presence,drink_cups,lunch_kind,dinner_kind,late_meal,steps,source_id "+
+    "FROM lifestyle_days WHERE owner_id=? AND local_day>=? AND local_day<=? LIMIT 10001").bind(owner,p.from,p.to),
+db.prepare(
+    "SELECT observed_at,drink_kind,drink_variant,size_label,alcohol,cups,volume_ml,abv_pct,source_id FROM drink_entries "+
+    "WHERE owner_id=? AND unixepoch(observed_at)>=? AND unixepoch(observed_at)<? LIMIT 10001"
+  ).bind(owner,a,b),
+db.prepare("SELECT local_day,category,source_id FROM outings "+
+    "WHERE owner_id=? AND local_day>=? AND local_day<=? LIMIT 10001").bind(owner,p.from,p.to)];
+  const snapshot=c2?await readC2Snapshot(db,owner,p.from,p.to,statements):null;
+  const [w,steps,lifestyle,drinks,outings]=(snapshot?snapshot.extra:await Promise.all(statements.map(s=>s.all()))) as [{results:Array<{measured_at:string;weight_kg:number|null;source_id:string;source_kind:string}>},{results:Array<{local_day:string;steps:number|null;source_id:string}>},{results:Array<{local_day:string;drinking_presence:number|null;drink_cups:number|null;lunch_kind:string|null;dinner_kind:string|null;late_meal:number|null;steps:number|null;source_id:string}>},{results:Array<D&{source_id:string}>},{results:Array<{local_day:string;category:string;source_id:string}>}];
   for(const x of w.results)parts.push(["weight",x.measured_at,x.weight_kg,"kg",x.source_id,x.source_kind]);
-  const steps=await db.prepare("SELECT local_day,steps,source_id FROM activity_daily "+
-    "WHERE owner_id=? AND local_day>=? AND local_day<=? LIMIT 10001").bind(owner,p.from,p.to)
-    .all<{local_day:string;steps:number|null;source_id:string}>();
   for(const x of steps.results)parts.push(["steps",x.local_day,x.steps,"steps",x.source_id,"activity"]);
-  const lifestyle=await db.prepare("SELECT local_day,drinking_presence,drink_cups,lunch_kind,dinner_kind,late_meal,steps,source_id "+
-    "FROM lifestyle_days WHERE owner_id=? AND local_day>=? AND local_day<=? LIMIT 10001").bind(owner,p.from,p.to)
-    .all<{local_day:string;drinking_presence:number|null;drink_cups:number|null;lunch_kind:string|null;dinner_kind:string|null;late_meal:number|null;steps:number|null;source_id:string}>();
   for(const x of lifestyle.results)for(const [key,value] of Object.entries(x)){
     if(!["local_day","source_id"].includes(key))parts.push([key,x.local_day,value,"",x.source_id,"lifestyle"]);
   }
-  const drinks=await db.prepare(
-    "SELECT observed_at,drink_kind,drink_variant,size_label,alcohol,cups,volume_ml,abv_pct,source_id FROM drink_entries "+
-    "WHERE owner_id=? AND unixepoch(observed_at)>=? AND unixepoch(observed_at)<? LIMIT 10001"
-  ).bind(owner,a,b).all<D&{source_id:string}>();
   for(const x of drinks.results){
     const label=publicDrinkKind(x.drink_kind,x.drink_variant,x.source_id);
     const assessment=assessDrinkAlcohol({
@@ -599,9 +611,15 @@ async function exportCsv(req:Request,db:MvpDb,owner:string):Promise<Response>{
     parts.push(["drink_alcohol_basis",x.observed_at,assessment.basis,"basis",x.source_id,label]);
     parts.push(["drink_estimate_rule",x.observed_at,assessment.ruleVersion,"version",x.source_id,label]);
   }
-  const outings=await db.prepare("SELECT local_day,category,source_id FROM outings "+
-    "WHERE owner_id=? AND local_day>=? AND local_day<=? LIMIT 10001").bind(owner,p.from,p.to)
-    .all<{local_day:string;category:string;source_id:string}>();
+  if(snapshot)for(const b of snapshot.dateOnly){
+    const original=b.projection?.original??b;
+    parts.push(["drink_day_state",b.day,original.state,"day_precision","manual:drink-day",b.operationId]);
+    if(b.projection){parts.push(["drink_day_effective_state",b.day,b.projection.active?b.state:"retracted","day_precision","manual:drink-day",b.operationId],["drink_day_coverage",b.day,b.projection.coverage,"decision","manual:drink-day",b.operationId]);
+      for(const x of b.rows)parts.push(["drink_day_effective_cups",b.day,x.cups,"ordered_cups","manual:drink-day",b.operationId+":"+x.kind]);
+      for(const e of b.projection.events)parts.push(["drink_day_amendment",b.day,JSON.stringify(e),"audit","manual:drink-day",b.operationId+":"+e.operationId]);
+    }
+    for(const x of original.rows){const detail=b.operationId+":"+x.kind;parts.push(["drink_day_cups",b.day,x.cups,"ordered_cups","manual:drink-day",detail],["drink_day_volume",b.day,x.volumeMl,"ml","manual:drink-day",detail],["drink_day_abv",b.day,x.abvPct,"percent","manual:drink-day",detail]);}
+  }
   for(const x of outings.results)parts.push(["outing",x.local_day,1,"visit",x.source_id,x.category]);
   if([w,steps,lifestyle,drinks,outings].some(x=>x.results.length>10000))return fail("TOO_MANY",422);
   // Keep the original six columns stable. The seventh disambiguates NULL from an
@@ -624,16 +642,16 @@ export async function handleMvpFeatures(req:Request,db:MvpDb,owner:string,config
   if(!pathMethods[path].includes(method))return fail("METHOD",405);
   if(method!=="GET"&&!allowWrite(req,config))return fail("WRITE_DISABLED",403);
   try{
-    if(path==="/api/mvp/metrics")return await handleAnalysisMetrics(req,db,owner);
-    if(path==="/api/mvp/lag")return await handleLagAnalysis(req,db,owner);
-    if(path==="/api/mvp/compare")return await compare(req,db,owner);
+    if(path==="/api/mvp/metrics")return await handleAnalysisMetrics(req,db,owner,config.c2);
+    if(path==="/api/mvp/lag")return await handleLagAnalysis(req,db,owner,config.c2);
+    if(path==="/api/mvp/compare")return await compare(req,db,owner,config.c2);
     if(path==="/api/mvp/drinks")return method==="GET"
-      ?await listDrinks(req,db,owner)
+      ?await listDrinks(req,db,owner,config.c2)
       :await writeDrink(req,db,owner,(await body(req))??{});
     if(path==="/api/mvp/experiments")return await experiments(req,db,owner);
-    if(path==="/api/mvp/experiments/evidence")return await experimentEvidence(req,db,owner);
+    if(path==="/api/mvp/experiments/evidence")return await experimentEvidence(req,db,owner,config.c2);
     if(path==="/api/mvp/meals")return await meals(req,db,owner);
     if(path==="/api/mvp/outings")return await outings(req,db,owner);
-    return await exportCsv(req,db,owner);
+    return await exportCsv(req,db,owner,config.c2);
   }catch{return fail("DATA_UNAVAILABLE",503);}
 }
