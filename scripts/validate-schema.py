@@ -63,3 +63,43 @@ conn.execute("DELETE FROM owner_sessions WHERE token_hash NOT IN (SELECT token_h
 assert conn.execute("SELECT token_hash FROM owner_sessions").fetchall() == [('passkey',)]
 print("PASS synthetic SQLite schema: 16 tables, Owner passkey auth and session retirement, legacy records preserved")
 
+
+
+# Complete v0001–v0006 upgrade baseline, preserve every preexisting row.
+for name in ("0005_eclear_enrichment_audit.sql", "0006_csv_target_audit_v3.sql"):
+    conn.executescript((ROOT / "migrations" / name).read_text(encoding="utf-8"))
+
+def snapshot_rows(table_names):
+    return {table: sorted(map(repr, conn.execute('SELECT * FROM "' + table + '"').fetchall()))
+            for table in table_names}
+
+legacy_tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+legacy_schema = conn.execute("SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").fetchall()
+legacy_data = snapshot_rows(legacy_tables)
+
+# #325: additive A1 receipt constraints (synthetic in-memory only).
+conn.executescript((ROOT / "migrations/0007_step_image_receipts.sql").read_text(encoding="utf-8"))
+conn.executescript((ROOT / "migrations/0007_step_image_receipts.sql").read_text(encoding="utf-8"))
+assert conn.execute("SELECT count(*) FROM activity_daily").fetchone()[0] == 1
+rejects("INSERT INTO step_image_asserts VALUES ('owner','test',1,0)")
+rejects("INSERT INTO step_image_receipts VALUES ('owner','test','step-image-v1',?,?, '2026-01-01',2,1,0)",("a"*64,"b"*64))
+rejects("INSERT INTO step_image_receipt_rows VALUES ('owner','missing','2026-01-01',0,'inserted','new_image','activity','x','screenshot:steps')")
+print("PASS #325 additive receipt constraints and unchanged activity rows")
+
+# #370: ordered 0007–0009 upgrade with no preexisting schema/row changes.
+for name in ("0008_drink_day_batches.sql", "0009_drink_day_amendments.sql"):
+    ddl = (ROOT / "migrations" / name).read_text(encoding="utf-8")
+    conn.executescript(ddl)
+    conn.executescript(ddl)
+assert snapshot_rows(legacy_tables) == legacy_data, "existing rows changed"
+assert all(row in conn.execute("SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall() for row in legacy_schema), "existing schema changed"
+new_tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")} - legacy_tables
+assert new_tables == {"step_image_receipts","step_image_receipt_rows","step_image_asserts","drink_day_batches","drink_day_batch_rows","drink_day_asserts","drink_day_amendments"}, new_tables
+assert not any(row[1]=="observed_at" for row in conn.execute("PRAGMA table_info(drink_day_batches)"))
+rejects("INSERT INTO drink_day_asserts VALUES ('owner','synthetic',0,0)")
+rejects("INSERT INTO drink_day_batch_rows VALUES ('owner','missing','beer',2,NULL,NULL)")
+rejects("INSERT INTO drink_day_batch_rows VALUES ('owner','missing','beer',0,NULL,NULL)")
+assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+assert all(conn.execute('SELECT count(*) FROM "' + name + '"').fetchone()[0] == 0 for name in new_tables)
+print("PASS #370 full synthetic upgrade: 0001–0009, original rows/schema unchanged, seven new tables, integrity/FK checks")

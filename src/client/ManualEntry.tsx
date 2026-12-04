@@ -9,9 +9,9 @@ type Records = { from: string; to: string; weights: Weight[]; steps: Steps[] };
 const jstToday = () => new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
 const empty: Records = { from: "", to: "", weights: [], steps: [] };
 type Action = "weight" | "steps";
-export function ManualEntry({ onSaved }: { onSaved: () => void }) {
+export function ManualEntry({ onSaved,selectedDay,guard }: { onSaved: () => void; selectedDay?:string;guard?:{current:{dirty:boolean;blocked:boolean}} }) {
   const [rows, setRows] = useState<Records>(empty);
-  const [historyTo,setHistoryTo]=useState(jstToday);
+  const [historyTo,setHistoryTo]=useState(()=>selectedDay??jstToday());
   const historySequence=useRef(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -21,10 +21,12 @@ export function ManualEntry({ onSaved }: { onSaved: () => void }) {
   const [weightKey, setWeightKey] = useState<string | null>(null);
   const [weightOriginal, setWeightOriginal] = useState<Weight | null>(null);
   const pendingKey = useRef<string | null>(null);
-  const [stepsDay, setStepsDay] = useState(defaultCompletedDay);
+  const [stepsDay, setStepsDay] = useState(()=>selectedDay??defaultCompletedDay());
   const [stepsValue, setStepsValue] = useState("");
   const [oldSteps, setOldSteps] = useState<number | null>(null);
   const [stepEditing, setStepEditing] = useState(false);
+  useEffect(()=>{if(guard)guard.current={dirty:!!(weightAt||weightKg||weightKey||stepsValue||stepEditing),blocked:busy||pendingKey.current!==null};},[guard,weightAt,weightKg,weightKey,stepsValue,stepEditing,busy]);
+  useEffect(()=>()=>{if(guard)guard.current={dirty:false,blocked:false};},[guard]);
   const load = useCallback(async () => {
     const current=++historySequence.current;
     const range=manualHistoryRange(historyTo,jstToday());
