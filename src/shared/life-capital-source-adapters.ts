@@ -125,3 +125,52 @@ export async function allocationFromEvidence(input:SourceProjection,asOfMonth:st
  if(rows.some(r=>!r.classification))return null;
  return allocateLifeCapital({unit:metric.unit==="yen"?"yen":"minutes",total:metric.value,complete:true,rows:rows.map(r=>({key:r.key,primary:r.classification!.primary,value:r.value!,tags:r.classification!.tags,ruleVersion:r.classification!.ruleVersion,evidence:"confirmed"}))});
 }
+
+// Synthetic source-specific field contract: extractor must establish stable key and status first.
+// Exact actual spreadsheet column mapping and upstream source authority are separate adoption work.
+const EVENT_RULES={
+ amazon:{metric:"orders",confirmed:"confirmed_order",excluded:["canceled"],pending:["unreconciled"]},
+ rakuten:{metric:"orders",confirmed:"confirmed_order",excluded:["canceled"],pending:["unreconciled"]},
+ travel:{metric:"travel_segments",confirmed:"utilized",excluded:["planned","canceled"],pending:["unverified"]},
+ dining:{metric:"visits",confirmed:"confirmed_food_visit",excluded:["reservation","non_food"],pending:["unverified"]},
+ uber:{metric:"orders",confirmed:"fulfilled",excluded:["canceled","refund_record"],pending:["unreconciled"]},
+ kobo:{metric:"books",confirmed:"purchased_item",excluded:["canceled","group_summary"],pending:["unreconciled"]},
+ golf:{metric:"rounds",confirmed:"played",excluded:["planned","canceled"],pending:["unverified"]}
+} as const;
+function minutes(clock:unknown,decimal:unknown):number{
+ if(typeof clock!=="string"||!/^\d{1,5}:[0-5]\d$/.test(clock))throw Error("INVALID_WORK_TIME");
+ const [h,m]=clock.split(":").map(Number),n=h*60+m;
+ if(!integer(n)||n>31*24*60)throw Error("INVALID_WORK_TIME");
+ // The original H:mm is authoritative; rounded decimal hours only corroborate it.
+ if(decimal!==undefined&&(typeof decimal!=="number"||!Number.isFinite(decimal)||Math.abs(decimal-n/60)>0.005000001))throw Error("WORK_TIME_MISMATCH");
+ return n;
+}
+export function normalizeMasterEvent(source:Source,input:unknown):NormalizedRow{
+ if(typeof input!=="object"||input===null||Array.isArray(input))throw Error("INVALID_MASTER_EVENT");
+ const r=input as Record<string,unknown>;
+ if(!code(r.key)||typeof r.kind!=="string")throw Error("INVALID_MASTER_EVENT");
+ if(source==="household"){
+  if(!exact(r,["key","kind"],["yen","classification"]))throw Error("INVALID_MASTER_EVENT");
+  if(r.kind==="reconciled_outflow"&&integer(r.yen))return normalizeRow({key:r.key,metric:"outflow_yen",status:"confirmed",value:r.yen,...(r.classification===undefined?{}:{classification:r.classification as Classification})},LC_REGISTRY.household);
+  if(r.yen!==undefined||r.classification!==undefined)throw Error("INVALID_MASTER_EVENT");
+  if(["transfer","atm_withdrawal","forecast","settlement_duplicate"].includes(r.kind))return {key:r.key,metric:"outflow_yen",status:"excluded",value:null};
+  if(r.kind==="unreconciled")return {key:r.key,metric:"outflow_yen",status:"pending",value:null};
+  throw Error("INVALID_MASTER_EVENT");
+ }
+ if(source==="attendance"){
+  if(!exact(r,["key","kind","metric"],["clock","decimal","classification"])||(r.metric!=="work_minutes"&&r.metric!=="overtime_minutes"))throw Error("INVALID_MASTER_EVENT");
+  if(r.kind==="confirmed_month"||r.kind==="confirmed_no_work"){
+   const value=r.kind==="confirmed_no_work"?0:minutes(r.clock,r.decimal);
+   if(r.kind==="confirmed_no_work"&&(r.clock!==undefined||r.decimal!==undefined))throw Error("INVALID_MASTER_EVENT");
+   return normalizeRow({key:r.key,metric:r.metric,status:"confirmed",value,...(r.classification===undefined?{}:{classification:r.classification as Classification})},LC_REGISTRY.attendance);
+  }
+  if(r.kind==="unverified"&&r.clock===undefined&&r.decimal===undefined&&r.classification===undefined)return {key:r.key,metric:r.metric,status:"pending",value:null};
+  throw Error("INVALID_MASTER_EVENT");
+ }
+ if(!Object.prototype.hasOwnProperty.call(EVENT_RULES,source)||!exact(r,["key","kind"]))throw Error("INVALID_MASTER_EVENT");
+ const rule=EVENT_RULES[source as keyof typeof EVENT_RULES];
+ if(r.kind===rule.confirmed)return {key:r.key,metric:rule.metric,status:"confirmed",value:1};
+ if((rule.excluded as readonly string[]).includes(r.kind))return {key:r.key,metric:rule.metric,status:"excluded",value:null};
+ if((rule.pending as readonly string[]).includes(r.kind))return {key:r.key,metric:rule.metric,status:"pending",value:null};
+ throw Error("INVALID_MASTER_EVENT");
+}
