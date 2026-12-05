@@ -50,7 +50,7 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
   expect(await json(await req(caps,undefined,{...flags,DRINK_DAY_REMOTE_READ_ENABLED:undefined,DRINK_DAY_REMOTE_WRITE_ENABLED:undefined}))).toMatchObject({stepWrite:true,drinkRead:false,drinkWrite:false});
   expect(await json(await req(caps,undefined,{...flags,STEP_IMAGE_REMOTE_READ_ENABLED:undefined,STEP_IMAGE_REMOTE_WRITE_ENABLED:undefined}))).toMatchObject({stepRead:false,stepWrite:false,drinkWrite:true});
   const path="/api/steps-image/preview",body={candidate:step};
-  for(const h of [{Origin:"https://other.invalid"},{"Sec-Fetch-Site":"cross-site"},{"X-Life-Log-Intent":"manual-write-v1"},{"Content-Type":"text/plain"}])expect((await req(path,body,flags,h)).status).toBe(403);
+  for(const h of [{Origin:"https://other.invalid"},{"Sec-Fetch-Site":"cross-site"},{"X-Life-Log-Intent":"manual-write-v1"},{"Content-Type":"text/plain"}] as Record<string,string>[])expect((await req(path,body,flags,h)).status).toBe(403);
   expect((await req(path,body,flags,{"X-Forwarded-Host":"synthetic-uat.invalid","X-Forwarded-Proto":"https"},"https://other.invalid")).status).toBe(403);
   expect((await req(path,body,{...flags,STEP_DRINK_REMOTE_TARGET:"production"})).status).toBe(403);
   expect((await req(path,body,{...flags,PASSWORD_ONLY_UAT:"false"})).status).toBe(403);
