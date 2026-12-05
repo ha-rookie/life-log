@@ -249,7 +249,10 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
    const legacyOverlays=[...groupDateBatches(reference)].map(([day,batches])=>({day,e:resolveDateEvidence(batches,drinks.filter(x=>x.alcohol===1&&new Date(Date.parse(x.observed_at)+9*3600000).toISOString().slice(0,10)===day).reduce((n,x)=>n+x.cups,0),lifestyles.filter(x=>x.local_day===day))}));
    expect(periodDateOverlays(reference,drinks,lifestyles)).toEqual(legacyOverlays);
    // Corruption must still fail even in last day of bounded parallel group.
-   const bad=structuredClone(raw);bad[0].results.at(-1)!.request_digest="0".repeat(64);
+   const bad=structuredClone(raw),lastOp=bad[0].results.at(-1)!.operation_id;
+   // The join repeats the same header for every kind. Corrupt the actual
+   // logical original, not just its non-head duplicate in the fake rowset.
+   for(const row of bad[0].results)if(row.operation_id===lastOp)row.request_digest="0".repeat(64);
    const corrupt={prepare:(sql:string)=>db.prepare(sql),batch:async()=>bad};
    await expect(readC2Snapshot(corrupt,"owner",at(n-1),end)).rejects.toThrow("RECEIPT");
   }
