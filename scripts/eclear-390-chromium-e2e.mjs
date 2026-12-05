@@ -89,6 +89,7 @@ async function intercept(p){
    if(mode==="dashboard-expired"){code=403;data={error:"AUTH_REQUIRED"};}
    if(mode==="dashboard-unavailable"){code=503;data={error:"SERVICE_UNAVAILABLE"};}
  }
+ else if(path==="/api/step-drink-capabilities"){data={version:1,stepRead:true,stepWrite:true,drinkRead:false,drinkWrite:false};}
  else if(path==="/api/eclear/enrichment/preview"){
   data={status:"preview",reviewToken:"synthetic-token",total:1,newMeasurements:0,enrichMeasurements:1,enrichCells:5,sameCells:2,conflictMeasurements:0,missingCells:0,unchangedMeasurements:0,classifications:[]};
   if(mode==="conflict"){data.conflictMeasurements=1;data.enrichCells=0;data.enrichMeasurements=0;data.classifications=[{line:2,status:"conflict",reason:"existing_value_conflict",enrichFields:[],conflictFields:["bodyFatPct"]}];}
@@ -342,7 +343,7 @@ try{
  };
  const a0Click=async(selector)=>assert(await js("(()=>{const e="+a0+".querySelector("+JSON.stringify(selector)+");if(!e||e.disabled)return false;e.click();return true})()"));
  const a0Button=async(t)=>assert(await js("(()=>{const e=[..."+a0+".querySelectorAll('button')].find(b=>b.textContent.trim()==="+JSON.stringify(t)+");if(!e||e.disabled)return false;e.click();return true})()"));
- await wait(()=>js("!!document.querySelector('#step-image-title')"),"A0 owner dashboard ready");
+ await wait(()=>js("!!document.querySelector('#step-image-title')&&"+a0+".innerText.includes('登録結果を照会')"),"A0 owner dashboard and server capability ready");
  const a0Today=await js("new Date(Date.now()+9*3600000).toISOString().slice(0,10)");
  const a0Json=JSON.stringify({version:1,source:"screenshot_transcription",rows:[
    {date:"2025-12-31",steps:0,weekday:"水"},{date:"2026-01-01",steps:null,weekday:"木"},
