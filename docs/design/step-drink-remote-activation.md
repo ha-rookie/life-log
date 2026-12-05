@@ -12,3 +12,6 @@ Separate operational approval required. Disable new STEP/C2 writes at all servin
 
 ## Evidence and release
 Synthetic HTTPS/isolated D1 tests verify positive, wrong origin/method/intent/passkey, independent features, stop/read/receipt, key absent, legacy and C2 consumer correctness. Existing browser D1 regression. Measure synthetic 30/90/366-day wall time separately from actual Worker CPU; 8ms p95/10ms max proposed actual gate, not local proof. No manual CI or real network. Exact candidate review and Human Merge, controlled main auto-deploy dependency, approved backup/migration 0007–0009, real CPU/cost and Android #31 gates remain. PWA OS sharing/OCR/AI Bridge excluded.
+
+### #372 synthetic route instrumentation (local only)
+Use actual isolated D1 proxy calls with statement/call counts and available D1 meta rows_read/rows_written (first() does not expose metadata; totals partial). Node process CPU is a host-side proxy, not Worker CPU. Local Workerd inspector on explicit loopback port measures non-idle samples for preview, receipt, confirmed replay and consumer reads on the existing sparse browser fixture; fresh confirms retain separate local D1/Node evidence. No production config changes. Missing inspector/sample coverage is incomplete evidence, not a release pass. Do not change functional E2E/SQL assertions for profiling.

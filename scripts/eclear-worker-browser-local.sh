@@ -61,7 +61,7 @@ exact('const ip=request.headers.get("CF-Connecting-IP");',
 writeFileSync(path,text);
 NODE
 npx --no-install wrangler dev --env uat --local --ip 127.0.0.1 --port 8787 \
-  --local-protocol https --persist-to "$state" \
+  --local-protocol https --persist-to "$state" --inspector-port 9298 \
   --var PASSWORD_ONLY_UAT:true \
   --var ECLEAR_ENRICHMENT_LOCAL_ONLY:true \
   --var ECLEAR_ENRICHMENT_REVIEW_KEY:synthetic-local-hmac-never-deploy-0000000000000001 \

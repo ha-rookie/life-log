@@ -7,13 +7,14 @@ import {mkdtemp,readFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {setTimeout as sleep} from "node:timers/promises";
+import WorkerSocket from "ws"; // pinned Wrangler transitive dependency, local inspector only
 
 const [cookieFile,eclearFile,conflictFile,normalFile]=process.argv.slice(2);
 assert(cookieFile&&eclearFile&&conflictFile&&normalFile,"synthetic fixture paths required");
 const origin="https://localhost:8787";
 const dir=await mkdtemp(join(tmpdir(),"lifelog-virtual-passkey-"));
 let chrome,ws,id=0,chromeExit=null,chromeError=null,chromeStderr="";
-const pending=new Map(),requests=[];
+const pending=new Map(),requests=[],syntheticConfirms=new Map();
 function cmd(method,params={}){
   return new Promise((resolve,reject)=>{
     const current=++id;
@@ -62,6 +63,63 @@ async function preview(){
   await click("不足項目を確認する");
   await wait(()=>contains("補完対象"),"ECLEAR server-side preview");
 }
+// Workerd inspector is separate from Chromium CDP. The sampled non-idle
+// estimate is local runner evidence, not Cloudflare billable CPU.
+async function workerProfiler(){
+ const host="127.0.0.1",port=9298;
+ let endpoint=null;
+ for(let i=0;i<20&&!endpoint;i++){
+  try{
+   const res=await fetch("http://"+host+":"+port+"/json/list",{signal:AbortSignal.timeout(1500)});
+   const entries=await res.json();
+   const target=entries.find(x=>typeof x.webSocketDebuggerUrl==="string"&&x.type==="node")??entries.find(x=>typeof x.webSocketDebuggerUrl==="string");
+   if(target){const u=new URL(target.webSocketDebuggerUrl);assert(["127.0.0.1","localhost","[::1]"].includes(u.hostname),"nonlocal inspector");assert.equal(u.port,String(port));u.hostname=host;endpoint=u.href;}
+  }catch{}
+  if(!endpoint)await sleep(200);
+ }
+ if(!endpoint)throw Error("LOCAL_INSPECTOR_UNAVAILABLE");
+ const conn=new WorkerSocket(endpoint,{headers:{Origin:"http://"+host+":"+port}});
+ await new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>reject(Error("LOCAL_INSPECTOR_TIMEOUT")),5000);
+  conn.once("open",()=>{clearTimeout(timer);resolve();});
+  conn.once("error",()=>{clearTimeout(timer);reject(Error("LOCAL_INSPECTOR_OPEN_FAILED"));});
+  conn.once("unexpected-response",(_req,res)=>{clearTimeout(timer);res.resume();reject(Error("LOCAL_INSPECTOR_UPGRADE_FAILED"));});
+ }).catch(e=>{conn.terminate();throw e;});
+ let seq=0;const waiting=new Map();
+ conn.on("message",raw=>{const msg=JSON.parse(String(raw)),p=waiting.get(msg.id);if(!p)return;waiting.delete(msg.id);clearTimeout(p.timer);msg.error?p.reject(Error("LOCAL_INSPECTOR_COMMAND_FAILED")):p.resolve(msg.result);});
+ const send=(method,params={})=>new Promise((resolve,reject)=>{const id=++seq;const timer=setTimeout(()=>{waiting.delete(id);reject(Error("LOCAL_INSPECTOR_COMMAND_TIMEOUT"));},12000);waiting.set(id,{resolve,reject,timer});conn.send(JSON.stringify({id,method,params}));});
+ try{await send("Profiler.enable");}catch(e){conn.terminate();throw e;}
+ return {send,close:()=>conn.close()};
+}
+function sampleProfile(profile){
+ assert(Array.isArray(profile?.nodes)&&Array.isArray(profile.samples)&&Array.isArray(profile.timeDeltas)&&profile.samples.length===profile.timeDeltas.length&&profile.samples.length>0,"invalid Workerd CPU sample");
+ const names=new Map(profile.nodes.map(n=>[n.id,n.callFrame?.functionName??""]));let activeUs=0,activeSamples=0;
+ for(let i=0;i<profile.samples.length;i++){const id=profile.samples[i],us=profile.timeDeltas[i];assert(names.has(id)&&Number.isFinite(us)&&us>=0,"invalid Workerd CPU delta");if(!/^\((idle|root|program)\)$/.test(names.get(id))){activeUs+=us;activeSamples++;}}
+ return {activeMs:activeSamples?activeUs/1000:null,activeSamples,totalSamples:profile.samples.length};
+}
+async function profileRoutes(routes,invoke){
+ let inspector;
+ try{
+  inspector=await workerProfiler();
+  const output=[];
+  for(const route of routes){
+   const cpu=[],wall=[],counts=[];
+   for(let pass=0;pass<3;pass++){
+    await inspector.send("Profiler.start");const start=performance.now();
+    try{for(let k=0;k<5;k++)await invoke(route);}catch(e){await inspector.send("Profiler.stop").catch(()=>{});throw e;}
+    const elapsed=performance.now()-start,p=sampleProfile((await inspector.send("Profiler.stop")).profile);
+    counts.push(p.activeSamples);if(p.activeMs!==null)cpu.push(p.activeMs/5);wall.push(elapsed/5);
+   }
+   const stats=a=>{const x=[...a].sort((x,y)=>x-y);return x.length?{p50:x[Math.ceil(x.length/2)-1],max:x.at(-1)}:null;};
+   const record={name:route.name,cpuEstimateMs:stats(cpu),wallMs:stats(wall),activeSamples:counts,profiles:3,requestsPerProfile:5,validProfiles:cpu.length,notBillableCpu:true};
+   output.push(record);console.log("STEP_C2_WORKERD_CPU",JSON.stringify(record));
+  }
+  console.log("STEP_C2_WORKERD_PROFILE_STATUS",output.every(x=>x.validProfiles===3)?"complete":"incomplete-sample-coverage");
+ }catch(e){
+  // Existing functional E2E is separate. Do not present missing CPU evidence as a pass.
+  console.log("STEP_C2_WORKERD_PROFILE_STATUS incomplete",String(e?.message??"UNKNOWN").slice(0,140));
+ }finally{inspector?.close();}
+}
 function countRequests(path){
   return requests.filter(x=>x.method==="POST"&&x.path===path).length;
 }
@@ -100,6 +158,9 @@ try{
       if(url.protocol==="https:"||url.protocol==="http:"){
         assert.equal(url.origin,origin,"browser must never request a remote host");
         requests.push({path:url.pathname,method:msg.params.request.method});
+        if(["/api/steps-image/confirm","/api/drink-day/confirm","/api/drink-day-amend/confirm"].includes(url.pathname)&&msg.params.request.method==="POST"&&msg.params.request.postData){
+          syntheticConfirms.set(url.pathname,JSON.parse(msg.params.request.postData)); // synthetic in-memory only; never log
+        }
       }
     }
   });
@@ -357,6 +418,28 @@ try{
   console.log("PASS C2_AMENDMENT_RECENT_E2E: real registration, CSV import conflict, additional, correction invalidation, included, retraction, metrics and original audit");
   console.log("PASS C2_CONSUMERS_BROWSER: month/history/compare/CSV day precision and unknown");
   console.log("PASS C2_BROWSER_INTEGRATION: calendar, two kinds, existing history, explicit confirm and durable receipt");
+  // Profile after functional assertions. Confirm requests are exact committed
+  // replays only; the fresh-write path is measured in the synthetic D1 test.
+  // Preserve the original D1 row-count assertions in the shell harness.
+  await sleep(500);
+  const routeList=[];
+  for(const prefix of ["/api/steps-image","/api/drink-day","/api/drink-day-amend"]){
+   const saved=syntheticConfirms.get(prefix+"/confirm");
+   if(!saved?.operationId){console.log("STEP_C2_WORKERD_PROFILE_STATUS incomplete missing synthetic replay payload");continue;}
+   const intent=prefix.includes("steps-image")?"step-image-v1":prefix.includes("amend")?"drink-day-amend-v1":"drink-day-v1";
+   routeList.push({name:prefix+"/confirm-replay",path:prefix+"/confirm",data:saved,intent});
+   routeList.push({name:prefix+"/receipt",path:prefix+"/receipt",data:{operationId:saved.operationId},intent});
+   if(!prefix.includes("amend"))routeList.push({name:prefix+"/preview",path:prefix+"/preview",data:{candidate:saved.candidate},intent});
+  }
+  const firstBatch=history.dateOnly[0];
+  if(firstBatch?.operationId)routeList.push({name:"/api/drink-day-amend/preview",path:"/api/drink-day-amend/preview",data:{candidate:{targetId:firstBatch.operationId,day:c2day,expectedRevision:0,action:"replace",reason:"synthetic profiling only",replacement:{state:firstBatch.state,rows:firstBatch.rows},coverage:null}},intent:"drink-day-amend-v1"});
+  routeList.push({name:"/api/drink-day-amend/inspect",path:"/api/drink-day-amend/inspect",data:{day:recent},intent:"drink-day-amend-v1"});
+  for(const path of ["/api/step-drink-capabilities","/api/mvp/record-month?month=2025-01","/api/mvp/drinks?from=2025-01-01&to=2025-01-02","/api/mvp/metrics?asOf="+recent,"/api/mvp/lag?asOf="+recent,"/api/mvp/compare?aFrom=2025-01-01&aTo=2025-01-02&bFrom=2025-01-03&bTo=2025-01-04"]){routeList.push({name:path.split("?")[0],path});}
+  for(const n of [30,90,366]){const from=new Date(Date.parse(recent+"T00:00:00Z")-(n-1)*86400000).toISOString().slice(0,10);routeList.push({name:"/api/mvp/export "+n+"d sparse",path:"/api/mvp/export?from="+from+"&to="+recent});}
+  await profileRoutes(routeList,async route=>{
+   const status=await js("(async()=>{const r=await fetch("+JSON.stringify(route.path)+","+JSON.stringify(route.data?{method:"POST",headers:{"Content-Type":"application/json","X-Life-Log-Intent":route.intent},body:JSON.stringify(route.data),cache:"no-store"}:{cache:"no-store"})+");await r.text();return r.status})()");
+   assert.equal(status,200,"synthetic profile route "+route.name);
+  });
   console.log(JSON.stringify({
     result:"PASS",realBrowser:true,realLocalWorker:true,realLocalD1:true,
     syntheticCredential:true,chromiumWidth:390,remoteD1:0,

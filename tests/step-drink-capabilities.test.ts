@@ -1,6 +1,8 @@
 import {describe,it,expect,beforeAll,afterAll} from "vitest";
 import {getPlatformProxy} from "wrangler";
-import {cpuUsage} from "node:process";
+// Node test runner only; no Node dependency in the Worker runtime.
+type ProcessCpu={user:number;system:number};
+const cpuUsage=(previous?:ProcessCpu)=>(globalThis as unknown as {process:{cpuUsage(previous?:ProcessCpu):ProcessCpu}}).process.cpuUsage(previous);
 import initial from "../migrations/0001_initial.sql?raw";
 import auth from "../migrations/0002_owner_auth.sql?raw";
 import passkey from "../migrations/0003_owner_passkey.sql?raw";
