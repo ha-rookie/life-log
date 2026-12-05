@@ -57,6 +57,13 @@ const NULLABLE:Partial<Record<ReadTab,readonly string[]>>={
   Read_Drinks:["pure_alcohol_g"],
   Read_DrinkDays:["drinking_presence","drink_cups"]
 };
+// The five read-tab schemas are fixed by ai-sheets-v1. Resolve field
+// membership once, rather than searching the same arrays for every cell.
+type ColumnRule={key:string;nullable:boolean;numeric:boolean};
+const COLUMN_RULES=Object.fromEntries(READ_TABS.map(tab=>[
+  tab,HEADERS[tab].map(key=>({key,nullable:NULLABLE[tab]?.includes(key)??false,
+    numeric:NUMERIC[tab]?.includes(key)??false}))
+])) as Record<ReadTab,ColumnRule[]>;
 const enc=new TextEncoder();
 const clone=<T>(a:T):T=>JSON.parse(JSON.stringify(a)) as T;
 const bytes=(a:unknown)=>enc.encode(JSON.stringify(a)).byteLength;
@@ -66,7 +73,10 @@ const safe=(v:Cell,extended=false):Cell=>{
     if(!Number.isFinite(v))throw Error("INVALID_CELL_NUMBER");
     return v;
   }
-  if(typeof v!=="string"||enc.encode(v).byteLength>(extended?90_000:MAX_CELL_BYTES)||
+  const limit=extended?90_000:MAX_CELL_BYTES;
+  // Each UTF-16 code unit occupies at most three UTF-8 bytes (a surrogate pair
+  // occupies four total). Only allocate an encoded buffer near the limit.
+  if(typeof v!=="string"||(v.length*3>limit&&enc.encode(v).byteLength>limit)||
      /[\u0000-\u001f\u007f]/u.test(v)||/^\s*[=+@-]/u.test(v))
     throw Error("UNSAFE_SHEET_TEXT");
   return v;
@@ -95,10 +105,8 @@ function assertRowShape(tab:ReadTab,row:Record<string,unknown>,generation:string
     throw Error("INVALID_RECORD_KEY");
   if(typeof row.revision!=="string"||!/^[0-9a-f]{16}$/u.test(row.revision))
     throw Error("INVALID_REVISION");
-  for(const k of header){
-    const value=row[k];
-    const isNull=(NULLABLE[tab]??[]).includes(k);
-    const isNum=(NUMERIC[tab]??[]).includes(k);
+  for(const {key,nullable:isNull,numeric:isNum} of COLUMN_RULES[tab]){
+    const value=row[key];
     if(value===null){
       if(!isNull)throw Error("INVALID_NULL_CELL");
     }else if(isNum){
@@ -106,13 +114,15 @@ function assertRowShape(tab:ReadTab,row:Record<string,unknown>,generation:string
     }else{
       if(typeof value!=="string"||!value)throw Error("INVALID_STRING_CELL");
     }
-    safe(value as Cell);
+    // Null and numeric cells have already passed identical checks above.
+    // Only strings still need UTF-8/formula/control validation.
+    if(typeof value==="string")safe(value);
   }
   const day=tab==="Read_Drinks"?row.observed_at_jst:row.local_day;
   if(typeof day!=="string"||!/^\d{4}-\d{2}-\d{2}/u.test(day))
     throw Error("INVALID_ROW_DAY");
 }
-function validateSource(s:AiReadSnapshot):void{
+function validateSource(s:AiReadSnapshot,parsedReadback=false):void{
   if(s.contract_version!=="ai-sheets-v1"||!/^[a-zA-Z0-9_-]{8,80}$/u.test(s.generation_id)||
      !/^\d{4}-\d{2}-\d{2}T/u.test(s.generated_at_utc)||
      s.coverage_to_jst<s.coverage_from_jst)throw Error("INVALID_SOURCE_MANIFEST");
@@ -120,11 +130,15 @@ function validateSource(s:AiReadSnapshot):void{
     const rows=s.rows[tab];
     if(!Array.isArray(rows)||rows.length>=MAX_ROWS||s.counts[tab]!==rows.length)
       throw Error("INVALID_SOURCE_COUNTS");
-    const ids=new Set<string>();
-    for(const row of rows){
-      assertRowShape(tab,row as unknown as Record<string,unknown>,s.generation_id);
-      if(ids.has(row.record_key))throw Error("DUPLICATE_RECORD_KEY");
-      ids.add(row.record_key);
+    // parseTab constructs fresh, private primitive-only rows and checks shape
+    // and uniqueness synchronously. No caller-supplied source can skip checks.
+    if(!parsedReadback){
+      const ids=new Set<string>();
+      for(const row of rows){
+        assertRowShape(tab,row as unknown as Record<string,unknown>,s.generation_id);
+        if(ids.has(row.record_key))throw Error("DUPLICATE_RECORD_KEY");
+        ids.add(row.record_key);
+      }
     }
   }
   // B1 always materializes one day-level row per covered JST day.
@@ -251,12 +265,13 @@ function parseTab(tab:ReadTab,matrix:Matrix,generation:string):AiReadRows[ReadTa
   if(matrix.length>MAX_ROWS)throw Error("TOO_MANY_ROWS");
   const out:Record<string,Cell>[]=[];
   const ids=new Set<string>();
+  const rules=COLUMN_RULES[tab];
   for(const cells of matrix.slice(1)){
     if(cells.length!==header.length)throw Error("WRONG_ROW_WIDTH");
     const row:Record<string,Cell>={};
     cells.forEach((cell,i)=>{
-      const k=header[i],nullable=(NULLABLE[tab]??[]).includes(k);
-      row[k]=nullable&&(cell===null||cell==="")?null:cell;
+      const {key,nullable}=rules[i];
+      row[key]=nullable&&(cell===null||cell==="")?null:cell;
     });
     assertRowShape(tab,row as Record<string,unknown>,generation);
     const id=row.record_key as string;
@@ -309,7 +324,7 @@ export async function verifyReadSnapshot(
       counts,canonical_weight_keys,warnings,
       rows,generation_digest:meta.generation_digest
     };
-    validateSource(snap);
+    validateSource(snap,true);
     if((await readModelDigest(snap))!==meta.generation_digest)throw Error("DIGEST_MISMATCH");
     if(referenceUtc!==undefined){
       const reference=Date.parse(referenceUtc),generated=Date.parse(meta.generated_at_utc);
