@@ -237,7 +237,7 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
    expect(reference).toHaveLength(n);
    const times:{before:number[];after:number[];beforeCpu:number[];afterCpu:number[]}={before:[],after:[],beforeCpu:[],afterCpu:[]};
    for(let i=0;i<6;i++)for(const variant of (i%2?["after","before"]:["before","after"]) as ("before"|"after")[]){
-    const start=performance.now(),cpu=cpuUsage();const out=await (variant==="before"?before():after)();const delta=cpuUsage(cpu);
+    const start=performance.now(),cpu=cpuUsage();const out=await (variant==="before"?before():after());const delta=cpuUsage(cpu);
     times[variant].push(performance.now()-start);times[variant==="before"?"beforeCpu":"afterCpu"].push((delta.user+delta.system)/1000);
     expect(JSON.stringify(out)).toBe(JSON.stringify(reference));
    }
