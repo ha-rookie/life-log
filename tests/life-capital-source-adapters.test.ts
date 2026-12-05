@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {projectMasterObservation,verifySourceProjection,stageRowClassificationCorrection,allocationFromEvidence,compareWithEvidence,type MasterObservation,type NormalizedRow,type SourceProjection} from "../src/shared/life-capital-source-adapters";
+import {normalizeMasterEvent,projectMasterObservation,verifySourceProjection,stageRowClassificationCorrection,allocationFromEvidence,compareWithEvidence,type MasterObservation,type NormalizedRow,type SourceProjection} from "../src/shared/life-capital-source-adapters";
 import {aggregateLifeCapital,type MonthSlot} from "../src/shared/life-capital-analysis";
 import type {Source} from "../src/shared/life-capital-projection";
 const asOf="2026-12",now="2026-12-02T00:00:00.000Z";
@@ -19,6 +19,20 @@ describe("LC4 master adapter contract",()=>{
    await expect(project(obs(source,metric,[a,{...a,status:"pending",value:null}]))).rejects.toThrow("SOURCE_CONFLICT");
    await expect(project(obs(source,metric,[row(metric,"bad",2)]))).rejects.toThrow("COUNT_NOT_EVENT");
   }
+ });
+ it("normalizes source-specific evidence, excludes transfers and planned events, checks rounded attendance decimal",async()=>{
+  const cases=[["amazon","confirmed_order","canceled"],["rakuten","confirmed_order","canceled"],["travel","utilized","planned"],["dining","confirmed_food_visit","reservation"],["uber","fulfilled","refund_record"],["kobo","purchased_item","group_summary"],["golf","played","planned"]] as const;
+  for(const [source,kind,excluded] of cases){
+   expect(normalizeMasterEvent(source,{key:"event1",kind})).toMatchObject({status:"confirmed",value:1});
+   expect(normalizeMasterEvent(source,{key:"event2",kind:excluded})).toMatchObject({status:"excluded",value:null});
+  }
+  expect(normalizeMasterEvent("household",{key:"expense",kind:"reconciled_outflow",yen:1200})).toMatchObject({status:"confirmed",value:1200});
+  for(const kind of ["transfer","atm_withdrawal","forecast","settlement_duplicate"])expect(normalizeMasterEvent("household",{key:"excluded",kind}).status).toBe("excluded");
+  expect(normalizeMasterEvent("attendance",{key:"monthly",kind:"confirmed_month",metric:"work_minutes",clock:"149:30",decimal:149.5}).value).toBe(8970);
+  expect(normalizeMasterEvent("attendance",{key:"monthly",kind:"confirmed_month",metric:"overtime_minutes",clock:"3:20",decimal:3.33}).value).toBe(200);
+  expect(normalizeMasterEvent("attendance",{key:"monthly",kind:"confirmed_no_work",metric:"work_minutes"}).value).toBe(0);
+  expect(()=>normalizeMasterEvent("attendance",{key:"monthly",kind:"confirmed_month",metric:"work_minutes",clock:"3:20",decimal:3.5})).toThrow("WORK_TIME_MISMATCH");
+  expect(()=>normalizeMasterEvent("travel",{key:"event",kind:"unknown"})).toThrow("INVALID_MASTER_EVENT");
  });
  it("explicit zero, absent unknown, pending downgrade and partial not zero",async()=>{
   expect((await project(obs("golf","rounds",[]))).batch.metrics[0]).toMatchObject({coverage:"complete",value:0});
