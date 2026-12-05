@@ -14,7 +14,7 @@ type Stmt={bind(...args:unknown[]):{
   run():Promise<{meta?:{changes?:number}}>;
 }};
 export type MvpDb={prepare(sql:string):Stmt;batch?(stmts:unknown[]):Promise<unknown[]>};
-export type MvpConfig={local?:string;remote?:RemoteWriteConfig;c2?:boolean};
+export type MvpConfig={local?:string;remote?:RemoteWriteConfig;c2?:boolean;analyticsAvailable?:boolean};
 const headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
 const json=(o:unknown,status=200)=>Response.json(o,{status,headers});
 const fail=(reason:string,status=422)=>json({error:reason},status);
@@ -577,12 +577,13 @@ const csvSafe=(x:unknown)=>{
   const safe=/^[=+\-@\t\r]/.test(value)?"'"+value:value;
   return '"'+safe.replace(/"/g,'""')+'"';
 };
-async function exportCsv(req:Request,db:MvpDb,owner:string,c2=false):Promise<Response>{
+async function exportCsv(req:Request,db:MvpDb,owner:string,c2=false,analytics=true):Promise<Response>{
   const q=new URL(req.url).searchParams;
   if([...q.keys()].some(k=>!["from","to"].includes(k))||
     q.getAll("from").length!==1||q.getAll("to").length!==1)return fail("RANGE",400);
   const p=range(q.get("from"),q.get("to"),366);
   if(!p)return fail("RANGE",400);
+  if(!analytics&&p.days>30)return fail("ANALYTICS_DEFERRED",503);
   const [a,b]=dateBounds(p);
   const parts:unknown[][]=[["record_type","observed_at_or_day","value","unit","source","detail","value_state"]];
   const statements=[db.prepare("SELECT measured_at,weight_kg,source_id,source_kind FROM body_measurements "+
@@ -651,6 +652,7 @@ export async function handleMvpFeatures(req:Request,db:MvpDb,owner:string,config
   if(!pathMethods[path])return fail("NOT_FOUND",404);
   if(!pathMethods[path].includes(method))return fail("METHOD",405);
   if(method!=="GET"&&!allowWrite(req,config))return fail("WRITE_DISABLED",403);
+  if(method==="GET"&&config.analyticsAvailable===false&&["/api/mvp/metrics","/api/mvp/lag","/api/mvp/compare","/api/mvp/experiments/evidence"].includes(path))return fail("ANALYTICS_DEFERRED",503);
   try{
     if(path==="/api/mvp/metrics")return await handleAnalysisMetrics(req,db,owner,config.c2);
     if(path==="/api/mvp/lag")return await handleLagAnalysis(req,db,owner,config.c2);
@@ -662,6 +664,6 @@ export async function handleMvpFeatures(req:Request,db:MvpDb,owner:string,config
     if(path==="/api/mvp/experiments/evidence")return await experimentEvidence(req,db,owner,config.c2);
     if(path==="/api/mvp/meals")return await meals(req,db,owner);
     if(path==="/api/mvp/outings")return await outings(req,db,owner);
-    return await exportCsv(req,db,owner,config.c2);
+    return await exportCsv(req,db,owner,config.c2,config.analyticsAvailable!==false);
   }catch{return fail("DATA_UNAVAILABLE",503);}
 }

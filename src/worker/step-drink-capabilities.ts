@@ -22,3 +22,6 @@ export function featurePost(req:Request,c:FeatureConfig,readOnly:boolean):boolea
  return isSafeLocalImport(req,c.enabled)||(remoteOrigin(req,c.remote)&&c.remote?.read==="true"&&(readOnly||c.remote.write==="true"));
 }
 export const c2Consumers=new Set(["/api/mvp/record-month","/api/mvp/metrics","/api/mvp/lag","/api/mvp/compare","/api/mvp/drinks","/api/mvp/experiments/evidence","/api/mvp/export"]);
+
+// Availability is subordinate to existing authorization. Never alter legacy or local behavior.
+export function analyticsAvailable(req:Request,drink:FeatureConfig,configured:boolean,value:string|undefined){return !configured||(!remoteOrigin(req,drink.remote)&&drink.enabled==="true"&&localHost(new URL(req.url)))||(featureRead(req,drink)&&value==="true");}

@@ -80,15 +80,19 @@ async function verify(raw:string,msg:string,sig:string){
   if(!/^[a-f0-9]{64}$/.test(sig))return false;
   return crypto.subtle.verify("HMAC",await key(raw),Uint8Array.from(sig.match(/../g)!,x=>parseInt(x,16)),enc.encode(msg));
 }
+export async function verifyStepReceipt(owner:string,r:Receipt,a:Audit[]){
+  if(!uuid.test(r.operation_id)||!Number.isFinite(Date.parse(r.confirmed_at))||!/^[a-f0-9]{64}$/.test(r.request_digest)||a.length<1||a.length>7||new Set(a.map(x=>x.local_day)).size!==a.length||a.some(x=>parseDay(x.local_day)===null||!Number.isSafeInteger(x.steps)||x.steps<0||x.steps>300000||!["inserted","skipped"].includes(x.decision)||!["activity","lifestyle"].includes(x.reference_kind)||!x.reference_id||!x.reference_source))throw Error("RECEIPT_UNVERIFIED");
+  if(a.length!==r.expected_rows||a.filter(x=>x.decision==="inserted").length!==r.inserted||
+    a.filter(x=>x.decision==="skipped").length!==r.skipped||
+    a.some(x=>x.decision==="inserted"?(x.reason!=="new_image"||x.reference_source!==SOURCE||x.reference_kind!=="activity"||x.reference_id!==SOURCE+":"+owner+":"+x.local_day):x.reason!=="same_value")||
+    await requestDigest(a.map(x=>({date:x.local_day,steps:x.steps})))!==r.request_digest)throw Error("RECEIPT_UNVERIFIED");
+}
 async function receipt(db:ImportDb,owner:string,op:string,digest?:string):Promise<Response|null>{
   const r=await db.prepare("SELECT operation_id,request_digest,confirmed_at,expected_rows,inserted,skipped FROM step_image_receipts WHERE owner_id=? AND operation_id=?").bind(owner,op).first<Receipt>();
   if(!r)return null;
   if(digest!==undefined&&r.request_digest!==digest)return fail("OPERATION_CONFLICT",409);
   const a=(await db.prepare("SELECT local_day,steps,decision,reason,reference_kind,reference_id,reference_source FROM step_image_receipt_rows WHERE owner_id=? AND operation_id=? ORDER BY local_day").bind(owner,op).all<Audit>()).results;
-  if(a.length!==r.expected_rows||a.filter(x=>x.decision==="inserted").length!==r.inserted||
-    a.filter(x=>x.decision==="skipped").length!==r.skipped||
-    a.some(x=>x.decision==="inserted"?(x.reason!=="new_image"||x.reference_source!==SOURCE||x.reference_kind!=="activity"||x.reference_id!==SOURCE+":"+owner+":"+x.local_day):x.reason!=="same_value")||
-    await requestDigest(a.map(x=>({date:x.local_day,steps:x.steps})))!==r.request_digest)return fail("RECEIPT_UNVERIFIED",503);
+  try{await verifyStepReceipt(owner,r,a);}catch{return fail("RECEIPT_UNVERIFIED",503);}
   return json({status:"confirmed",operationId:op,confirmedAt:r.confirmed_at,inserted:r.inserted,skipped:r.skipped,rows:a.map(x=>({date:x.local_day,steps:x.steps,decision:x.decision,reason:x.reason,source:x.reference_source}))});
 }
 function assertion(db:ImportDb,owner:string,op:string,n:number,condition:string,args:unknown[]):Statement{
