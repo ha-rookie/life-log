@@ -1,0 +1,55 @@
+name: Life-log daily R1 release (manual only)
+on:
+  workflow_dispatch:
+    inputs:
+      target_sha:
+        description: 'Exact approved current main SHA'
+        type: string
+        required: true
+      phase:
+        description: 'Separately approved operation'
+        type: choice
+        options: [migrate, deploy-read, activate, stop-writes]
+        required: true
+      confirmation:
+        description: 'Exact phase confirmation; see release design'
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: life-log-uat-deploy
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'ha-rookie/life-log' && github.actor == 'ha-rookie' && github.triggering_actor == 'ha-rookie' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TARGET_SHA: ${{ inputs.target_sha }}
+      RELEASE_PHASE: ${{ inputs.phase }}
+      CONFIRMATION: ${{ inputs.confirmation }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.target_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Exact main and owner dispatch before Cloudflare credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/step-drink-uat-release.mjs --guard
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$TARGET_SHA"
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Execute only the approved R1 phase
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/step-drink-uat-release.mjs --execute

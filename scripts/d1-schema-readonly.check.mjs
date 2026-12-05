@@ -269,3 +269,32 @@ test("O-R daily manual workflow guards are before credentials; no mutation or ne
  assert.match(w,/D1_READ_ONLY_VERIFIED/);assert.doesNotMatch(w,/(?:wrangler\s+d1|wrangler deploy|migrations apply|workflow_run:)/i);
  assertDailyContext(dailyEnv());
 });
+
+import {assertDailyReleaseContext,readDailyReleaseSchema,RELEASE_PHASES,DAILY_MIGRATIONS as RELEASE_MIGRATIONS} from "./d1-schema-readonly.mjs";
+import {planRelease,requirePrefix} from "./step-drink-uat-release.mjs";
+const releaseEnv=()=>({...env(),RELEASE_PHASE:"migrate",CONFIRMATION:RELEASE_PHASES.migrate,GITHUB_ACTOR:"ha-rookie",GITHUB_TRIGGERING_ACTOR:"ha-rookie",GITHUB_RUN_ATTEMPT:"1",GITHUB_WORKFLOW_REF:REPO+"/.github/workflows/life-log-daily-release.yml@refs/heads/main"});
+test("R1 release dispatch and fixed metadata preguard",async()=>{
+ assertDailyReleaseContext(releaseEnv());
+ for(const change of [{GITHUB_EVENT_NAME:"push"},{GITHUB_ACTOR:"other"},{GITHUB_TRIGGERING_ACTOR:"other"},{GITHUB_RUN_ATTEMPT:"2"},{GITHUB_WORKFLOW_REF:"other"},{GITHUB_REF:"refs/heads/other"},{TARGET_SHA:"c".repeat(40)},{RELEASE_PHASE:"activate"},{CONFIRMATION:"bad"}]){
+  const s=dailyStub();await assert.rejects(()=>readDailyReleaseSchema(s.fetchFn,{...releaseEnv(),...change},config()));assert.equal(s.requests.length,0);
+ }
+ const s=dailyStub({prefix:6});const v=await readDailyReleaseSchema(s.fetchFn,releaseEnv(),config());assert.deepEqual(v.pending,RELEASE_MIGRATIONS.slice(6));assert.equal(v.authorization,false);
+ requirePrefix(v,"migrate",RELEASE_MIGRATIONS);assert.throws(()=>requirePrefix(v,"activate",RELEASE_MIGRATIONS));
+ assert.throws(()=>requirePrefix({...v,pending:["0001_initial.sql"]},"migrate",RELEASE_MIGRATIONS));
+ assert.throws(()=>requirePrefix(v,"migrate",[...RELEASE_MIGRATIONS,"0010_bad.sql"]));
+});
+test("R1 keeps existing auth and vars, read before write, no rotation",()=>{
+ const cfg=readFileSync("wrangler.jsonc","utf8");
+ const state={workerId:"synthetic",bindings:[{name:"PASSWORD_ONLY_UAT",type:"plain_text",text:"true"},{name:"LEGACY",type:"secret_text"},{name:"MANUAL_REMOTE_WRITE_ENABLED",type:"plain_text",text:"true"}]};
+ assert.throws(()=>planRelease(state,"activate",cfg));
+ const read=planRelease(state,"deploy-read",cfg);
+ assert.equal(read.vars.DRINK_DAY_REMOTE_WRITE_ENABLED,"false");assert.equal(read.vars.DRINK_DAY_REMOTE_READ_ENABLED,"true");assert.equal(read.vars.DRINK_DAY_REMOTE_ANALYTICS_ENABLED,"false");assert.deepEqual(read.missing,[]);
+ assert.deepEqual(read.expected.bindings.find(x=>x.name==="LEGACY"),state.bindings[1]);
+ const active=planRelease(read.expected,"activate",cfg);assert.equal(active.missing.length,2);assert.equal(active.vars.STEP_IMAGE_REMOTE_WRITE_ENABLED,"true");
+ const next=planRelease(active.expected,"activate",cfg);assert.deepEqual(next.missing,[]);
+ assert.throws(()=>planRelease(active.expected,"migrate",cfg));
+ const stopped=planRelease(active.expected,"stop-writes",cfg);assert.equal(stopped.vars.DRINK_DAY_REMOTE_READ_ENABLED,"true");assert.equal(stopped.vars.DRINK_DAY_REMOTE_WRITE_ENABLED,"false");
+ const w=readFileSync(".github/workflows/life-log-daily-release.yml","utf8");
+ assert.match(w,/on:\n  workflow_dispatch:/);assert.doesNotMatch(w,/\n  (?:push|pull_request|workflow_run|schedule):/);
+ assert(w.indexOf("--guard")<w.indexOf("secrets.CLOUDFLARE_API_TOKEN"));
+});

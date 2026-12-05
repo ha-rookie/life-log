@@ -350,7 +350,10 @@ async function dailySnapshot(fetchFn,env){
  return snapshot;
 }
 export async function readDailyMetadata(fetchFn,env,configText){
- assertDailyContext(env);validateLocalConfig(configText);
+ assertDailyContext(env);return collectDailyMetadata(fetchFn,env,configText);
+}
+async function collectDailyMetadata(fetchFn,env,configText){
+ validateLocalConfig(configText);
  assert(/^[0-9a-fA-F]{32}$/.test(env.CLOUDFLARE_ACCOUNT_ID??""),"ACCOUNT_ID_INVALID");
  assert(typeof env.CLOUDFLARE_API_TOKEN==="string"&&env.CLOUDFLARE_API_TOKEN.length>=12,"READ_TOKEN_MISSING");
  assert(typeof env.GH_TOKEN==="string"&&env.GH_TOKEN.length>=12,"GITHUB_TOKEN_MISSING");
@@ -364,6 +367,23 @@ export async function readDailyMetadata(fetchFn,env,configText){
  const classification=checkSchema(second);
  // Never return DDL, database identifiers, credentials or arbitrary error detail.
  return {profile:"daily",target:"uat-existing",mainSha:env.TARGET_SHA,candidateHead:env.CANDIDATE_HEAD,approvalRef:env.APPROVAL_REF,status:classification.status,pending:classification.status==="VERIFIED_PREFIX"?classification.pending:[],authorization:false,atomicSnapshot:false};
+}
+export const RELEASE_PHASES=Object.freeze({"migrate":"MIGRATE LIFELOG DAILY","deploy-read":"DEPLOY LIFELOG DAILY READ","activate":"ACTIVATE LIFELOG DAILY WRITES","stop-writes":"STOP LIFELOG DAILY WRITES"});
+export function assertDailyReleaseContext(env){
+ assert(Object.hasOwn(RELEASE_PHASES,env.RELEASE_PHASE??"")&&env.CONFIRMATION===RELEASE_PHASES[env.RELEASE_PHASE],"RELEASE_CONFIRMATION");
+ assertManualContext({...env,CONFIRMATION});
+ assert.equal(env.GITHUB_ACTOR,"ha-rookie","RELEASE_OWNER");
+ assert.equal(env.GITHUB_TRIGGERING_ACTOR,"ha-rookie","RELEASE_TRIGGERING_OWNER");
+ assert.equal(env.GITHUB_RUN_ATTEMPT,"1","NO_REPLAY");
+ assert.equal(env.GITHUB_WORKFLOW_REF,REPO+"/.github/workflows/life-log-daily-release.yml@refs/heads/main","RELEASE_WORKFLOW");
+ return true;
+}
+// An explicitly authorized write-capable release runner may read the SAME fixed
+// metadata registry; this is not an assertion of a read-only credential.
+export async function readDailyReleaseSchema(fetchFn,env,configText){
+ assertDailyReleaseContext(env);
+ const r=await collectDailyMetadata(fetchFn,env,configText);
+ return {status:r.status,pending:r.pending,authorization:false};
 }
 export function renderDailySummary(data){
  assert(data.profile==="daily"&&data.target==="uat-existing"&&/^[a-f0-9]{40}$/.test(data.mainSha)&&/^[a-f0-9]{40}$/.test(data.candidateHead)&&/^APR-[0-9]{1,12}$/.test(data.approvalRef)&&["VERIFIED_PREFIX","BLOCKED","UNKNOWN"].includes(data.status)&&Array.isArray(data.pending)&&data.pending.every(x=>DAILY_MIGRATIONS.slice(6).includes(x)),"SUMMARY");
