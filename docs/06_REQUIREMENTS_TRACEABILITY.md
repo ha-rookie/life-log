@@ -250,3 +250,8 @@ Inherited #369 exact 755c33ae880f4dbfa00c11ee335522624c0417ac: 427/427, 50 suite
 
 ## Current governance correction (2026-12-05)
 Independent review is prohibited and not applicable. No reviewer request, Copilot/Codex review or fabricated review evidence. Earlier references are historical and superseded. Development Convergence is based on scoped acceptance, exact candidate SHA and CI; Human Merge Gate is separate and remains mandatory. Operation evidence uses candidateHead (validated PR HEAD), approvedMain (resulting main SHA), convergenceVerified and humanMergeApproved, not independentReview. Daily metadata workflow uses candidate_head/CANDIDATE_HEAD. No remote or configuration authorization is implied.
+
+## #397 LC4 local adoption candidate
+| Requirement | Design | Implementation | Validation | Status |
+| --- | --- | --- | --- | --- |
+| REQ-020 / NFR-001/002/003/005/006 | APP-031 / DATA-008 / ADR-0013 | life-capital-master-extractor, source-adapters, provenance-ledger, enriched-commands, 0010 | life-capital-local-adoption.test.ts, validate-schema.py, local CI | Candidate only; seven remaining source extractors, actual reconciliation, performance, formal UI and remote release pending |
