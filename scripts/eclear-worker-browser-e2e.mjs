@@ -350,7 +350,7 @@ try{
   await wait(()=>js("!document.querySelector('[aria-labelledby=meals-title] select').disabled"),"old month meal history loaded");
   await setInput("[aria-labelledby=meals-title] select","home");
   await click("食事区分を保存・訂正");
-  await wait(()=>js("(document.querySelector('[data-record-day=\""+day+"\"]')?.innerText??'').includes('記録あり')"),"calendar refreshed after save");
+  await wait(()=>js("(document.querySelector('[data-record-day=\""+day+"\"]')?.getAttribute('aria-label')??'').includes('記録あり')"),"calendar refreshed after save");
   const monthData=await js("fetch('/api/mvp/record-month?month="+month+"').then(r=>r.json())");
   assert.equal(monthData.days.find(d=>d.day===day).meals.lunch,"home");
   await js("[...document.querySelectorAll('.calendar-nav button')].find(b=>b.textContent==='翌日').click()");
@@ -365,9 +365,27 @@ try{
   await js("document.querySelector('[data-record-day=\""+c2day+"\"]').click()");
   await wait(()=>contains(c2day+" ／ 実際の時刻が不明"),"C2 selected day");
   const panel="document.querySelector('[aria-labelledby=drink-day-title]')";
+  // Actual user defect: document overflow alone did not detect cell wrapping or row drift.
+  for(const width of [360,390,430]){
+    await cmd("Emulation.setDeviceMetricsOverride",{width,height:844,deviceScaleFactor:2,mobile:true});
+    await wait(()=>js("innerWidth==="+width),"mobile viewport "+width);
+    const layout=await js(`(()=>{
+      const calendar=document.querySelector(".record-calendar .calendar-grid"),days=[...calendar.querySelectorAll("button")],rect=x=>x.getBoundingClientRect(),near=(a,b)=>Math.abs(a-b)<=1;
+      const rows=[...document.querySelectorAll(".drink-batch-row[data-drink-kind]")];
+      const cols=row=>[...row.children].slice(1).map(x=>rect(x).left);
+      const first=cols(rows[0]);
+      return {days:days.length,uniform:days.every(x=>near(rect(x).height,56)),fit:days.every(x=>[...x.querySelectorAll(".calendar-status")].every(s=>s.scrollWidth<=s.clientWidth+1&&rect(s).height<=15&&rect(s).width<=rect(x).width-2)),future:days.filter(x=>x.disabled).every(x=>!x.querySelector(".calendar-status")),gridHeight:rect(calendar).height,rows:rows.length,aligned:rows.every(x=>cols(x).every((v,i)=>near(v,first[i]))),controls:rows.every(x=>[...x.children].slice(1).every(c=>rect(c).height>=44&&rect(c).right<=rect(x).right+1)&&parseFloat(getComputedStyle(x.querySelector("input:not([type=checkbox])")).fontSize)>=16),overflow:document.documentElement.scrollWidth>innerWidth};
+    })()`);
+    assert(layout.days>=28&&layout.uniform&&layout.fit&&layout.future&&layout.gridHeight<=385,"calendar geometry "+width+" "+JSON.stringify(layout));
+    assert(layout.rows===10&&layout.aligned&&layout.controls&&!layout.overflow,"drink geometry "+width+" "+JSON.stringify(layout));
+  }
+  await cmd("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:2,mobile:true});
+  await wait(()=>js("innerWidth===390"),"restore 390px");
+  console.log("PASS DAILY_MOBILE_LAYOUT: 360/390/430px uniform calendar cells, one-line status, fixed drink columns, 44px controls, no overflow");
+
   await js(panel+".querySelector('[aria-label=ビールを増やす]').click()");
   await js(panel+".querySelector('[aria-label=ビールを増やす]').click()");
-  await js(panel+".querySelector('div.calendar-nav').querySelector('input[type=checkbox]').click()");
+  await js(panel+".querySelector('[data-drink-kind=highball] input[type=checkbox]').click()");
   await js("[..."+panel+".querySelectorAll('label')].find(x=>x.innerText.includes('既存記録に含まれない')).querySelector('input').click()");
   await click("既存飲酒履歴と照合");
   await wait(()=>contains("時刻付き：3杯"),"existing timed cups");

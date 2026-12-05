@@ -1,0 +1,75 @@
+name: Life-log one-shot daily mobile UI repair
+on:
+  workflow_run:
+    workflows: ["Life-log local app and D1 CI"]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: life-log-uat-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.repository == 'ha-rookie/life-log' &&
+      github.event.workflow_run.head_repository.full_name == 'ha-rookie/life-log' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.run_attempt == 1 &&
+      startsWith(github.event.workflow_run.head_commit.message, 'fix(release): mobile daily UI once (issue 379)')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Approved exact UI-only merge before credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          test "$(git rev-parse HEAD^)" = "b4984db5f2bfb0e63d5ef315b34d59c719d19c10"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$TARGET_SHA"
+          test "$(git log -1 --format=%B)" = "$(printf '%s\n\n%s' 'fix(release): mobile daily UI once (issue 379)' 'Authorized Android layout repair for issue 379; existing UAT only.')"
+          git diff --exit-code "b4984db5f2bfb0e63d5ef315b34d59c719d19c10" "$TARGET_SHA" -- src/worker src/shared migrations wrangler.jsonc package.json package-lock.json
+          git diff --name-only "b4984db5f2bfb0e63d5ef315b34d59c719d19c10" "$TARGET_SHA" | while IFS= read -r file; do
+            case "$file" in
+              docs/design/record-calendar-ui.md|src/client/RecordCalendar.tsx|src/client/DrinkDayBatch.tsx|src/client/styles.css|scripts/eclear-worker-browser-e2e.mjs|.github/workflows/life-log-daily-mobile-ui-once.yml) ;;
+              *) echo 'Unexpected release path'; exit 1 ;;
+            esac
+          done
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: UI-only existing Worker deploy (no D1 access)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$TARGET_SHA"
+          umask 077
+          cfg="$(mktemp -u "$PWD/.daily-mobile-ui-XXXXXXXX.jsonc")"
+          before="$(mktemp -u "$RUNNER_TEMP/uat-bindings-XXXXXXXX.json")"
+          trap 'rm -f "$cfg" "$before"' EXIT
+          node scripts/uat-ui-release-guard.mjs prepare "$cfg"
+          node scripts/uat-ui-release-guard.mjs snapshot "$before"
+          npx --no-install wrangler deploy --config "$cfg" --env uat --keep-vars
+          node scripts/uat-ui-release-guard.mjs compare "$before"
+          status="$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' https://life-log-uat.ha-rookie.workers.dev/api/step-drink-capabilities)"
+          case "$status" in 401|403|404) echo 'UI-only deploy successful; existing bindings preserved; anonymous API denied' ;; *) echo 'Unexpected anonymous API status'; exit 1 ;; esac

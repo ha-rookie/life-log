@@ -19,8 +19,12 @@ export function RecordCalendar({selected,onSelect,refreshEpoch}:{selected:string
  <div className="calendar-grid">{["日","月","火","水","木","金","土"].map(w=><span key={w}>{w}</span>)}{Array.from({length:offset},(_,i)=><span key={"blank"+i}/>)}{days.map(day=>{
   const r=data?.days.find(x=>x.day===day),future=day>today;
   const label=future?"未来":!r?(error?"取得失敗":"未取得"):r.drinks.state==="recorded"?r.drinks.cups===null?"飲酒":r.drinks.cups+"杯":r.drinks.state==="none"?"飲酒なし":r.drinks.state==="unknown-cups"?"杯数不明":r.drinks.state==="conflict"?"要確認":"未確認";
-  return <button type="button" key={day} data-record-day={day} aria-label={day+" "+label} aria-pressed={day===selected} disabled={future} onClick={()=>select(day)}><strong>{Number(day.slice(-2))}</strong><small>{label}</small>{r&&(r.weight||r.steps||r.meals.lunch||r.meals.dinner||r.meals.late!==null||r.outings>0)&&<small>記録あり</small>}</button>;
+  const other=!!(r&&(r.weight||r.steps||r.meals.lunch||r.meals.dinner||r.meals.late!==null||r.outings>0));
+  const short=future?"":!r?(error?"失敗":"未取得"):r.drinks.state==="recorded"?r.drinks.cups===null?"飲酒":r.drinks.cups>99?"99+杯":r.drinks.cups+"杯":r.drinks.state==="none"?"なし":r.drinks.state==="unknown-cups"?"不明":r.drinks.state==="conflict"?"要確認":"未確認";
+  const full=day+" "+label+(other?"・他の記録あり":"");
+  return <button type="button" key={day} data-record-day={day} data-other-record={other?"true":undefined} aria-label={full} title={full} aria-pressed={day===selected} disabled={future} onClick={()=>select(day)}><strong>{Number(day.slice(-2))}</strong>{short&&<small className="calendar-status">{short}</small>}{other&&<span className="calendar-record-dot" aria-hidden="true"/>}</button>;
  })}</div>
+ <p className="calendar-legend"><span className="calendar-legend-dot" aria-hidden="true"/> 他の記録あり ・ 杯数は飲酒記録分（99+杯は詳細参照）・ なし＝明示的な非飲酒 ・ 不明＝杯数不明</p>
  {error&&<p role="alert">月間記録を取得できません。未記録とは判定しません。</p>}
  {!data&&!error&&<p role="status">月間記録を取得中です。</p>}
  <div className="calendar-nav"><button type="button" onClick={()=>moveDay(-1)}>前日</button><strong data-selected-day={selected}>{selected}</strong><button type="button" disabled={selected>=today} onClick={()=>moveDay(1)}>翌日</button></div>
