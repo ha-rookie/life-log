@@ -1,5 +1,5 @@
 import {readC2Snapshot} from "./drink-day-effective";
-import {groupDateBatches,resolveDateEvidence} from "../shared/drink-day-evidence";
+import {groupDateBatches,resolveDateEvidence,type DateBatch} from "../shared/drink-day-evidence";
 import { handleLagAnalysis } from "./lag-analysis";
 import { handleAnalysisMetrics } from "./analysis-metrics";
 import { isSafeLocalManual, isSafeRemoteManual, type RemoteWriteConfig } from "./manual-entry";
@@ -68,6 +68,16 @@ const preferStep=(old:S|undefined,next:S):S=>
   !old||stepRank(next.source_id)<stepRank(old.source_id)?next:old;
 const weightRank=(s:string):number=>
   isEclearWeightSource(s)?0:s.startsWith("manual:")?1:2;
+// Request-local grouping only; sums retain original row order. Do not
+// parse irrelevant timed dates when C2 has no day for that evidence.
+export function periodDateOverlays(dateBatches:DateBatch[],drinks:D[],lifestyles:L[]){
+ const groups=groupDateBatches(dateBatches);
+ if(!groups.size)return [];
+ const timed=new Map<string,number>(),daily=new Map<string,L[]>();
+ for(const x of drinks)if(x.alcohol===1){const day=jstDate(x.observed_at);if(groups.has(day))timed.set(day,(timed.get(day)??0)+x.cups);}
+ for(const x of lifestyles)if(groups.has(x.local_day)){let rows=daily.get(x.local_day);if(!rows){rows=[];daily.set(x.local_day,rows);}rows.push(x);}
+ return [...groups].map(([day,batches])=>({day,e:resolveDateEvidence(batches,timed.get(day)??0,daily.get(day)??[])}));
+}
 async function comparePeriod(db:MvpDb,owner:string,p:{from:string;to:string;days:number},c2=false){
   const [fromSec,toSec]=dateBounds(p);
   const statements=[db.prepare("SELECT id,measured_at,weight_kg,source_id,anomaly_flag FROM body_measurements "+
@@ -133,7 +143,7 @@ async function comparePeriod(db:MvpDb,owner:string,p:{from:string;to:string;days
   const known=[...ls.values()].filter(l=>l.drinking_presence!==null);
   const dateBatches=snapshot?.dateOnly??[];
   const dayStates=new Map(known.map(x=>[x.local_day,x.drinking_presence]));
-  const overlays=[...groupDateBatches(dateBatches)].map(([day,batches])=>{const e=resolveDateEvidence(batches,drinks.results.filter(x=>x.alcohol===1&&jstDate(x.observed_at)===day).reduce((n,x)=>n+x.cups,0),lifestyles.results.filter(x=>x.local_day===day));if(e.conflict)dayStates.delete(day);else if(e.yes)dayStates.set(day,1);else if(e.none)dayStates.set(day,0);return e;});
+  const overlays=periodDateOverlays(dateBatches,drinks.results,lifestyles.results).map(({day,e})=>{if(e.conflict)dayStates.delete(day);else if(e.yes)dayStates.set(day,1);else if(e.none)dayStates.set(day,0);return e;});
   const safe=overlays.filter(e=>!e.conflict),sum=(f:(e:typeof overlays[number])=>number)=>safe.reduce((n,e)=>n+f(e),0);
   const stepValues=[...days.values()].map(s=>s.steps!).filter(n=>Number.isFinite(n));
   const lunch=[...ls.values()].filter(l=>l.lunch_kind!==null);

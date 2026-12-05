@@ -26,17 +26,23 @@ export async function loadEffectiveBatches(db:ReadDb,owner:string,from:string,to
 async function projectEffective(originals:DateBatch[],results:SnapshotRow[]):Promise<DateBatch[]>{
  if(results.length>366)throw Error("CAP");
  const result=new Map(originals.map(b=>[b.operationId,b]));
- for(const s of results){
+ const byDay=new Map<string,DateBatch[]>();for(const b of originals){let day=byDay.get(b.day);if(!day){day=[];byDay.set(b.day,day);}day.push(b);}
+ // Snapshot is already captured. Only independent days run concurrently;
+ // each chain retains sequential replay and every digest/transition check.
+ const projectDay=async(s:SnapshotRow)=>{
   const rows=JSON.parse(s.events) as unknown[][],t=JSON.parse(s.timed),l=JSON.parse(s.daily);
   if(!Array.isArray(rows)||!Array.isArray(t)||!Array.isArray(l)||rows.length>100||t.length>50||l.length>50)throw Error("CAP");
   const es=rows.map(r=>Object.fromEntries(["operation_id","target_id","local_day","revision","action","reason","request_json","request_digest","before_json","after_json","source_digest","recorded_at","receipt_digest"].map((k,i)=>[k,r[i]])) as Event);
-  const bs=originals.filter(b=>b.day===s.local_day);
-  if(es.some(e=>!bs.some(b=>b.operationId===e.target_id)))throw Error("ORPHAN");
+  const bs=byDay.get(s.local_day)??[],chains=new Map(bs.map(b=>[b.operationId,[] as Event[]]));
+  for(const e of es){const chain=chains.get(e.target_id);if(!chain)throw Error("ORPHAN");chain.push(e);}
+  const patches:DateBatch[]=[];
   const fp=await sourceFingerprint(s);
-  for(const b of bs){const chain=es.filter(e=>e.target_id===b.operationId);if(!chain.length)continue;
+  for(const b of bs){const chain=chains.get(b.operationId)!;if(!chain.length)continue;
    const {current,revision}=await replayEvents(b,chain),valid=current.sourceDigest!==null&&current.sourceDigest===fp;
-   result.set(b.operationId,{...b,state:current.state,rows:current.rows,projection:{active:current.active,revision,coverage:valid?current.coverage:"unresolved",sourceChanged:current.sourceDigest!==null&&!valid,original:{state:b.state,rows:b.rows},events:chain.map(e=>({operationId:e.operation_id,revision:e.revision,action:e.action,reason:e.reason,recordedAt:e.recorded_at,before:e.before_json,after:e.after_json,sourceDigest:e.source_digest}))}});
+   patches.push({...b,state:current.state,rows:current.rows,projection:{active:current.active,revision,coverage:valid?current.coverage:"unresolved",sourceChanged:current.sourceDigest!==null&&!valid,original:{state:b.state,rows:b.rows},events:chain.map(e=>({operationId:e.operation_id,revision:e.revision,action:e.action,reason:e.reason,recordedAt:e.recorded_at,before:e.before_json,after:e.after_json,sourceDigest:e.source_digest}))}});
   }
- }
+  return patches;
+ };
+ for(let i=0;i<results.length;i+=8){const groups=await Promise.all(results.slice(i,i+8).map(projectDay));for(const patches of groups)for(const b of patches)result.set(b.operationId,b);}
  return [...result.values()];
 }

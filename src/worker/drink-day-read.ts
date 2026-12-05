@@ -14,10 +14,12 @@ export async function decodeDateBatches(results:Row[]):Promise<DateBatch[]>{
  const map=new Map<string,{head:Row;batch:DateBatch}>();
  for(const r of results){let item=map.get(r.operation_id);if(!item){item={head:r,batch:{operationId:r.operation_id,day:r.local_day,revision:r.revision,state:r.state,recordedAt:r.recorded_at,rows:[]}};map.set(r.operation_id,item);}
  if(r.kind!==null){const row={kind:r.kind,cups:r.cups,volumeMl:r.volume_ml,abvPct:r.abv_pct};if(!validDateItem(row))throw Error("ROW");item.batch.rows.push(row);}}
- for(const {head,batch} of map.values()){
+ const entries=[...map.values()],encoder=new TextEncoder(),hex="0123456789abcdef";
+ // All originals still verified; cap concurrent independent native digest calls.
+ for(let i=0;i<entries.length;i+=8)await Promise.all(entries.slice(i,i+8).map(async ({head,batch})=>{
  const candidate={version:1,day:batch.day,state:batch.state,additional:true,rows:batch.rows};
- const raw=JSON.stringify(candidate),hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(raw))),b=>b.toString(16).padStart(2,"0")).join("");
+ const raw=JSON.stringify(candidate),bytes=new Uint8Array(await crypto.subtle.digest("SHA-256",encoder.encode(raw)));let hash="";for(const b of bytes)hash+=hex[b>>>4]+hex[b&15];
  if(raw!==head.candidate_json||hash!==head.request_digest||batch.rows.length!==head.expected_rows||!Number.isSafeInteger(batch.revision)||batch.revision<1||!Number.isFinite(Date.parse(batch.recordedAt))||!["drank","none","non_alcohol_only"].includes(batch.state)||batch.state==="none"&&batch.rows.length!==0||batch.state!=="none"&&!batch.rows.length)throw Error("RECEIPT");
- }
- return [...map.values()].map(x=>x.batch);
+ }));
+ return entries.map(x=>x.batch);
 }

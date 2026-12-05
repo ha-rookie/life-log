@@ -16,6 +16,47 @@ import {createHandler,type Env} from "../src/worker/index";
 import type {ImportDb,Statement} from "../src/worker/import";
 import {kinds} from "../src/shared/drink-measures";
 import {queries,digest} from "../src/worker/drink-day-batch";
+import {readC2Snapshot} from "../src/worker/drink-day-effective";
+import {decodeDateBatches} from "../src/worker/drink-day-read";
+import {replayEvents,sourceFingerprint} from "../src/worker/drink-day-amend";
+import {periodDateOverlays} from "../src/worker/mvp-features";
+import {groupDateBatches,resolveDateEvidence,validDateItem,type DateBatch} from "../src/shared/drink-day-evidence";
+type OriginalRow=Parameters<typeof decodeDateBatches>[0][number];
+type AuditEvent=Parameters<typeof replayEvents>[1][number];
+type SnapshotRow={local_day:string;timed:string;daily:string;events:string};
+// Frozen acb500c reference, only symbol names changed; no runtime switch.
+async function baselineDecode(results:OriginalRow[]):Promise<DateBatch[]>{
+ if(!Array.isArray(results))throw Error("RESULT");
+ if(results.length>10000)throw Error("TOO_MANY");
+ const map=new Map<string,{head:Row;batch:DateBatch}>();
+ for(const r of results){let item=map.get(r.operation_id);if(!item){item={head:r,batch:{operationId:r.operation_id,day:r.local_day,revision:r.revision,state:r.state,recordedAt:r.recorded_at,rows:[]}};map.set(r.operation_id,item);}
+ if(r.kind!==null){const row={kind:r.kind,cups:r.cups,volumeMl:r.volume_ml,abvPct:r.abv_pct};if(!validDateItem(row))throw Error("ROW");item.batch.rows.push(row);}}
+ for(const {head,batch} of map.values()){
+ const candidate={version:1,day:batch.day,state:batch.state,additional:true,rows:batch.rows};
+ const raw=JSON.stringify(candidate),hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(raw))),b=>b.toString(16).padStart(2,"0")).join("");
+ if(raw!==head.candidate_json||hash!==head.request_digest||batch.rows.length!==head.expected_rows||!Number.isSafeInteger(batch.revision)||batch.revision<1||!Number.isFinite(Date.parse(batch.recordedAt))||!["drank","none","non_alcohol_only"].includes(batch.state)||batch.state==="none"&&batch.rows.length!==0||batch.state!=="none"&&!batch.rows.length)throw Error("RECEIPT");
+ }
+ return [...map.values()].map(x=>x.batch);
+}
+async function baselineProject(originals:DateBatch[],results:SnapshotRow[]):Promise<DateBatch[]>{
+ if(results.length>366)throw Error("CAP");
+ const result=new Map(originals.map(b=>[b.operationId,b]));
+ for(const s of results){
+  const rows=JSON.parse(s.events) as unknown[][],t=JSON.parse(s.timed),l=JSON.parse(s.daily);
+  if(!Array.isArray(rows)||!Array.isArray(t)||!Array.isArray(l)||rows.length>100||t.length>50||l.length>50)throw Error("CAP");
+  const es=rows.map(r=>Object.fromEntries(["operation_id","target_id","local_day","revision","action","reason","request_json","request_digest","before_json","after_json","source_digest","recorded_at","receipt_digest"].map((k,i)=>[k,r[i]])) as AuditEvent);
+  const bs=originals.filter(b=>b.day===s.local_day);
+  if(es.some(e=>!bs.some(b=>b.operationId===e.target_id)))throw Error("ORPHAN");
+  const fp=await sourceFingerprint(s);
+  for(const b of bs){const chain=es.filter(e=>e.target_id===b.operationId);if(!chain.length)continue;
+   const {current,revision}=await replayEvents(b,chain),valid=current.sourceDigest!==null&&current.sourceDigest===fp;
+   result.set(b.operationId,{...b,state:current.state,rows:current.rows,projection:{active:current.active,revision,coverage:valid?current.coverage:"unresolved",sourceChanged:current.sourceDigest!==null&&!valid,original:{state:b.state,rows:b.rows},events:chain.map(e=>({operationId:e.operation_id,revision:e.revision,action:e.action,reason:e.reason,recordedAt:e.recorded_at,before:e.before_json,after:e.after_json,sourceDigest:e.source_digest}))}});
+  }
+ }
+ return [...result.values()];
+}
+
+
 interface S extends Statement{bind(...v:unknown[]):S;run():Promise<unknown>}
 interface DB extends ImportDb{prepare(s:string):S}
 type Meter={calls:number;statements:number;rowsRead:number;rowsWritten:number;metaStatements:number;firstStatements:number;d1AwaitMs:number;d1BatchAwaitMs:number};
@@ -182,6 +223,36 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
   expect((await req("/api/mvp/export?from="+at(0)+"&to="+end,undefined,stopped)).status).toBe(503);
   expect((await req("/api/mvp/experiments/evidence?id="+ex,undefined,stopped)).status).toBe(503);
   await db.prepare("UPDATE drink_day_amendments SET receipt_digest=? WHERE owner_id=? AND operation_id=?").bind(originalHash!.receipt_digest,"owner",tampered).run();
+  // Capture once from actual isolated D1. Baseline and candidate use the
+  // exact same immutable rows, alternating execution order on one runner.
+  for(const n of [30,90,366]){
+   let captured:unknown[]=[];
+   const capture={prepare:(sql:string)=>db.prepare(sql),batch:async(stmts:unknown[])=>{captured=await db.batch(stmts as Statement[]);return captured;}};
+   const initial=await readC2Snapshot(capture,"owner",at(n-1),end);
+   const raw=captured as [{results:OriginalRow[]},{results:SnapshotRow[]}];
+   const frozen={prepare:(sql:string)=>db.prepare(sql),batch:async()=>captured};
+   const before=async()=>baselineProject(await baselineDecode(raw[0].results),raw[1].results);
+   const after=async()=>(await readC2Snapshot(frozen,"owner",at(n-1),end)).dateOnly;
+   const reference=await before();expect(JSON.stringify(initial.dateOnly)).toBe(JSON.stringify(reference));
+   expect(reference).toHaveLength(n);
+   const times:{before:number[];after:number[];beforeCpu:number[];afterCpu:number[]}={before:[],after:[],beforeCpu:[],afterCpu:[]};
+   for(let i=0;i<6;i++)for(const variant of (i%2?["after","before"]:["before","after"]) as ("before"|"after")[]){
+    const start=performance.now(),cpu=cpuUsage();const out=await (variant==="before"?before():after)();const delta=cpuUsage(cpu);
+    times[variant].push(performance.now()-start);times[variant==="before"?"beforeCpu":"afterCpu"].push((delta.user+delta.system)/1000);
+    expect(JSON.stringify(out)).toBe(JSON.stringify(reference));
+   }
+   const stats=(v:number[])=>{const a=[...v].sort((a,b)=>a-b);return {median:(a[2]+a[3])/2,max:a[5]};};
+   console.log("STEP_C2_CONTRACT_A_AB",JSON.stringify({days:n,events:n*3,iterations:6,outputEqual:true,wallBefore:stats(times.before),wallAfter:stats(times.after),nodeCpuBefore:stats(times.beforeCpu),nodeCpuAfter:stats(times.afterCpu),notBillableCpu:true,capturedSnapshot:true}));
+   // Mixed timed and daily evidence, stable arithmetic/order, NULL and 0.
+   const drinks=[{observed_at:at(0)+"T20:00:00+09:00",alcohol:1,cups:2},{observed_at:at(0)+"T21:00:00+09:00",alcohol:1,cups:3},{observed_at:at(1)+"T20:00:00+09:00",alcohol:0,cups:1}] as Parameters<typeof periodDateOverlays>[1];
+   const lifestyles=[{local_day:at(0),drinking_presence:1},{local_day:at(1),drinking_presence:0},{local_day:at(2),drinking_presence:null}] as Parameters<typeof periodDateOverlays>[2];
+   const legacyOverlays=[...groupDateBatches(reference)].map(([day,batches])=>({day,e:resolveDateEvidence(batches,drinks.filter(x=>x.alcohol===1&&new Date(Date.parse(x.observed_at)+9*3600000).toISOString().slice(0,10)===day).reduce((n,x)=>n+x.cups,0),lifestyles.filter(x=>x.local_day===day))}));
+   expect(periodDateOverlays(reference,drinks,lifestyles)).toEqual(legacyOverlays);
+   // Corruption must still fail even in last day of bounded parallel group.
+   const bad=structuredClone(raw);bad[0].results.at(-1)!.request_digest="0".repeat(64);
+   const corrupt={prepare:(sql:string)=>db.prepare(sql),batch:async()=>bad};
+   await expect(readC2Snapshot(corrupt,"owner",at(n-1),end)).rejects.toThrow("RECEIPT");
+  }
   const dense=await json(await req("/api/mvp/drinks?from="+at(29)+"&to="+end,undefined,stopped,{},origin,raw,"dense-30d"));
   expect(dense.dateOnly).toHaveLength(30);
   expect(dense.dateOnly.every((b:{projection:{events:unknown[];coverage:string};rows:{cups:number|null}[]})=>b.projection.events.length===3&&b.projection.coverage==="additional"&&b.rows.some(x=>x.cups===null))).toBe(true);
