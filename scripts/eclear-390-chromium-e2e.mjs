@@ -284,7 +284,7 @@ async function wait(check,label,limit=14000){
  while(Date.now()-started<limit){if(await check())return;await sleep(150);}
  const context=ws?.readyState===WebSocket.OPEN
   ?String(await js("document.body?.innerText")).slice(-450)
-  : "PRE_BROWSER_STARTUP (Vite did not become reachable)";
+  : "PRE_BROWSER_STARTUP (browser CDP not connected)";
  throw Error("Timeout "+label+" "+context);
 }
 const contains=t=>js("document.body?.innerText.includes("+JSON.stringify(t)+")");
@@ -309,7 +309,7 @@ try{
  "--disable-background-networking","--no-first-run","--remote-debugging-port=0",
  "--user-data-dir="+join(dir,"profile"),"about:blank"],{stdio:"ignore"});
  let port=0;
- await wait(async()=>{try{port=Number((await readFile(join(dir,"profile","DevToolsActivePort"),"utf8")).split("\n")[0]);return port>0;}catch{return false;}},"Chrome CDP");
+ await wait(async()=>{if(chrome.exitCode!==null||chrome.signalCode!==null)throw Error("CHROME_PROCESS_EXIT:"+chrome.exitCode+":"+chrome.signalCode);try{port=Number((await readFile(join(dir,"profile","DevToolsActivePort"),"utf8")).split("\n")[0]);return port>0;}catch{return false;}},"Chrome CDP startup",45000);
  const tabs=await (await fetch("http://127.0.0.1:"+port+"/json/list")).json();
  ws=new WebSocket(tabs.find(x=>x.type==="page").webSocketDebuggerUrl);
  await new Promise((resolve,reject)=>{ws.addEventListener("open",resolve,{once:true});ws.addEventListener("error",reject,{once:true});});
