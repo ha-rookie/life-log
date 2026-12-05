@@ -1,5 +1,9 @@
-name: Life-log daily R1 release (manual only)
+name: Life-log daily R1 release (approved one-shot or manual)
 on:
+  workflow_run:
+    workflows: ["Life-log local app and D1 CI"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       target_sha:
@@ -53,3 +57,48 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/step-drink-uat-release.mjs --execute
+  approved-release-once:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.repository == 'ha-rookie/life-log' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.run_attempt == 1 &&
+      startsWith(github.event.workflow_run.head_commit.message, 'chore(release): execute daily R1 once (issue 377)')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Verify approved one-shot merge before Cloudflare credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PHASE: migrate
+          CONFIRMATION: MIGRATE LIFELOG DAILY
+        run: |
+          set -euo pipefail
+          node scripts/step-drink-uat-release.mjs --guard
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          test "$(git rev-parse HEAD^)" = "90ca13eec749fc9bea53d3992bd3c492c6022c88"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$TARGET_SHA"
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Execute approved migration, deploy and activation in order
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          RELEASE_PHASE=migrate CONFIRMATION='MIGRATE LIFELOG DAILY' node scripts/step-drink-uat-release.mjs --execute
+          RELEASE_PHASE=deploy-read CONFIRMATION='DEPLOY LIFELOG DAILY READ' node scripts/step-drink-uat-release.mjs --execute
+          RELEASE_PHASE=activate CONFIRMATION='ACTIVATE LIFELOG DAILY WRITES' node scripts/step-drink-uat-release.mjs --execute

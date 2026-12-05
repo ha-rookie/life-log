@@ -295,6 +295,19 @@ test("R1 keeps existing auth and vars, read before write, no rotation",()=>{
  assert.throws(()=>planRelease(active.expected,"migrate",cfg));
  const stopped=planRelease(active.expected,"stop-writes",cfg);assert.equal(stopped.vars.DRINK_DAY_REMOTE_READ_ENABLED,"true");assert.equal(stopped.vars.DRINK_DAY_REMOTE_WRITE_ENABLED,"false");
  const w=readFileSync(".github/workflows/life-log-daily-release.yml","utf8");
- assert.match(w,/on:\n  workflow_dispatch:/);assert.doesNotMatch(w,/\n  (?:push|pull_request|workflow_run|schedule):/);
+ assert.match(w,/\n  workflow_dispatch:/);assert.match(w,/\n  workflow_run:/);assert.doesNotMatch(w,/\n  (?:push|pull_request|schedule):/);
  assert(w.indexOf("--guard")<w.indexOf("secrets.CLOUDFLARE_API_TOKEN"));
+});
+
+import {R1_ONCE_MESSAGE,R1_ONCE_PARENT} from "./d1-schema-readonly.mjs";
+test("R1 exact one-shot main CI release, rejects other events and replay",()=>{
+ const e={...releaseEnv(),GITHUB_EVENT_NAME:"workflow_run"};
+ const event={action:"completed",workflow_run:{name:"Life-log local app and D1 CI",event:"push",head_branch:"main",status:"completed",conclusion:"success",run_attempt:1,head_repository:{full_name:REPO},head_sha:e.TARGET_SHA,head_commit:{message:R1_ONCE_MESSAGE}}};
+ assertDailyReleaseContext(e,event);
+ for(const delta of [{event:"pull_request"},{head_branch:"other"},{conclusion:"failure"},{run_attempt:2},{head_sha:"f".repeat(40)},{head_repository:{full_name:"other/repo"}},{head_commit:{message:R1_ONCE_MESSAGE+" suffix"}},{name:"other"}])assert.throws(()=>assertDailyReleaseContext(e,{...event,workflow_run:{...event.workflow_run,...delta}}));
+ assert.throws(()=>assertDailyReleaseContext({...e,GITHUB_RUN_ATTEMPT:"2"},event));
+ assert.throws(()=>assertDailyReleaseContext({...e,RELEASE_PHASE:"stop-writes",CONFIRMATION:RELEASE_PHASES["stop-writes"]},event));
+ const w=readFileSync(".github/workflows/life-log-daily-release.yml","utf8"),once=w.split("  approved-release-once:")[1];
+ assert(once.includes(R1_ONCE_PARENT)&&once.indexOf("--guard")<once.indexOf("secrets.CLOUDFLARE_API_TOKEN"));
+ assert(once.indexOf("RELEASE_PHASE=migrate")<once.indexOf("RELEASE_PHASE=deploy-read")&&once.indexOf("RELEASE_PHASE=deploy-read")<once.indexOf("RELEASE_PHASE=activate"));
 });
