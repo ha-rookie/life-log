@@ -15,6 +15,7 @@ import amendDDL from "../migrations/0009_drink_day_amendments.sql?raw";
 import {createHandler,type Env} from "../src/worker/index";
 import type {ImportDb,Statement} from "../src/worker/import";
 import {kinds} from "../src/shared/drink-measures";
+import {queries,digest} from "../src/worker/drink-day-batch";
 interface S extends Statement{bind(...v:unknown[]):S;run():Promise<unknown>}
 interface DB extends ImportDb{prepare(s:string):S}
 type Meter={calls:number;statements:number;rowsRead:number;rowsWritten:number;metaStatements:number;firstStatements:number};
@@ -156,6 +157,29 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
   }
   const ex="d372ffff-0000-4000-8000-000000000001";
   await db.batch([db.prepare("INSERT INTO behavior_hypotheses VALUES(?,?,?,?,?,?,?,?)").bind("h:"+ex,"owner","synthetic evidence",null,null,null,"active",end+"T21:00:00+09:00"),db.prepare("INSERT INTO behavior_experiments VALUES(?,?,?,?,?,?,?,?,?)").bind(ex,"owner","h:"+ex,at(89),end,"synthetic only",null,null,null)]);
+  // Compare the old and new join plans on the same fixture, no timing
+  // comparison across runners needed. Canonical JSON/order must stay identical.
+  const oldItems=queries[3].replace("FROM drink_day_batches b CROSS JOIN drink_day_batch_rows r","FROM drink_day_batch_rows r JOIN drink_day_batches b");
+  expect(oldItems).not.toBe(queries[3]);
+  for(const date of [at(0),at(365),"2024-01-01"]){
+   const before=await db.prepare(oldItems).bind("owner",date).all();
+   const after=await db.prepare(queries[3]).bind("owner",date).all();
+   expect(after.results).toEqual(before.results);
+   const readRows=(v:unknown)=>(v as {meta:{rows_read:number}}).meta.rows_read;
+   expect(readRows(after)).toBeLessThanOrEqual(readRows(before));
+   console.log("STEP_C2_JOIN_PLAN",JSON.stringify({caseName:date==="2024-01-01"?"missing-day":"dense-day",oldRead:readRows(before),newRead:readRows(after),oldPlan:(await db.prepare("EXPLAIN QUERY PLAN "+oldItems).bind("owner",date).all()).results,newPlan:(await db.prepare("EXPLAIN QUERY PLAN "+queries[3]).bind("owner",date).all()).results}));
+  }
+  expect(await digest("abc")).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  // Deliberate mutation of isolated synthetic event only: all consumers fail
+  // closed; restore exact original hash before measuring.
+  const tampered=idAt(0,3);
+  const originalHash=await db.prepare("SELECT receipt_digest FROM drink_day_amendments WHERE owner_id=? AND operation_id=?").bind("owner",tampered).first<{receipt_digest:string}>();
+  expect(originalHash).not.toBeNull();
+  await db.prepare("UPDATE drink_day_amendments SET receipt_digest=? WHERE owner_id=? AND operation_id=?").bind("0".repeat(64),"owner",tampered).run();
+  expect((await req("/api/mvp/drinks?from="+at(0)+"&to="+end,undefined,stopped)).status).toBe(503);
+  expect((await req("/api/mvp/export?from="+at(0)+"&to="+end,undefined,stopped)).status).toBe(503);
+  expect((await req("/api/mvp/experiments/evidence?id="+ex,undefined,stopped)).status).toBe(503);
+  await db.prepare("UPDATE drink_day_amendments SET receipt_digest=? WHERE owner_id=? AND operation_id=?").bind(originalHash!.receipt_digest,"owner",tampered).run();
   const dense=await json(await req("/api/mvp/drinks?from="+at(29)+"&to="+end,undefined,stopped,{},origin,raw,"dense-30d"));
   expect(dense.dateOnly).toHaveLength(30);
   expect(dense.dateOnly.every((b:{projection:{events:unknown[];coverage:string};rows:{cups:number|null}[]})=>b.projection.events.length===3&&b.projection.coverage==="additional"&&b.rows.some(x=>x.cups===null))).toBe(true);

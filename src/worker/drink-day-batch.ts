@@ -6,7 +6,9 @@ import {isDrinkKind,type DrinkKind} from "../shared/drink-measures";
 const VERSION="drink-day-v1",CAP=10;
 const headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers}),fail=(error:string,status=400)=>json({error},status);
-const enc=new TextEncoder(),hex=(b:Uint8Array)=>Array.from(b,x=>x.toString(16).padStart(2,"0")).join("");
+const enc=new TextEncoder(),HEX="0123456789abcdef";
+// Byte-identical lowercase encoding, avoid per-byte allocation and numeric formatting.
+const hex=(b:Uint8Array)=>{let out="";for(const x of b)out+=HEX[x>>>4]+HEX[x&15];return out;};
 export const digest=async(s:string)=>hex(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(s))));
 export const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export const exact=(v:unknown,keys:string[]):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.prototype.hasOwnProperty.call(v,k));
@@ -34,11 +36,11 @@ export const queries=[
  "SELECT json_group_array(json(a)) FROM (SELECT json_array(id,observed_at,drink_kind,alcohol,cups,volume_ml,abv_pct,source_id,source_row_key,drink_variant,size_label) a FROM drink_entries WHERE owner_id=? AND unixepoch(observed_at)>=? AND unixepoch(observed_at)<? ORDER BY id LIMIT 51)",
  "SELECT json_group_array(json(a)) FROM (SELECT json_array(source_id,source_row_key,drinking_presence,drink_cups) a FROM lifestyle_days WHERE owner_id=? AND local_day=? ORDER BY source_id LIMIT 51)",
  "SELECT json_group_array(json(a)) FROM (SELECT json_array(operation_id,revision,state,request_digest,candidate_json) a FROM drink_day_batches WHERE owner_id=? AND local_day=? ORDER BY revision LIMIT 51)",
- "SELECT json_group_array(json(a)) FROM (SELECT json_array(r.operation_id,r.kind,r.cups,r.volume_ml,r.abv_pct) a FROM drink_day_batch_rows r JOIN drink_day_batches b ON b.owner_id=r.owner_id AND b.operation_id=r.operation_id WHERE b.owner_id=? AND b.local_day=? ORDER BY b.revision,r.kind LIMIT 51)"
+ "SELECT json_group_array(json(a)) FROM (SELECT json_array(r.operation_id,r.kind,r.cups,r.volume_ml,r.abv_pct) a FROM drink_day_batches b CROSS JOIN drink_day_batch_rows r ON b.owner_id=r.owner_id AND b.operation_id=r.operation_id WHERE b.owner_id=? AND b.local_day=? ORDER BY b.revision,r.kind LIMIT 51)"
 ];
 export function args(o:string,d:string){const min=Math.floor(Date.parse(d+"T00:00:00+09:00")/1000);return [[o,min,min+86400],[o,d],[o,d],[o,d]];}
 export const snapshotSql="SELECT ("+queries[0]+") timed,("+queries[1]+") daily,("+queries[2]+") batches,("+queries[3]+") items";
-export function validateSnapshot(s:Snapshot|null){if(!s||Object.values(s).some(x=>typeof x!=="string"||!Array.isArray(JSON.parse(x))||JSON.parse(x).length>50))throw Error("CAP");return s;}
+export function validateSnapshot(s:Snapshot|null){if(!s||Object.values(s).some(x=>{if(typeof x!=="string")return true;const rows=JSON.parse(x);return !Array.isArray(rows)||rows.length>50;}))throw Error("CAP");return s;}
 export async function snapshot(db:ImportDb,o:string,d:string){return validateSnapshot(await db.prepare(snapshotSql).bind(...args(o,d).flat()).first<Snapshot>());}
 function evidence(st:Awaited<ReturnType<typeof loadAmendmentState>>,c:Candidate){
  const timed=JSON.parse(st.snap.timed) as unknown[][],daily=JSON.parse(st.snap.daily) as unknown[][],batches=JSON.parse(st.snap.batches) as unknown[][];

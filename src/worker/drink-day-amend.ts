@@ -34,9 +34,9 @@ function transition(before:Effective,c:Candidate,fingerprint:string):Effective{
  return {...before,coverage:c.coverage!,sourceDigest:c.coverage==="unresolved"?null:fingerprint};
 }
 export async function replayEvents(b:DateBatch,events:Event[]){
- let current=initialEffective(b),revision=0;
- for(const e of events){const c=await validateEvent(e);if(e.target_id!==b.operationId||e.local_day!==b.day||e.revision!==revision+1||e.before_json!==JSON.stringify(current))throw Error("EVENT_CHAIN");
- const next=transition(current,c,e.source_digest);if(JSON.stringify(next)!==e.after_json)throw Error("EVENT_TRANSITION");current=next;revision++;}
+ let current=initialEffective(b),revision=0,currentJson=JSON.stringify(current);
+ for(const e of events){const c=await validateEvent(e);if(e.target_id!==b.operationId||e.local_day!==b.day||e.revision!==revision+1||e.before_json!==currentJson)throw Error("EVENT_CHAIN");
+ const next=transition(current,c,e.source_digest),nextJson=JSON.stringify(next);if(nextJson!==e.after_json)throw Error("EVENT_TRANSITION");current=next;currentJson=nextJson;revision++;}
  return {current,revision};
 }
 export async function loadAmendmentState(db:ImportDb,o:string,day:string){
@@ -45,8 +45,9 @@ export async function loadAmendmentState(db:ImportDb,o:string,day:string){
  const snap=validateSnapshot(out[0].results[0] as Parameters<typeof validateSnapshot>[0]),v=out[1].results[0] as {events:string};
  if(!v||typeof v.events!=="string")throw Error("EVENTS");const rows=JSON.parse(v.events) as unknown[][];if(!Array.isArray(rows)||rows.length>100)throw Error("CAP");
  const original=await decodeDateBatches(out[2].results as Parameters<typeof decodeDateBatches>[0]),events=rows.map(rowToEvent),source=await sourceFingerprint(snap);
- const targets=await Promise.all(original.map(async b=>({original:b,...await replayEvents(b,events.filter(e=>e.target_id===b.operationId))})));
- if(events.some(e=>!original.some(b=>b.operationId===e.target_id)))throw Error("ORPHAN");
+ const chains=new Map(original.map(b=>[b.operationId,[] as Event[]]));
+ for(const event of events){const chain=chains.get(event.target_id);if(!chain)throw Error("ORPHAN");chain.push(event);}
+ const targets=await Promise.all(original.map(async b=>({original:b,...await replayEvents(b,chains.get(b.operationId)!)})));
  return {snap,eventJson:v.events,source,targets,events};
 }
 function receiptValue(e:Event){return {status:"confirmed",operationId:e.operation_id,targetId:e.target_id,day:e.local_day,revision:e.revision,action:e.action,reason:e.reason,before:JSON.parse(e.before_json),after:JSON.parse(e.after_json),recordedAt:e.recorded_at};}
