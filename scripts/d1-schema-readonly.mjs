@@ -237,3 +237,69 @@ if(process.argv[1]&&new URL("file://"+process.argv[1]).href===import.meta.url){
   try{await runRemote();}
   catch{console.error("D1_METADATA_INSPECTION_FAILED (reason intentionally redacted)");process.exitCode=1;}
 }
+
+/** O-L offline profile. Deliberately NOT included in SAFE_SQL, queryOnly,
+ * readMetadata, remote CLI or existing manual workflow. */
+export const DAILY_MIGRATIONS=Object.freeze([
+ "0001_initial.sql","0002_owner_auth.sql","0003_owner_passkey.sql","0004_drink_details.sql",
+ "0005_eclear_enrichment_audit.sql","0006_csv_target_audit_v3.sql",
+ "0007_step_image_receipts.sql","0008_drink_day_batches.sql","0009_drink_day_amendments.sql"]);
+export const DAILY_GROUPS=Object.freeze([
+ Object.freeze(["step_image_receipts","step_image_receipt_rows","step_image_asserts"]),
+ Object.freeze(["drink_day_batches","drink_day_batch_rows","drink_day_asserts"]),
+ Object.freeze(["drink_day_amendments"])]);
+const dailyTables=DAILY_GROUPS.flat();
+const dailyQuoted=["d1_migrations",...dailyTables].map(x=>"'"+x+"'").join(",");
+export const DAILY_METADATA_SQL=Object.freeze({
+ schema:"SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE type IN ('table','index') AND (name IN ("+dailyQuoted+") OR tbl_name IN ("+dailyQuoted+")) ORDER BY type,name LIMIT 100",
+ ledger:"SELECT name FROM d1_migrations ORDER BY id LIMIT 100",
+ ...Object.fromEntries(dailyTables.flatMap(t=>[
+  ["columns:"+t,"PRAGMA table_info('"+t+"')"],
+  ["indexes:"+t,"PRAGMA index_list('"+t+"')"],
+  ["fk:"+t,"PRAGMA foreign_key_list('"+t+"')"]]))});
+const dailyIndexNames=Object.freeze(["drink_day_amend_day",...dailyTables.flatMap(t=>[1,2].map(n=>"sqlite_autoindex_"+t+"_"+n))]);
+export const DAILY_INDEX_SQL=Object.freeze(Object.fromEntries(dailyIndexNames.map(n=>[n,"PRAGMA index_xinfo('"+n+"')"])));
+const keysAre=(x,keys)=>!!x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).sort().join("|")===[...keys].sort().join("|");
+const canon=x=>Array.isArray(x)?x.map(canon):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canon(x[k])])):x;
+const eq=(a,b)=>JSON.stringify(canon(a))===JSON.stringify(canon(b));
+function exactRows(rows,keys,identity){
+ assert(Array.isArray(rows)&&rows.length<100,"METADATA_INCOMPLETE");
+ const seen=new Set();for(const x of rows){assert(keysAre(x,keys),"METADATA_FIELDS");const id=identity(x);assert(!seen.has(id),"METADATA_DUPLICATE");seen.add(id);}
+}
+function verifyDailyShape(v){
+ assert(keysAre(v,["complete","changed","schema","ledger","tables"])&&v.complete===true&&v.changed===false,"METADATA_UNVERIFIED");
+ exactRows(v.schema,["type","name","tbl_name","sql"],x=>x.name);
+ assert(v.schema.every(x=>["table","index"].includes(x.type)&&["d1_migrations",...dailyTables].includes(x.tbl_name)&&typeof x.name==="string"&&(x.sql===null||typeof x.sql==="string")),"SCHEMA_SCOPE");
+ assert(v.tables&&typeof v.tables==="object"&&!Array.isArray(v.tables)&&Object.keys(v.tables).every(t=>dailyTables.includes(t)),"TABLE_SCOPE");
+ for(const [t,m] of Object.entries(v.tables)){
+  assert(keysAre(m,["columns","indexes","foreignKeys","indexColumns"]),"TABLE_FIELDS");
+  exactRows(m.columns,["cid","name","type","notnull","dflt_value","pk"],x=>x.cid);
+  exactRows(m.indexes,["seq","name","unique","origin","partial"],x=>x.name);
+  exactRows(m.foreignKeys,["id","seq","table","from","to","on_update","on_delete","match"],x=>x.id+":"+x.seq);
+  assert(keysAre(m.indexColumns,m.indexes.map(i=>i.name)),"INDEX_FIELDS");
+  for(const [n,rows] of Object.entries(m.indexColumns)){assert(dailyIndexNames.includes(n),"INDEX_SCOPE");exactRows(rows,["seqno","cid","name","desc","coll","key"],x=>x.seqno);}
+  assert(v.schema.some(x=>x.type==="table"&&x.name===t),"TABLE_MISSING");
+ }
+ if(v.ledger!==null)exactRows(v.ledger,["name"],x=>x.name);
+}
+export function classifyDailySchema(observed,reference){
+ const blocked=reason=>({status:"BLOCKED",reason,migrations:[],pending:[]});
+ try{
+  verifyDailyShape(observed);verifyDailyShape(reference);
+  const hasLedger=observed.schema.some(x=>x.type==="table"&&x.name==="d1_migrations");
+  if(observed.ledger===null&&!hasLedger)return {status:"UNKNOWN",reason:"LEDGER_MISSING",migrations:[],pending:[]};
+  assert(hasLedger&&observed.ledger!==null,"LEDGER_INCONSISTENT");
+  const names=observed.ledger.map(x=>x.name);
+  assert(eq(reference.ledger.map(x=>x.name),DAILY_MIGRATIONS),"REFERENCE_INVALID");
+  assert(names.length>=6&&names.length<=9&&eq(names,DAILY_MIGRATIONS.slice(0,names.length)),"LEDGER_PREFIX");
+  const migrations=DAILY_GROUPS.map((group,i)=>{
+   const applied=names.includes(DAILY_MIGRATIONS[i+6]);
+   const actual=observed.schema.filter(x=>group.includes(x.tbl_name));
+   const expected=reference.schema.filter(x=>group.includes(x.tbl_name));
+   const present=group.filter(t=>Object.hasOwn(observed.tables,t));
+   assert(applied?present.length===group.length&&eq(actual,expected)&&group.every(t=>eq(observed.tables[t],reference.tables[t])):present.length===0&&actual.length===0,"SCHEMA_MISMATCH_"+(i+7));
+   return {name:DAILY_MIGRATIONS[i+6],status:applied?"PRESENT_VERIFIED":"ABSENT"};
+  });
+  return {status:"VERIFIED_PREFIX",migrations,pending:migrations.filter(m=>m.status==="ABSENT").map(m=>m.name)};
+ }catch(e){return blocked(typeof e?.message==="string"&&/^[A-Z_0-9]+$/.test(e.message)?e.message:"SCHEMA_UNVERIFIED");}
+}

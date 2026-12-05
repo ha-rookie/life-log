@@ -193,3 +193,6 @@ test("new workflow remains manual-only and secrets occur after exact-SHA guard",
   const ci=readFileSync(".github/workflows/life-log-ci.yml","utf8");
   assert(ci.includes("node --test scripts/d1-schema-readonly.check.mjs"));
 });
+
+// O-L offline tests only; existing CI invocation is unchanged.
+import "./step-drink-release-preflight.check.mjs";
