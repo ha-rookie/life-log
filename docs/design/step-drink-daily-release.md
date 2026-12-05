@@ -39,3 +39,5 @@ Legacy-only availability endpoint as approved in #372; no current source fingerp
 
 ## Approved O-L offline operations contract
 See #372 O-L frozen nine paths and explicit approval. Offline schema reference from isolated SQLite actual migrations, exact metadata/ordered prefix, unknown/blocked never authorizes migration. Separate staged evidence/approval validator and CPU/cost evidence validator. No network, subprocess, credentials, live configuration or workflow changes. Evidence authenticity and real approval remain Human responsibility. O-R separate. D residual tests only, #31 Android and actual edge evidence pending.
+
+O-L plan evidence is a post-merge planned-target consistency report, not a pre-merge permission. The reviewed candidate HEAD and approved resulting main SHA are distinct fields; explicit merge/review evidence must link both. No assumption that PR SHA equals deployed main. Pre-merge development review and Human Merge Gate remain external. For schema discovery before a merge, evaluate metadata independently, then obtain fresh approved main-bound evidence for execution. No new remote authority.
