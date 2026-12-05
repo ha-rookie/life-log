@@ -13,6 +13,7 @@ const integer=(v:unknown):v is number=>typeof v==="number"&&Number.isSafeInteger
 const instant=(v:unknown):v is string=>typeof v==="string"&&/^20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
 const exact=(v:object,required:readonly string[],optional:readonly string[]=[])=>required.every(k=>Object.prototype.hasOwnProperty.call(v,k))&&Object.keys(v).every(k=>required.includes(k)||optional.includes(k));
 function closedAt(month:string){const [y,m]=month.split("-").map(Number);return new Date(Date.UTC(y,m,1)-9*3600000).toISOString()}
+function openedAt(month:string){const [y,m]=month.split("-").map(Number);return new Date(Date.UTC(y,m-1,1)-9*3600000).toISOString()}
 const cmp=(a:string,b:string)=>a<b?-1:a>b?1:0;
 async function hash(value:unknown){const bytes=new TextEncoder().encode(JSON.stringify(value));return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),n=>n.toString(16).padStart(2,"0")).join("")}
 function classify(c:Classification):Classification{
@@ -33,6 +34,15 @@ function normalizeRow(r:NormalizedRow,registry:Readonly<Record<string,Metric["un
  if(r.status==="confirmed"&&registry[r.metric]==="count"&&r.value!==1)throw Error("COUNT_NOT_EVENT");
  if(r.classification!==undefined&&(r.status!=="confirmed"||registry[r.metric]==="count"||r.metric==="overtime_minutes"))throw Error("INVALID_CLASSIFICATION_SCOPE");
  return Object.freeze({key:r.key,metric:r.metric,status:r.status,value:r.value,...(r.classification===undefined?{}:{classification:classify(r.classification)})});
+}
+/** Explicit event identity and immutable before/after; no raw amount or key changes. */
+export function stageRowClassificationCorrection(row:NormalizedRow,request:Readonly<{key:string;metric:string;expectedRevision:number;primary:Domain;tags:readonly string[];ruleVersion:string;reasonCode:string}>){
+ if(!row.classification||row.status!=="confirmed"||!code(row.key)||!integer(row.value)||!request||!exact(request,["key","metric","expectedRevision","primary","tags","ruleVersion","reasonCode"])||request.key!==row.key||request.metric!==row.metric)throw Error("WRONG_CLASSIFICATION_TARGET");
+ const {expectedRevision,primary,tags,ruleVersion,reasonCode}=request;
+ const change=stageClassificationCorrection(row.classification,{expectedRevision,primary,tags,ruleVersion,reasonCode});
+ const before=Object.freeze({key:row.key,metric:row.metric,status:row.status,value:row.value,classification:change.before});
+ const after=Object.freeze({...before,classification:change.after});
+ return Object.freeze({before,after});
 }
 function definition(d:MetricEvidence,source:Source,registry:Readonly<Record<string,Metric["unit"]>>):MetricEvidence{
  if(!d||typeof d!=="object"||!exact(d,["metric","coverage","definitionVersion"],["regime"])||!Object.prototype.hasOwnProperty.call(registry,d.metric)||
@@ -55,6 +65,7 @@ export async function projectMasterObservation(input:MasterObservation,asOfMonth
   if(prior&&JSON.stringify(prior)!==JSON.stringify(r))throw Error("SOURCE_CONFLICT");seen.set(k,r);
  }
  const rows=Object.freeze([...seen.values()].sort((a,b)=>cmp(a.metric,b.metric)||cmp(a.key,b.key)));
+ if(rows.some(r=>r.status==="confirmed")&&input.sourceAsOf<openedAt(input.month))throw Error("PREMATURE_OBSERVATION");
  const definitions=Object.freeze(keys.map(metric=>defs.get(metric)!));
  const metrics:Metric[]=definitions.map(d=>{
   const relevant=rows.filter(r=>r.metric===d.metric),confirmed=relevant.filter(r=>r.status==="confirmed"),pending=relevant.some(r=>r.status==="pending");
