@@ -1,9 +1,12 @@
-import {verifySourceProjection,stageRowClassificationCorrection,type SourceProjection,type NormalizedRow} from "../shared/life-capital-source-adapters";
+import {verifySourceProjection,stageRowClassificationCorrection,stageRowCancellation,type CancellationRequest,type SourceProjection,type NormalizedRow} from "../shared/life-capital-source-adapters";
 import {isMonth,SOURCES} from "../shared/life-capital-analysis";
 import type {Source,Staged} from "../shared/life-capital-projection";
 import type {LedgerDb} from "./life-capital-ledger";
-type Correction=Parameters<typeof stageRowClassificationCorrection>[1];
-type Change=ReturnType<typeof stageRowClassificationCorrection>;
+export type ProvenanceOperation=Parameters<typeof stageRowClassificationCorrection>[1]|CancellationRequest;
+type Correction=ProvenanceOperation;
+type Change=ReturnType<typeof stageRowClassificationCorrection>|ReturnType<typeof stageRowCancellation>;
+const cancellation=(c:Correction):c is CancellationRequest=>"operation" in c&&c.operation==="cancel";
+const cancelledChange=(c:Change):c is ReturnType<typeof stageRowCancellation>=>"operation" in c&&c.operation==="cancel";
 type Body=Readonly<{version:1;previousBatch:string|null;projection:SourceProjection;change:Change|null}>;
 export type ProvenanceReceipt=Readonly<{body:Body;digest:string;numeric:Staged}>;
 type Row={batch_id:string;source:Source;local_month:string;revision:number;source_revision:number;digest:string;metrics_json:string;provenance_json:string|null};
@@ -31,9 +34,14 @@ async function decode(row:Row,asOf:string,now:string):Promise<ProvenanceReceipt>
  let change:Change|null=null;
  if(envelope.body.change!==null){
   const c=envelope.body.change;
-  if(!c?.before?.classification||!c?.after?.classification||row.revision===1)throw Error("CORRUPT_CORRECTION");
-  const a=c.after.classification;
-  change=stageRowClassificationCorrection(c.before,{key:c.before.key,metric:c.before.metric,expectedRevision:c.before.classification.revision,primary:a.primary,tags:a.tags,ruleVersion:a.ruleVersion,reasonCode:a.reasonCode});
+  if(!c?.before?.classification||!c?.after||row.revision===1)throw Error("CORRUPT_CORRECTION");
+  if(cancelledChange(c)){
+   const t=c.after.cancellation;if(!t)throw Error("CORRUPT_CORRECTION");
+   change=stageRowCancellation(c.before,{operation:"cancel",source:b.source,month:b.month,key:c.before.key,metric:c.before.metric,expectedProjectionRevision:row.revision-1,expectedRevision:c.before.classification.revision,reasonCode:t.reasonCode,authority:t.authority});
+  }else{
+   const a=c.after.classification;if(!a)throw Error("CORRUPT_CORRECTION");
+   change=stageRowClassificationCorrection(c.before,{key:c.before.key,metric:c.before.metric,expectedRevision:c.before.classification.revision,primary:a.primary,tags:a.tags,ruleVersion:a.ruleVersion,reasonCode:a.reasonCode});
+  }
   if(!equal(change,c)||!p.rows.some(r=>equal(r,change!.after)))throw Error("CORRUPT_CORRECTION");
  }
  const body:Body=Object.freeze({version:1,previousBatch:envelope.body.previousBatch,projection:p,change});
@@ -56,10 +64,18 @@ function transition(p:SourceProjection,prior:ProvenanceReceipt|null,correction?:
  const old=prior?.body.projection;
  if(p.batch.expectedRevision!==(prior?.numeric.revision??0))throw Error("STALE_REVISION");
  if(old&&(p.batch.sourceRevision<=old.batch.sourceRevision||p.sourceAsOf<old.sourceAsOf))throw Error("STALE_SOURCE");
+ if(old&&old.batch.metrics.some(m=>m.coverage==="complete"&&p.batch.metrics.find(n=>n.metric===m.metric)?.coverage!=="complete"))throw Error("COVERAGE_DOWNGRADE");
  if(correction!==undefined){
   if(!old||p.sourceAsOf!==old.sourceAsOf||!equal(p.definitions,old.definitions))throw Error("CORRECTION_SOURCE_CHANGED");
   const before=old.rows.find(r=>r.key===correction.key&&r.metric===correction.metric);
   if(!before)throw Error("WRONG_CLASSIFICATION_TARGET");
+  if(cancellation(correction)){
+   if(correction.source!==p.batch.source||correction.month!==p.batch.month||correction.expectedProjectionRevision!==prior!.numeric.revision)throw Error("INVALID_CANCELLATION_TARGET");
+   const change=stageRowCancellation(before,correction);
+   const wanted=old.rows.map(r=>rowKey(r)===rowKey(before)?change.after:r);
+   if(!equal(wanted,p.rows))throw Error("CORRECTION_SOURCE_CHANGED");
+   return change;
+  }
   const change=stageRowClassificationCorrection(before,correction);
   const wanted=old.rows.map(r=>rowKey(r)===rowKey(before)?change.after:r);
   if(!equal(wanted,p.rows)||!equal(old.batch.metrics,p.batch.metrics))throw Error("CORRECTION_SOURCE_CHANGED");
@@ -68,16 +84,22 @@ function transition(p:SourceProjection,prior:ProvenanceReceipt|null,correction?:
  const next=new Map(p.rows.map(r=>[rowKey(r),r]));
  const prev=new Map((old?.rows??[]).map(r=>[rowKey(r),r]));
  for(const r of prev.values())if(r.classification&&!equal(r.classification,next.get(rowKey(r))?.classification))throw Error("CLASSIFICATION_OVERRIDE");
+ for(const r of prev.values())if(r.cancellation&&!equal(r,next.get(rowKey(r))))throw Error("CANCELLATION_OVERRIDE");
+ for(const r of p.rows)if(r.cancellation&&!equal(r,prev.get(rowKey(r))))throw Error("UNAUTHORIZED_CANCELLATION");
  for(const r of p.rows)if(r.classification&&!prev.get(rowKey(r))?.classification&&(r.classification.revision!==1||r.classification.evidence!=="source_rule"))throw Error("UNAUTHORIZED_CLASSIFICATION");
  return null;
 }
-function replay(receipt:ProvenanceReceipt,p:SourceProjection,correction?:Correction){
+export function replayProvenance(receipt:ProvenanceReceipt,p:SourceProjection,correction?:Correction){
  if(!equal(receipt.body.projection,p))throw Error("BATCH_CONFLICT");
  if(correction===undefined){if(receipt.body.change!==null)throw Error("BATCH_CONFLICT")}
  else{
   if(!receipt.body.change)throw Error("BATCH_CONFLICT");
-  const check=stageRowClassificationCorrection(receipt.body.change.before,correction);
-  if(!equal(check,receipt.body.change))throw Error("BATCH_CONFLICT");
+  if(cancellation(correction)){
+   if(correction.source!==p.batch.source||correction.month!==p.batch.month||correction.expectedProjectionRevision!==p.batch.expectedRevision)throw Error("BATCH_CONFLICT");
+   const check=stageRowCancellation(receipt.body.change.before,correction);if(!equal(check,receipt.body.change))throw Error("BATCH_CONFLICT");
+  }else{
+   const check=stageRowClassificationCorrection(receipt.body.change.before,correction);if(!equal(check,receipt.body.change))throw Error("BATCH_CONFLICT");
+  }
  }
  return Object.freeze({status:"replay" as const,receipt});
 }
@@ -85,11 +107,11 @@ function replay(receipt:ProvenanceReceipt,p:SourceProjection,correction?:Correct
 export async function applyProvenance(db:LedgerDb,owner:string,asOf:string,now:string,input:SourceProjection,correction?:Correction):Promise<Readonly<{status:"applied"|"replay";receipt:ProvenanceReceipt}>>{
  boundary(owner,asOf,now);
  const p=await verifySourceProjection(input,asOf,now),b=p.batch;
- const existing=await readProvenanceReceipt(db,owner,asOf,now,b.batchId);if(existing)return replay(existing,p,correction);
+ const existing=await readProvenanceReceipt(db,owner,asOf,now,b.batchId);if(existing)return replayProvenance(existing,p,correction);
  const prior=await readCurrentProvenance(db,owner,asOf,now,b.source,b.month);
  let change:Change|null;
  try{change=transition(p,prior,correction)}
- catch(e){const raced=await readProvenanceReceipt(db,owner,asOf,now,b.batchId);if(raced)return replay(raced,p,correction);throw e}
+ catch(e){const raced=await readProvenanceReceipt(db,owner,asOf,now,b.batchId);if(raced)return replayProvenance(raced,p,correction);throw e}
  const body:Body=Object.freeze({version:1,previousBatch:prior?.numeric.batchId??null,projection:p,change});
  const stored=json({body,digest:await sha(body)});
  if(bytes(stored)>MAX_BYTES)throw Error("PROVENANCE_TOO_LARGE");
@@ -102,7 +124,7 @@ export async function applyProvenance(db:LedgerDb,owner:string,asOf:string,now:s
  if(result.success===false)throw Error("WRITE_FAILED");
  const receipt=await readProvenanceReceipt(db,owner,asOf,now,b.batchId);
  if(!receipt)throw Error("STALE_REVISION");
- const confirmed=replay(receipt,p,correction);
+ const confirmed=replayProvenance(receipt,p,correction);
  if(result.meta?.changes===1)return Object.freeze({status:"applied",receipt:confirmed.receipt});
  if(result.meta?.changes===0)return confirmed;
  throw Error("WRITE_OUTCOME_UNKNOWN");
