@@ -11,10 +11,10 @@ const code=(e:unknown)=>e instanceof Error?e.message:"";
 const conflict=new Set(["STALE_REVISION","STALE_SOURCE","BATCH_CONFLICT","STALE_CLASSIFICATION","CLASSIFICATION_OVERRIDE","CANCELLATION_OVERRIDE","COVERAGE_DOWNGRADE","CORRECTION_SOURCE_CHANGED"]);
 const rejected=new Set(["INVALID_CONTEXT","INVALID_CANCELLATION_TARGET","INVALID_CANCELLATION","WRONG_CLASSIFICATION_TARGET","UNAUTHORIZED_CLASSIFICATION","UNAUTHORIZED_CANCELLATION","LEGACY_PROVENANCE_UNAVAILABLE","PROVENANCE_TOO_LARGE","INVALID_CLASSIFICATION","INVALID_CLASSIFICATION_SCOPE"]);
 export async function prepareEnrichedCommand(input:unknown,asOf:string,now:string):Promise<Command>{
- if(!record(input)||!exact(input,["contract_version","command_id","operation","payload","mutation"])||input.contract_version!==2||input.operation!=="project_enriched_month"||typeof input.command_id!=="string"||!/^lc4_[a-f0-9]{64}$/.test(input.command_id)||!record(input.payload)||!record(input.payload.batch)||input.payload.batch.batchId!==input.command_id||!(input.mutation===null||record(input.mutation)))throw Error("INVALID_COMMAND");
- const p=await verifySourceProjection(input.payload as unknown as SourceProjection,asOf,now);
- // Snapshot caller-owned mutation before any await in persistence. Source projection is canonical/frozen.
+ if(!record(input)||!exact(input,["contract_version","command_id","operation","payload","mutation"])||input.contract_version!==2||input.operation!=="project_enriched_month"||typeof input.command_id!=="string"||!/^lc4_[a-f0-9]{64}$/.test(input.command_id)||!record(input.payload)||!exact(input.payload,["batch","projectionDigest","evidenceDigest","sourceAsOf","definitions","rows"])||!record(input.payload.batch)||input.payload.batch.batchId!==input.command_id||!(input.mutation===null||record(input.mutation)))throw Error("INVALID_COMMAND");
+ // Snapshot caller-owned mutation before asynchronous verification.
  const mutation=input.mutation===null?null:JSON.parse(JSON.stringify(input.mutation)) as ProvenanceOperation;
+ const p=await verifySourceProjection(input.payload as unknown as SourceProjection,asOf,now);
  return Object.freeze({contract_version:2,command_id:p.batch.batchId,operation:"project_enriched_month",payload:p,mutation});
 }
 async function confirm(db:LedgerDb,owner:string,asOf:string,now:string,c:Command,status:"applied"|"duplicate"):Promise<EnrichedResult>{
