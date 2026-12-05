@@ -180,3 +180,6 @@ Production用Functions/Workers/BindingsをDesign Previewへ混入させない。
 
 ### O-L local-only
 Offline schema classification and staged approval/evidence validation; no remote invocation, no configuration change. Existing ECLEAR profile remains unchanged. O-R workflow implementation and every remote action require separate explicit authorization.
+
+### O-R operational boundary
+Daily collector is a manual-only metadata read mechanism, not approved to dispatch. Before credentials are used, exact SHA, repository, binding and profile/confirmation are checked; authorized owner must independently verify read-only token scope. Existing ECLEAR flow unchanged. The current UAT deploy workflow is not suitable for STEP/C2 activation. No safe authorized operator confirmed; stop before deploy until the operator and exact preservation/activation plan are established. No new Secrets or vars now.

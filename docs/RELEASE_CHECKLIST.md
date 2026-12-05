@@ -419,3 +419,6 @@ R1 is partial #31, not full MVP. Exact SHA, independent review, local regression
 
 ### O-L gate
 Offline validator is advisory evidence checking, not an execution permit. Missing/expired/replayed approval or backup/drain/receipt/target/version mismatch blocks. Preserve C2 reads after data exists; analytics off during R1. No O-R or Human Merge authorization.
+
+### O-R gate
+Local collector tests precede independent exact-HEAD review and Human Merge. Actual metadata dispatch, backup/drain, migration, deployment, read activation, keys/vars and limited write, real acceptance, recovery each require separate authorization. No automated remote writes or new deploy phase in O-R. Do not use existing password-only deployment to infer STEP/C2 enablement. Stop when authorized operator or safe preservation evidence is absent.
