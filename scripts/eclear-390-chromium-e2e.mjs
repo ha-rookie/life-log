@@ -26,6 +26,7 @@ const vite=spawn("npm",["run","dev:ui","--","--port","5187","--strictPort"],{std
 let chrome,ws,seq=0,mode="ok",confirmed=0,readbacks=0,normal=0;
 let syntheticDrink=null,lastDrinkPost=null,lastDrinkPatch=null,lastHistoryQuery=null,lastManualRange=null,lastNormalPost=null;
 let expiredInterceptions=0;
+let dailyAnalytics=true,auditRead=true;
 const auditRequestLog=[];
 const syntheticManualDay=new Date(Date.now()+9*3600000-45*86400000).toISOString().slice(0,10);
 const pending=new Map();
@@ -89,7 +90,10 @@ async function intercept(p){
    if(mode==="dashboard-expired"){code=403;data={error:"AUTH_REQUIRED"};}
    if(mode==="dashboard-unavailable"){code=503;data={error:"SERVICE_UNAVAILABLE"};}
  }
- else if(path==="/api/step-drink-capabilities"){data={version:1,stepRead:true,stepWrite:true,drinkRead:false,drinkWrite:false,analyticsAvailable:true,exportMaxDays:366,auditStepRead:true,auditDrinkRead:false};}
+ else if(path==="/api/step-drink-capabilities"){data={version:1,stepRead:true,stepWrite:true,drinkRead:false,drinkWrite:false,analyticsAvailable:dailyAnalytics,exportMaxDays:dailyAnalytics?366:30,auditStepRead:auditRead,auditDrinkRead:false};}
+ else if(path==="/api/mvp/export"){data={synthetic:"CSV response"};}
+ else if(path==="/api/step-drink-audit/index"){data={schemaVersion:1,kind:"step",items:[{day:url.searchParams.get("from"),operationId:"d3720000-0000-4000-8000-000000000001"}],next:null};}
+ else if(path==="/api/step-drink-audit/operation"){data={schemaVersion:1,kind:"step",operationId:url.searchParams.get("operationId"),header:{operation_id:url.searchParams.get("operationId"),expected_rows:1},rows:[{steps:0}],events:[]};}
  else if(path==="/api/eclear/enrichment/preview"){
   data={status:"preview",reviewToken:"synthetic-token",total:1,newMeasurements:0,enrichMeasurements:1,enrichCells:5,sameCells:2,conflictMeasurements:0,missingCells:0,unchangedMeasurements:0,classifications:[]};
   if(mode==="conflict"){data.conflictMeasurements=1;data.enrichCells=0;data.enrichMeasurements=0;data.classifications=[{line:2,status:"conflict",reason:"existing_value_conflict",enrichFields:[],conflictFields:["bodyFatPct"]}];}
@@ -719,6 +723,61 @@ try{
  assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false,"drink form 390px overflow");
  assert.equal(await js("window.innerWidth"),390);
  assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false,"390px overflow");
+ // D residual: deliberately hold successful synthetic network responses
+ // AFTER receipt, so late results can still resolve even after policy changes.
+ // Capture abort signals and download attempts without writing personal files.
+ await js(`(()=>{
+   const original=window.fetch.bind(window),anchor=HTMLAnchorElement.prototype.click;
+   window.__dHold={};window.__dPending={};window.__dDownloads=0;
+   HTMLAnchorElement.prototype.click=function(){if(this.download){window.__dDownloads++;return;}return anchor.call(this);};
+   window.fetch=async(input,init)=>{
+     const path=new URL(typeof input==='string'?input:input.url,location.href).pathname;
+     const hold=window.__dHold[path];
+     const response=await original(input,init);
+     if(hold){delete window.__dHold[path];await new Promise(resolve=>{window.__dPending[path]={release:resolve,signal:init?.signal};});}
+     return response;
+   };
+ })()`);
+ const comparePath="/api/mvp/compare",evidencePath="/api/mvp/experiments/evidence",csvPath="/api/mvp/export",auditPath="/api/step-drink-audit/index";
+ const hold=path=>js("window.__dHold["+JSON.stringify(path)+"]=true");
+ const held=path=>js("Boolean(window.__dPending["+JSON.stringify(path)+"])");
+ const aborted=path=>js("Boolean(window.__dPending["+JSON.stringify(path)+"]?.signal?.aborted)");
+ const release=path=>js("(()=>{const p="+JSON.stringify(path)+";window.__dPending[p].release();delete window.__dPending[p];})()");
+ const policy=async(value,audit=true)=>{dailyAnalytics=value;auditRead=audit;await js("window.dispatchEvent(new Event('focus'))");};
+ await hold(comparePath);await hold(evidencePath);
+ await click("期間を比較");await click("この実験の前後を比較");
+ await wait(async()=>await held(comparePath)&&await held(evidencePath),"both late analysis responses held");
+ await policy(false);
+ await wait(()=>contains("長期分析は現在利用停止中"),"analysis policy off");
+ assert.equal(await contains("生活習慣の仮説検証"),false);
+ assert.equal(await contains("2期間の体重・生活比較"),false);
+ assert(await contains("合成：散歩の実験"),"plan preserved when analytics off");
+ await policy(true);
+ await wait(()=>contains("2期間の体重・生活比較"),"analysis policy restored");
+ await release(comparePath);await release(evidencePath);await sleep(300);
+ assert.equal(await contains("期間内の最初の実測"),false,"late compare discarded after re-enable");
+ assert.equal(await contains("開始前と実行期間の比較"),false,"late evidence discarded after re-enable");
+ await click("期間を比較");await wait(()=>contains("期間内の最初の実測"),"fresh compare usable");
+ console.log("PASS D_DYNAMIC_ANALYTICS: off/on and late compare/evidence discarded");
+ await cmd("Page.navigate",{url:"http://127.0.0.1:5187/#data"});
+ await wait(()=>contains("CSVを書き出す"),"data tab");
+ await js("[...document.querySelectorAll('details')].find(x=>x.querySelector('summary')?.textContent.includes('CSVを書き出す')).open=true");
+ await wait(()=>contains("現在の出力上限：366日"),"long CSV available");
+ await js(`(()=>{const el=document.querySelector('[aria-labelledby=export-title] input[type=date]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'2026-01-01');el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+ await hold(csvPath);await click("CSVを書き出す");await wait(()=>held(csvPath),"late CSV held");
+ await policy(false);await wait(()=>contains("現在の出力上限：30日"),"short CSV only");await wait(()=>aborted(csvPath),"long CSV signal aborted");
+ await release(csvPath);await sleep(300);assert.equal(await js("window.__dDownloads"),0,"revoked long CSV not saved");
+ await click("CSVを書き出す");await wait(()=>contains("現在は 30 日以内"),"long range explicitly rejected");
+ console.log("PASS D_DYNAMIC_CSV: abort and no file after policy revocation");
+ await wait(()=>contains("歩数・飲酒の監査原本"),"audit panel");
+ await hold(auditPath);await click("監査原本JSONを取得");await wait(()=>held(auditPath),"audit held");
+ await click("中断");await wait(()=>aborted(auditPath),"audit cancellation signal");await release(auditPath);
+ await wait(()=>contains("取得を中断しました"),"audit interruption visible");assert.equal(await js("window.__dDownloads"),0,"cancelled audit not saved");
+ await hold(auditPath);await click("監査原本JSONを取得");await wait(()=>held(auditPath),"audit held before policy loss");
+ await policy(false,false);await wait(()=>js("!document.querySelector('#step-drink-audit-title')"),"audit permission removed");
+ await wait(()=>aborted(auditPath),"audit unmount abort");await release(auditPath);await sleep(300);assert.equal(await js("window.__dDownloads"),0,"revoked audit not saved");
+ await policy(true,true);await wait(()=>contains("歩数・飲酒の監査原本"),"audit permission restored");
+ console.log("PASS D_AUDIT_ABORT: cancel and permission loss prevent output");
  // An already-open SPA must distinguish expired authentication from outage.
  // 503 remains an in-app error; 403 navigates to the same-origin login screen.
  mode="dashboard-unavailable";
