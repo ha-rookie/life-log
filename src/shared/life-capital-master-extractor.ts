@@ -24,20 +24,22 @@ export async function extractHousehold(detail:Table,monthly:Table,decisions:read
  validate(detail,HOUSEHOLD_HEADERS);validate(monthly,HOUSEHOLD_MONTH_HEADERS);
  if(decisions.length>10000)throw Error("MASTER_TOO_LARGE");
  const byId=new Map<string,Decision>(),keys=new Set<string>();
- for(const d of decisions){if(!d||typeof d.id!=="string"||!d.id||!opaque(d.key)||byId.has(d.id)||keys.has(d.key))throw Error("AMBIGUOUS_MASTER_ID");byId.set(d.id,d);keys.add(d.key)}
- const seen=new Map<string,NormalizedRow>();let total=0;
+ for(const d of decisions){if(!d||typeof d.id!=="string"||!d.id||!opaque(d.key)||d.id===d.key||byId.has(d.id)||keys.has(d.key))throw Error("AMBIGUOUS_MASTER_ID");byId.set(d.id,d);keys.add(d.key)}
+ const seen=new Map<string,NormalizedRow>(),signatures=new Map<string,string>();let total=0;
  for(const r of detail.rows){
+  if(typeof r[1]!=="string"||r[1].length!==10)throw Error("INVALID_MASTER_DATE");
   if(monthOf(r[1])!==c.month)continue;
-  if(monthOf(r[11])!==c.month||typeof r[9]!=="string"||!r[9])throw Error("INVALID_MASTER_ID_OR_MONTH");
+  if(r[11]!==c.month||typeof r[9]!=="string"||!r[9])throw Error("INVALID_MASTER_ID_OR_MONTH");
   const d=byId.get(r[9]);if(!d)throw Error("UNMAPPED_MASTER_ID");
   const v=r[21];if(!int(v)||v<0)throw Error("UNRESOLVED_SIGNED_OUTFLOW");
   if(d.kind==="reconciled_outflow"&&(r[0]!==1||r[8]!==0))throw Error("UNRECONCILED_FLAGS");
   if(d.kind!=="reconciled_outflow"&&(d.classification!==undefined||(d.kind!=="unreconciled"&&v!==0)))throw Error("UNRECONCILED_EXCLUSION");
   const event=normalizeMasterEvent("household",d.kind==="reconciled_outflow"?{key:d.key,kind:d.kind,yen:v,...(d.classification?{classification:d.classification}:{})}:{key:d.key,kind:d.kind});
-  const prior=seen.get(d.key);if(prior){if(JSON.stringify(prior)!==JSON.stringify(event))throw Error("MASTER_ROW_CONFLICT");continue}
-  seen.set(d.key,event);if(event.status==="confirmed")total=sum(total,v);
+  const signature=JSON.stringify([r[0],r[1],r[8],r[11],v,event]);
+  const prior=seen.get(d.key);if(prior){if(signatures.get(d.key)!==signature)throw Error("MASTER_ROW_CONFLICT");continue}
+  signatures.set(d.key,signature);seen.set(d.key,event);if(event.status==="confirmed")total=sum(total,v);
  }
- const matching=monthly.rows.filter(r=>monthOf(r[0])===c.month);
+ const matching=monthly.rows.filter(r=>{if(typeof r[0]!=="string"||r[0].length!==7)throw Error("INVALID_MASTER_DATE");return monthOf(r[0])===c.month});
  if(matching.length>1)throw Error("AMBIGUOUS_MONTH_TOTAL");
  const target=matching[0]?.[12];
  if(target!==undefined&&(!int(target)||target<0))throw Error("UNRESOLVED_SIGNED_TOTAL");
@@ -49,7 +51,7 @@ export async function extractHousehold(detail:Table,monthly:Table,decisions:read
 /** Canonical month/value arrays only; no implicit Excel format conversion or inferred leave. */
 export async function extractAttendance(table:Table,c:Context,asOf:string,now:string,regime:string,confirmedNoWork:boolean){
  validate(table,ATTENDANCE_HEADERS);
- const matches=table.rows.filter(r=>monthOf(r[2])===c.month);
+ const matches=table.rows.filter(r=>{if(typeof r[2]!=="string"||r[2].length!==7)throw Error("INVALID_MASTER_DATE");return monthOf(r[2])===c.month});
  if(matches.length>1||(!/^[A-Za-z0-9_-]{1,80}$/.test(regime)))throw Error("AMBIGUOUS_ATTENDANCE");
  const r=matches[0],rows:NormalizedRow[]=[];
  if(r&&(r[3]!==Number(c.month.slice(0,4))||r[4]!==Number(c.month.slice(5))))throw Error("ATTENDANCE_MONTH_MISMATCH");
@@ -57,10 +59,11 @@ export async function extractAttendance(table:Table,c:Context,asOf:string,now:st
   const key="att_"+c.month+"_"+metric;
   const v=r?.[index],decimal=metric==="work_minutes"?r?.[22]:undefined;
   if(v===undefined||v===null||v===""){
+   if(decimal!==undefined&&decimal!==null&&decimal!==""&&(!confirmedNoWork||decimal!==0))throw Error("WORK_TIME_MISMATCH");
    if(confirmedNoWork)rows.push(normalizeMasterEvent("attendance",{key,metric,kind:"confirmed_no_work"}));
    else rows.push(normalizeMasterEvent("attendance",{key,metric,kind:"unverified"}));
   }else{
-   if(confirmedNoWork&&v!=="0:00")throw Error("NO_WORK_CONFLICT");
+   if(confirmedNoWork&&(!/^0+:00$/.test(String(v))))throw Error("NO_WORK_CONFLICT");
    rows.push(normalizeMasterEvent("attendance",{key,metric,kind:"confirmed_month",clock:v,...(decimal===undefined||decimal===null||decimal===""?{}:{decimal})}));
   }
  }
