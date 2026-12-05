@@ -196,3 +196,76 @@ test("new workflow remains manual-only and secrets occur after exact-SHA guard",
 
 // O-L offline tests only; existing CI invocation is unchanged.
 import "./step-drink-release-preflight.check.mjs";
+
+import {DAILY_CONFIRMATION,DAILY_METADATA_SQL,DAILY_INDEX_SQL,assertDailyContext,readDailyMetadata,renderDailySummary} from "./d1-schema-readonly.mjs";
+import {syntheticSchema} from "./step-drink-release-preflight.mjs";
+const dailyEnv=()=>({...env(),METADATA_PROFILE:"daily",CONFIRMATION:DAILY_CONFIRMATION,REVIEWED_HEAD:"c".repeat(40),APPROVAL_REF:"APR-372",READ_SCOPE_ATTESTATION:"D1_READ_ONLY_VERIFIED"});
+function dailyStub({prefix=9,modify,wrongIdentity=false,wrongMain=false}={}){
+ const fixtures=[syntheticSchema(prefix),syntheticSchema(prefix)],requests=[];let pass=-1;
+ const fetchFn=async(url,opts)=>{
+  requests.push({url,method:opts.method,body:opts.body});
+  if(url==="https://api.github.com/repos/"+REPO+"/git/ref/heads/main")return response({object:{sha:wrongMain?"d".repeat(40):SHA}});
+  const target="https://api.cloudflare.com/client/v4/accounts/"+dailyEnv().CLOUDFLARE_ACCOUNT_ID+"/d1/database/"+DATABASE_ID;
+  if(url===target){assert.equal(opts.method,"GET");return response({success:true,result:{uuid:wrongIdentity?"wrong":DATABASE_ID,name:DATABASE_NAME}});}
+  assert.equal(url,target+"/query");assert.equal(opts.method,"POST");
+  const {sql,params}=JSON.parse(opts.body);assert.deepEqual(params,[]);
+  const registered=[...Object.entries(DAILY_METADATA_SQL),...Object.entries(DAILY_INDEX_SQL)];
+  const entry=registered.find(([,s])=>s===sql);assert(entry,"unregistered query");const [key]=entry;
+  if(key==="schema")pass++;
+  assert(pass>=0&&pass<2);
+  const v=fixtures[pass];let rows;
+  if(key==="schema")rows=v.schema;
+  else if(key==="ledger")rows=v.ledger;
+  else if(key.includes(":")){const [kind,t]=key.split(":");rows=v.tables[t][{columns:"columns",indexes:"indexes",fk:"foreignKeys"}[kind]];}
+  else rows=Object.values(v.tables).find(t=>Object.hasOwn(t.indexColumns,key)).indexColumns[key];
+  const data={success:true,result:[{success:true,results:structuredClone(rows),meta:{changes:0,changed_db:false}}]};
+  if(modify)modify(data,key,pass);
+  return response(data);
+ };
+ return {fetchFn,requests};
+}
+test("O-R fixed daily queries, stable double read, four prefixes and redacted report",async()=>{
+ for(let n=6;n<=9;n++){
+  const s=dailyStub({prefix:n}),v=await readDailyMetadata(s.fetchFn,dailyEnv(),config());
+  assert.equal(v.status,"VERIFIED_PREFIX");assert.equal(v.pending.length,9-n);
+  assert.equal(v.authorization,false);assert.equal(v.atomicSnapshot,false);
+  assert.equal(s.requests.filter(x=>x.body&&JSON.parse(x.body).sql===DAILY_METADATA_SQL.schema).length,2);
+  assert.equal(s.requests.filter(x=>x.method==="GET").length,6);
+  const summary=renderDailySummary(v);
+  for(const forbidden of [DATABASE_ID,DATABASE_NAME,"synthetic-cloudflare-token-only","CREATE TABLE","NO_VALUE_MAY_ESCAPE"])assert(!summary.includes(forbidden));
+  assert.deepEqual(Object.keys(v).sort(),["profile","target","mainSha","reviewedHead","approvalRef","status","pending","authorization","atomicSnapshot"].sort());
+ }
+});
+test("O-R preguard zero requests, wrong identity and changed main stop before query",async()=>{
+ for(const change of [{METADATA_PROFILE:"eclear"},{CONFIRMATION:CONFIRMATION},{READ_SCOPE_ATTESTATION:"NOT_VERIFIED"},{APPROVAL_REF:"bad\n::notice::"},{REVIEWED_HEAD:"bad"},{TARGET_SHA:"bad"},{GITHUB_EVENT_NAME:"push"},{GITHUB_REF:"refs/heads/feature"},{GITHUB_REPOSITORY:"other/repo"},{CLOUDFLARE_API_TOKEN:""},{CLOUDFLARE_ACCOUNT_ID:"x"}]){
+  const s=dailyStub();await assert.rejects(()=>readDailyMetadata(s.fetchFn,{...dailyEnv(),...change},config()));assert.equal(s.requests.length,0);
+ }
+ const s=dailyStub();const bad=JSON.parse(config());bad.env.uat.name="wrong";
+ await assert.rejects(()=>readDailyMetadata(s.fetchFn,dailyEnv(),JSON.stringify(bad)));assert.equal(s.requests.length,0);
+ for(const options of [{wrongMain:true},{wrongIdentity:true}]){const t=dailyStub(options);await assert.rejects(()=>readDailyMetadata(t.fetchFn,dailyEnv(),config()));assert(t.requests.every(x=>x.method==="GET"));}
+});
+test("O-R fail closed on changed/truncated/extra/private/write metadata and unknown schema",async()=>{
+ const mods=[
+  (d,k,p)=>{if(k==="schema"&&p===1)d.result[0].results[0].sql+=" ";},
+  (d,k)=>{if(k==="schema")d.result.push(d.result[0]);},
+  (d,k)=>{if(k==="schema")d.result[0].results=Array(100).fill(d.result[0].results[0]);},
+  (d,k)=>{if(k==="schema")d.result[0].results[0].secret_cookie="NO_VALUE_MAY_ESCAPE";},
+  (d,k)=>{if(k==="schema")d.result[0].meta.changed_db=true;},
+  (d,k)=>{if(k==="schema")d.result[0].meta.changes=1;},
+  (d,k)=>{if(k==="schema")delete d.result[0].meta;},
+  (d,k)=>{if(k.startsWith("indexes:")&&d.result[0].results.length)d.result[0].results[0].name="private_unregistered_index";}
+ ];
+ for(const modify of mods){const s=dailyStub({modify});await assert.rejects(()=>readDailyMetadata(s.fetchFn,dailyEnv(),config()));}
+ const unknown=dailyStub({prefix:6,modify:(d,k)=>{if(k==="schema")d.result[0].results=[];}});
+ const u=await readDailyMetadata(unknown.fetchFn,dailyEnv(),config());assert.equal(u.status,"UNKNOWN");assert.deepEqual(u.pending,[]);
+ const mixed=dailyStub({prefix:9,modify:(d,k)=>{if(k==="ledger")d.result[0].results.pop();}});
+ const m=await readDailyMetadata(mixed.fetchFn,dailyEnv(),config());assert.equal(m.status,"BLOCKED");assert.deepEqual(m.pending,[]);
+});
+test("O-R daily manual workflow guards are before credentials; no mutation or new trigger",()=>{
+ const w=readFileSync(".github/workflows/life-log-d1-schema-readonly-manual.yml","utf8");
+ const gate=w.indexOf("assertDailyContext(process.env)"),secret=w.indexOf("secrets.CLOUDFLARE_API_TOKEN");
+ assert(gate>0&&secret>gate);assert.match(w,/options: \[eclear, daily\]/);
+ assert.match(w,/READ LIFELOG DAILY D1 METADATA ONLY/);assert.match(w,/--remote-daily/);
+ assert.match(w,/D1_READ_ONLY_VERIFIED/);assert.doesNotMatch(w,/(?:wrangler\s+d1|wrangler deploy|migrations apply|workflow_run:)/i);
+ assertDailyContext(dailyEnv());
+});
