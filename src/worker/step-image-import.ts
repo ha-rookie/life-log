@@ -1,4 +1,5 @@
-import {isSafeLocalImport,type ImportDb,type Statement} from "./import";
+import {type ImportDb,type Statement} from "./import";
+import {featurePost,type FeatureConfig} from "./step-drink-capabilities";
 import {jstDay,parseDay} from "../shared/weight-trend";
 import {isFitSource} from "./steps-trend";
 
@@ -15,7 +16,7 @@ type Existing={kind:"activity"|"lifestyle";id:string;source:string;rowKey:string
 type Day={row:Row;existing:Existing[];decision:"inserted"|"skipped"|"conflict";ref:Existing|null};
 type Receipt={operation_id:string;request_digest:string;confirmed_at:string;expected_rows:number;inserted:number;skipped:number};
 type Audit={local_day:string;steps:number;decision:"inserted"|"skipped";reason:string;reference_kind:string;reference_id:string;reference_source:string};
-type Config={enabled?:string;reviewKey?:string};
+type Config=FeatureConfig;
 const obj=(v:unknown):v is Record<string,unknown>=>v!==null&&typeof v==="object"&&!Array.isArray(v);
 const exact=(v:unknown,keys:string[]):v is Record<string,unknown>=>obj(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.prototype.hasOwnProperty.call(v,k));
 function normalize(v:unknown):Row[]{
@@ -124,11 +125,11 @@ async function commit(db:ImportDb,owner:string,session:string,op:string,digest:s
   await db.batch(ops);
 }
 export async function handleStepImage(req:Request,db:ImportDb,owner:string,config:Config={}):Promise<Response>{
-  const url=new URL(req.url),path=url.pathname,rawKey=config.reviewKey;
-  if(owner!=="owner"||!isSafeLocalImport(req,config.enabled)||url.search||
+  const url=new URL(req.url),path=url.pathname,rawKey=config.reviewKey??"";
+  const readOnly=path==="/api/steps-image/receipt";
+  if(owner!=="owner"||!["/api/steps-image/preview","/api/steps-image/confirm","/api/steps-image/receipt"].includes(path)||!featurePost(req,config,readOnly)||
      req.headers.get("Sec-Fetch-Site")!=="same-origin"||req.headers.get("X-Life-Log-Intent")!==VERSION||
-     req.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase()!=="application/json"||
-     typeof rawKey!=="string"||enc.encode(rawKey).length<32)return fail("STEP_IMAGE_DISABLED",403);
+     req.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase()!=="application/json")return fail("STEP_IMAGE_DISABLED",403);
   try{
     const session=await sessionHash(req);
     if(!session||!await active(db,owner,session))return fail("PASSKEY_REQUIRED",403);

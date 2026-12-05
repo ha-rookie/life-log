@@ -1,4 +1,5 @@
-import {isSafeLocalImport,type ImportDb,type Statement} from "./import";
+import {type ImportDb,type Statement} from "./import";
+import {featurePost,type FeatureConfig} from "./step-drink-capabilities";
 import {loadAmendmentState,eventQuery} from "./drink-day-amend";
 import {jstDay,parseDay} from "../shared/weight-trend";
 import {isDrinkKind,type DrinkKind} from "../shared/drink-measures";
@@ -12,7 +13,7 @@ export const exact=(v:unknown,keys:string[]):v is Record<string,unknown>=>!!v&&t
 type Item={kind:DrinkKind;cups:number|null;volumeMl:number|null;abvPct:number|null};
 type Candidate={version:1;day:string;state:"drank"|"none"|"non_alcohol_only";additional:true;rows:Item[]};
 type Snapshot={timed:string;daily:string;batches:string;items:string};
-type Config={enabled?:string;reviewKey?:string};
+type Config=FeatureConfig;
 export const SESSION="EXISTS(SELECT 1 FROM owner_sessions s JOIN owner_passkey_sessions p ON p.token_hash=s.token_hash WHERE s.owner_id=? AND s.token_hash=? AND s.expires_at>unixepoch())";
 export function normalize(v:unknown):Candidate{
  if(!exact(v,["version","day","state","additional","rows"])||v.version!==1||typeof v.day!=="string"||v.day.startsWith("0000")||parseDay(v.day)===null||v.day>=jstDay(Date.now())||v.additional!==true||!["drank","none","non_alcohol_only"].includes(String(v.state))||!Array.isArray(v.rows)||v.rows.length>CAP)throw Error("CANDIDATE");
@@ -63,8 +64,9 @@ async function receipt(db:ImportDb,o:string,op:string,expected?:string){
 }
 export function assertion(db:ImportDb,o:string,op:string,n:number,condition:string,values:unknown[]){return db.prepare("INSERT INTO drink_day_asserts VALUES(?,?,?,CASE WHEN "+condition+" THEN 1 ELSE 0 END)").bind(o,op,n,...values);}
 export async function handleDrinkDayBatch(req:Request,db:ImportDb,o:string,config:Config={}):Promise<Response>{
- const url=new URL(req.url),key=config.reviewKey;
- if(o!=="owner"||!isSafeLocalImport(req,config.enabled)||url.search||req.headers.get("Sec-Fetch-Site")!=="same-origin"||req.headers.get("X-Life-Log-Intent")!==VERSION||req.headers.get("Content-Type")?.split(";")[0].trim()!=="application/json"||!key||enc.encode(key).length<32)return fail("DISABLED",403);
+ const url=new URL(req.url),key=config.reviewKey??"";
+ const readOnly=url.pathname==="/api/drink-day/receipt";
+ if(o!=="owner"||!["/api/drink-day/preview","/api/drink-day/confirm","/api/drink-day/receipt"].includes(url.pathname)||!featurePost(req,config,readOnly)||req.headers.get("Sec-Fetch-Site")!=="same-origin"||req.headers.get("X-Life-Log-Intent")!==VERSION||req.headers.get("Content-Type")?.split(";")[0].trim()!=="application/json")return fail("DISABLED",403);
  try{
   const s=await session(req);if(!s||!await active(db,o,s))return fail("PASSKEY_REQUIRED",403);
   let v:unknown;try{v=await read(req);}catch{return fail("PAYLOAD");}

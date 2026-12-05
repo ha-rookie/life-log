@@ -1,4 +1,5 @@
-import {isSafeLocalImport,type ImportDb,type Statement} from "./import";
+import {type ImportDb,type Statement} from "./import";
+import {featurePost,type FeatureConfig} from "./step-drink-capabilities";
 import {digest,uuid,exact,SESSION,active,normalize,read,session,snapshotSql,validateSnapshot,queries,args,mac,assertion} from "./drink-day-batch";
 import {dateBatchSql,decodeDateBatches} from "./drink-day-read";
 import {parseDay,jstDay} from "../shared/weight-trend";
@@ -52,9 +53,10 @@ function receiptValue(e:Event){return {status:"confirmed",operationId:e.operatio
 async function receipt(db:ImportDb,o:string,op:string,d?:string){
  const e=await db.prepare("SELECT * FROM drink_day_amendments WHERE owner_id=? AND operation_id=?").bind(o,op).first<Event>();if(!e)return null;if(d&&e.request_digest!==d)return fail("OPERATION_CONFLICT",409);await validateEvent(e);return json(receiptValue(e));
 }
-export async function handleDrinkDayAmend(req:Request,db:ImportDb,o:string,config:{enabled?:string;reviewKey?:string}):Promise<Response>{
- const u=new URL(req.url),key=config.reviewKey;
- if(o!=="owner"||!isSafeLocalImport(req,config.enabled)||u.search||req.headers.get("Sec-Fetch-Site")!=="same-origin"||req.headers.get("X-Life-Log-Intent")!==VERSION||req.headers.get("Content-Type")?.split(";")[0].trim()!=="application/json"||!key||new TextEncoder().encode(key).length<32)return fail("DISABLED",403);
+export async function handleDrinkDayAmend(req:Request,db:ImportDb,o:string,config:FeatureConfig):Promise<Response>{
+ const u=new URL(req.url),key=config.reviewKey??"";
+ const readOnly=["/api/drink-day-amend/receipt","/api/drink-day-amend/inspect"].includes(u.pathname);
+ if(o!=="owner"||!["/api/drink-day-amend/preview","/api/drink-day-amend/confirm","/api/drink-day-amend/receipt","/api/drink-day-amend/inspect"].includes(u.pathname)||!featurePost(req,config,readOnly)||req.headers.get("Sec-Fetch-Site")!=="same-origin"||req.headers.get("X-Life-Log-Intent")!==VERSION||req.headers.get("Content-Type")?.split(";")[0].trim()!=="application/json")return fail("DISABLED",403);
  try{const s=await session(req);if(!s||!await active(db,o,s))return fail("PASSKEY_REQUIRED",403);
  let v:unknown;try{v=await read(req);}catch{return fail("PAYLOAD");}
  const action=u.pathname.slice("/api/drink-day-amend/".length);

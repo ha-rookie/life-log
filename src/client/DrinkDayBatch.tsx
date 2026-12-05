@@ -7,9 +7,7 @@ type Evidence={revision:number;timedCups:number;dailyCounts:{presence:number;cup
 type Review={status:"preview";operationId:string;reviewToken:string;day:string;evidence:Evidence;rows:Item[]};
 type Receipt={status:"confirmed";operationId:string;day:string;revision:number;state:Candidate["state"];recordedAt:string;rows:Item[]};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const local=()=>["localhost","127.0.0.1","[::1]"].includes(window.location.hostname);
 async function call(path:string,payload:unknown,signal:AbortSignal){
- if(!local())throw Error("LOCAL");
  const r=await fetch("/api/drink-day/"+path,{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","X-Life-Log-Intent":"drink-day-v1"},body:JSON.stringify(payload),signal});
  if(!r.ok)throw Error("HTTP_"+r.status);return r.json();
 }
@@ -28,11 +26,12 @@ function receiptValid(v:unknown,op:string,day:string,c?:Candidate):v is Receipt{
  const x=v as Receipt;
  return !!x&&x.status==="confirmed"&&uuid.test(op)&&x.operationId===op&&x.day===day&&Number.isSafeInteger(x.revision)&&x.revision>0&&Number.isFinite(Date.parse(x.recordedAt))&&["none","drank","non_alcohol_only"].includes(x.state)&&Array.isArray(x.rows)&&x.rows.length<=10&&new Set(x.rows.map(r=>r.kind)).size===x.rows.length&&x.rows.every(r=>kinds.includes(r.kind)&&(r.cups===null||Number.isSafeInteger(r.cups)&&r.cups>=1&&r.cups<=50))&&(!c||(x.state===c.state&&JSON.stringify(x.rows)===JSON.stringify(c.rows)));
 }
-export function DrinkDayBatch({day,onSaved,guard}:{day:string;onSaved:()=>void;guard?:{current:{dirty:boolean;blocked:boolean}}}){
+export function DrinkDayBatch({day,onSaved,guard,writeEnabled=true,remoteReady=false}:{day:string;onSaved:()=>void;guard?:{current:{dirty:boolean;blocked:boolean}};writeEnabled?:boolean;remoteReady?:boolean}){
  const [counts,setCounts]=useState<Partial<Record<DrinkKind,string>>>({}),[none,setNone]=useState(false),[ack,setAck]=useState(false),[final,setFinal]=useState(false);
  const [review,setReview]=useState<Review|null>(null),[candidate,setCandidate]=useState<Candidate|null>(null),[receipt,setReceipt]=useState<Receipt|null>(null),[op,setOp]=useState(""),[busy,setBusy]=useState(false),[unknown,setUnknown]=useState(false),[message,setMessage]=useState("");
  const active=useRef<AbortController|null>(null),uncertain=useRef(false),epoch=useRef(0);
- const locked=busy||unknown||receipt!==null||day>=jstCalendarDay();
+ const locked=!writeEnabled||busy||unknown||receipt!==null||day>=jstCalendarDay();
+ useEffect(()=>{if(!writeEnabled){setReview(null);setCandidate(null);setFinal(false);}},[writeEnabled]);
  useEffect(()=>{if(guard)guard.current={dirty:!receipt&&(none||Object.values(counts).some(v=>v!=="0")),blocked:busy||unknown};},[guard,busy,unknown,none,counts,receipt]);
  useEffect(()=>{return()=>{epoch.current++;active.current?.abort();if(guard)guard.current={dirty:false,blocked:false};};},[guard]);
  function invalidate(){setReview(null);setCandidate(null);setFinal(false);setMessage("");if(!uncertain.current)setOp("");}
@@ -44,14 +43,14 @@ export function DrinkDayBatch({day,onSaved,guard}:{day:string;onSaved:()=>void;g
  async function confirm(){if(!review||!candidate||review.evidence.conflict||!final||locked)return;const c=candidate,r=review;uncertain.current=true;setUnknown(true);
  await run(async(signal,e)=>{try{const v=await call("confirm",{candidate:c,operationId:r.operationId,reviewToken:r.reviewToken,confirmed:true},signal);if(epoch.current!==e)return;if(!receiptValid(v,r.operationId,day,c))throw Error("RECEIPT");uncertain.current=false;setUnknown(false);setReceipt(v);setReview(null);setCandidate(null);onSaved();}catch{if(epoch.current===e){setReview(null);setCandidate(null);setFinal(false);setMessage("結果未確認です。再送せず操作IDで照会してください。");}}});}
  async function lookup(){if(!uuid.test(op)||busy)return;await run(async(signal,e)=>{try{const v=await call("receipt",{operationId:op},signal);if(epoch.current!==e)return;if(!receiptValid(v,op,day))throw Error("RECEIPT");uncertain.current=false;setUnknown(false);setReview(null);setReceipt(v);onSaved();}catch{if(epoch.current===e)setMessage("確定結果は未確認です。自動再送しません。");}});}
- return <section className="panel" aria-labelledby="drink-day-title"><h2 id="drink-day-title">日別飲酒まとめ入力（ローカル限定）</h2>
+ return <section className="panel" aria-labelledby="drink-day-title"><h2 id="drink-day-title">日別飲酒まとめ入力{remoteReady?(writeEnabled?"":"（登録停止・照会可）"):"（ローカル限定）"}</h2>
  <p>{day} ／ 実際の時刻が不明な追加記録。既存履歴は変更しません。</p>
- <p className="hint">試験機能：日別集計・分析への反映は別工程です。過去日のみ登録可能です。</p>
+ <p className="hint">過去日のみ登録可能です。確定結果が不明な場合は操作IDで照会してください。</p>
  <label><input type="checkbox" checked={none} disabled={locked||Object.values(counts).some(v=>v!=="0")} onChange={e=>{setNone(e.target.checked);setAck(false);invalidate();}}/>この日は飲酒なし（明示）</label>
  {kinds.map(kind=><div key={kind} className="calendar-nav"><strong>{drinkNames[kind]}</strong><button type="button" aria-label={drinkNames[kind]+"を減らす"} disabled={locked||none||!Number(counts[kind])} onClick={()=>edit(kind,String(Math.max(0,Number(counts[kind])-1)))}>−</button><input aria-label={drinkNames[kind]+"の追加杯数"} inputMode="numeric" value={counts[kind]==="?"?"":counts[kind]??"0"} disabled={locked||none||counts[kind]==="?"} onChange={e=>edit(kind,e.target.value)} style={{width:52}}/><button type="button" aria-label={drinkNames[kind]+"を増やす"} disabled={locked||none||counts[kind]==="?"||Number(counts[kind])>=50} onClick={()=>edit(kind,String(Number(counts[kind]||0)+1))}>＋</button><label><input type="checkbox" checked={counts[kind]==="?"} disabled={locked||none} onChange={e=>edit(kind,e.target.checked?"?":"0")}/>杯数不明</label></div>)}
  <label><input type="checkbox" disabled={locked} checked={ack} onChange={e=>{setAck(e.target.checked);invalidate();}}/>既存記録に含まれない追加分、または明示的な非飲酒です</label>
  <button type="button" disabled={locked||!ack} onClick={()=>void preview()}>既存飲酒履歴と照合</button>
- {review&&<><p>時刻付き：{review.evidence.timedCups}杯 ／ 日付のみ追加済み：既知{review.evidence.additionalKnownCups}杯{review.evidence.additionalUnknown?"・不明あり":""}</p><ul>{review.evidence.dailyCounts.map((x,i)=><li key={i}>{x.source}：{x.presence===0?"飲酒なし":x.cups===null?"杯数不明":x.cups+"杯"}</li>)}</ul>
+ {writeEnabled&&review&&<><p>時刻付き：{review.evidence.timedCups}杯 ／ 日付のみ追加済み：既知{review.evidence.additionalKnownCups}杯{review.evidence.additionalUnknown?"・不明あり":""}</p><ul>{review.evidence.dailyCounts.map((x,i)=><li key={i}>{x.source}：{x.presence===0?"飲酒なし":x.cups===null?"杯数不明":x.cups+"杯"}</li>)}</ul>
  <p>追加候補：{review.rows.map(x=>drinkNames[x.kind]+" "+(x.cups===null?"不明":x.cups+"杯")).join("、")||"飲酒なし"}</p>
  {review.evidence.conflict?<p role="alert">既存履歴との重複・矛盾があるため登録できません。</p>:<><label><input type="checkbox" checked={final} disabled={locked} onChange={e=>setFinal(e.target.checked)}/>照合結果を確認しました</label><button type="button" disabled={locked||!final} onClick={()=>void confirm()}>まとめて確定する</button></>}</>}
  <label>操作ID<input value={op} disabled={busy||unknown||!!review} onChange={e=>{setOp(e.target.value);setReceipt(null);}} autoComplete="off"/></label><button type="button" disabled={busy||!!review||!uuid.test(op)} onClick={()=>void lookup()}>まとめ入力の結果を照会</button>

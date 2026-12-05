@@ -80,6 +80,20 @@ export function App() {
   const [importStatus, setImportStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshEpoch, setRefreshEpoch] = useState(0);
+  const [caps,setCaps]=useState({stepRead:false,stepWrite:false,drinkRead:false,drinkWrite:false});
+  useEffect(()=>{
+    let active=true,epoch=0;const controller=new AbortController();
+    const load=async()=>{const n=++epoch;try{
+      const res=await fetch("/api/step-drink-capabilities",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+      if(!res.ok)throw Error("CAPABILITIES");
+      const v=await res.json();
+      if(v.version!==1||!["stepRead","stepWrite","drinkRead","drinkWrite"].every(k=>typeof v[k]==="boolean")||(v.stepWrite&&!v.stepRead)||(v.drinkWrite&&!v.drinkRead))throw Error("CAPABILITIES");
+      if(active&&n===epoch)setCaps({stepRead:v.stepRead,stepWrite:v.stepWrite,drinkRead:v.drinkRead,drinkWrite:v.drinkWrite});
+    }catch{if(active&&n===epoch)setCaps({stepRead:false,stepWrite:false,drinkRead:false,drinkWrite:false});}};
+    if(state.kind==="ok"){void load();window.addEventListener("focus",load);}
+    else setCaps({stepRead:false,stepWrite:false,drinkRead:false,drinkWrite:false});
+    return()=>{active=false;controller.abort();window.removeEventListener("focus",load);};
+  },[state.kind,refreshEpoch]);
   const selectionEpoch = useRef(0);
   const fileInputRef = useRef<HTMLInputElement|null>(null);
   const completedParts = useRef(new Map<number,{inserted:number;updated:number;skipped:number;conflicted:number;
@@ -358,8 +372,8 @@ export function App() {
         </>}
         {page==="record"&&<>
           {state.kind==="ok"&&<RecordCalendar selected={recordDay} onSelect={selectRecordDay} refreshEpoch={refreshEpoch}/>}
-          {state.kind==="ok"&&["localhost","127.0.0.1","[::1]"].includes(window.location.hostname)&&<DrinkDayBatch key={"batch:"+recordDay} day={recordDay} guard={batchGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
-          {state.kind==="ok"&&["localhost","127.0.0.1","[::1]"].includes(window.location.hostname)&&<DrinkDayAmend key={"amend:"+recordDay} day={recordDay} refreshEpoch={refreshEpoch} guard={amendGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
+          {state.kind==="ok"&&caps.drinkRead&&<DrinkDayBatch writeEnabled={caps.drinkWrite} remoteReady={true} key={"batch:"+recordDay} day={recordDay} guard={batchGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
+          {state.kind==="ok"&&caps.drinkRead&&<DrinkDayAmend writeEnabled={caps.drinkWrite} remoteReady={true} key={"amend:"+recordDay} day={recordDay} refreshEpoch={refreshEpoch} guard={amendGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
           <ManualEntry key={"manual:"+recordDay} selectedDay={recordDay} guard={manualGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>
           <MvpFeatures key={"mvp:"+recordDay} selectedDay={recordDay} guard={mvpGuard} refreshEpoch={refreshEpoch} mode="record" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
         </>}
@@ -449,7 +463,7 @@ export function App() {
         {importStatus && <p role="status">{importStatus}</p>}
       </section>
 
-          {state.kind==="ok"&&<StepImageRegistration registrationEnabled={shareLocal()} onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
+          {state.kind==="ok"&&<StepImageRegistration registrationEnabled={caps.stepWrite} receiptEnabled={caps.stepRead} remoteReady={true} onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
           <details className="advanced-group">
             <summary>CSVを書き出す</summary>
             <MvpFeatures mode="data" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
