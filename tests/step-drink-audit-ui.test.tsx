@@ -21,6 +21,21 @@ describe("daily-first audit UI",()=>{
   await expect(collectAudit("drink","2025-01-01","2025-02-01",makeGet(),new AbortController().signal)).rejects.toThrow("30日");
   const c=new AbortController();c.abort();await expect(collectAudit("drink","2025-01-01","2025-01-30",makeGet(),c.signal)).rejects.toThrow("中断");
  });
+ it("rejects inserted/deleted operations during re-enumeration and revoked page access",async()=>{
+  for(const mutation of ["insert","delete","revoke"]){
+   let scans=0;const base=makeGet();
+   const get=async(path:string)=>{
+    const u=new URL(path,"https://fixture.invalid");
+    if(u.pathname.endsWith("/index")){
+     if(!u.searchParams.has("afterId"))scans++;
+     if(mutation==="revoke"&&u.searchParams.has("afterId"))throw Error("HTTP 403");
+     if(scans===2&&u.searchParams.has("afterId"))return {schemaVersion:1,kind:"drink",items:mutation==="insert"?[items[20],{day:"2025-01-01",operationId:id(22)}]:[],next:null};
+    }
+    return base(path);
+   };
+   await expect(collectAudit("drink","2025-01-01","2025-01-30",get,new AbortController().signal)).rejects.toThrow(mutation==="revoke"?"403":"変化");
+  }
+ });
  it("shows audit and explicit deferred analysis without hiding plan editing",()=>{
   expect(renderToStaticMarkup(createElement(StepDrinkAudit,{step:true,drink:true}))).toContain("監査原本JSONを取得");
   const html=renderToStaticMarkup(createElement(MvpFeatures,{onSaved:()=>{},mode:"analysis",analyticsAvailable:false}));

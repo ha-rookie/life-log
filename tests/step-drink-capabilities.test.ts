@@ -180,6 +180,38 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
    expect((await req(url+"&owner=other",undefined,daily)).status).toBe(400);
    expect((await req(url+"&kind="+kind,undefined,daily)).status).toBe(400);
   }
+  // Exact stored field equality, including raw before/after JSON and digests.
+  const withoutOwner=(x:Record<string,unknown>)=>Object.fromEntries(Object.entries(x).filter(([k])=>!["owner_id","operation_id"].includes(k)));
+  const stepUrl=audit+"operation?kind=step&operationId="+a.p.operationId;
+  const drinkUrl=audit+"operation?kind=drink&operationId="+b.p.operationId;
+  const stepRaw=await json(await req(stepUrl,undefined,daily)),drinkRaw=await json(await req(drinkUrl,undefined,daily));
+  const head=async(table:string,op:string)=>{const x=await db.prepare("SELECT * FROM "+table+" WHERE owner_id=? AND operation_id=?").bind("owner",op).first<Record<string,unknown>>();return {...withoutOwner(x!),operation_id:op};};
+  expect(stepRaw.header).toEqual(await head("step_image_receipts",a.p.operationId));
+  expect(drinkRaw.header).toEqual(await head("drink_day_batches",b.p.operationId));
+  for(const [table,op,order,actual] of [["step_image_receipt_rows",a.p.operationId,"local_day",stepRaw.rows],["drink_day_batch_rows",b.p.operationId,"kind",drinkRaw.rows]] as const){
+   const rows=(await db.prepare("SELECT * FROM "+table+" WHERE owner_id=? AND operation_id=? ORDER BY "+order).bind("owner",op).all<Record<string,unknown>>()).results;
+   expect(actual).toEqual(rows.map(withoutOwner));
+  }
+  const storedEvents=(await db.prepare("SELECT * FROM drink_day_amendments WHERE owner_id=? AND target_id=? ORDER BY revision").bind("owner",b.p.operationId).all<Record<string,unknown>>()).results;
+  expect(drinkRaw.events).toEqual(storedEvents.map(x=>({...withoutOwner(x),operation_id:x.operation_id})));
+  for(const [url,table,op,field] of [[stepUrl,"step_image_receipts",a.p.operationId,"request_digest"],[drinkUrl,"drink_day_amendments",c.p.operationId,"receipt_digest"]] as const){
+   const saved=await db.prepare("SELECT "+field+" value FROM "+table+" WHERE owner_id=? AND operation_id=?").bind("owner",op).first<{value:string}>();
+   await db.prepare("UPDATE "+table+" SET "+field+"=? WHERE owner_id=? AND operation_id=?").bind("0".repeat(64),"owner",op).run();
+   expect((await req(url,undefined,daily)).status).toBe(503);
+   await db.prepare("UPDATE "+table+" SET "+field+"=? WHERE owner_id=? AND operation_id=?").bind(saved!.value,"owner",op).run();
+  }
+  expect((await req(stepUrl,undefined,daily,{},"https://wrong.invalid")).status).toBe(403);
+  expect((await req("/api/mvp/metrics",undefined,{...daily,DRINK_DAY_REMOTE_ANALYTICS_ENABLED:"TRUE"})).status).toBe(503);
+  const otherOp="d3720000-0000-4000-8000-000000009999";
+  await db.prepare("INSERT INTO step_image_receipts SELECT ?,?,contract_version,request_digest,review_digest,confirmed_at,expected_rows,inserted,skipped FROM step_image_receipts WHERE owner_id=? AND operation_id=?").bind("other",otherOp,"owner",a.p.operationId).run();
+  expect((await req(audit+"operation?kind=step&operationId="+otherOp,undefined,daily)).status).toBe(404);
+  await db.prepare("DELETE FROM step_image_receipts WHERE owner_id=? AND operation_id=?").bind("other",otherOp).run();
+  const rawHash=await digest(raw);
+  const oldSession=await db.prepare("SELECT * FROM owner_passkey_sessions WHERE session_hash=?").bind(rawHash).first();
+  expect(oldSession).not.toBeNull();
+  await db.prepare("DELETE FROM owner_passkey_sessions WHERE session_hash=?").bind(rawHash).run();
+  expect((await req(stepUrl,undefined,daily)).status).toBe(403);
+  await db.prepare("INSERT INTO owner_passkey_sessions VALUES(?)").bind(rawHash).run();
   const stepIndex=await json(await req(audit+"index?kind=step&from="+step.rows[0].date+"&to="+step.rows[0].date,undefined,daily));
   expect(stepIndex.items).toEqual([{day:step.rows[0].date,operationId:a.p.operationId}]);
   expect(stepIndex.next).toBeNull();
@@ -292,6 +324,12 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
   expect(new Set([...first.items,...second.items].map((x:{operationId:string})=>x.operationId)).size).toBe(30);
   const auditOp="/api/step-drink-audit/operation?kind=drink&operationId="+first.items[0].operationId;
   const auditData=await json(await req(auditOp,undefined,daily2));expect(auditData.events).toHaveLength(3);expect(auditData.rows.some((x:{cups:number|null})=>x.cups===null)).toBe(true);
+  expect((await req(indexPath+"&afterDay="+first.next.day,undefined,daily2)).status).toBe(400);
+  expect((await req(indexPath+"&afterDay="+first.next.day+"&afterId=bad",undefined,daily2)).status).toBe(400);
+  const rawHash2=await digest(raw);
+  await db.prepare("DELETE FROM owner_passkey_sessions WHERE session_hash=?").bind(rawHash2).run();
+  expect((await req(indexPath+"&afterDay="+first.next.day+"&afterId="+first.next.operationId,undefined,daily2)).status).toBe(403);
+  await db.prepare("INSERT INTO owner_passkey_sessions VALUES(?)").bind(rawHash2).run();
   const auditTarget=first.items[0].operationId;
   const auditHash=await db.prepare("SELECT request_digest FROM drink_day_batches WHERE owner_id=? AND operation_id=?").bind("owner",auditTarget).first<{request_digest:string}>();
   await db.prepare("UPDATE drink_day_batches SET request_digest=? WHERE owner_id=? AND operation_id=?").bind("0".repeat(64),"owner",auditTarget).run();
