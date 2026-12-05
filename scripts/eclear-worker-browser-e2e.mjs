@@ -95,7 +95,12 @@ async function workerProfiler(){
 function sampleProfile(profile){
  assert(Array.isArray(profile?.nodes)&&Array.isArray(profile.samples)&&Array.isArray(profile.timeDeltas)&&profile.samples.length===profile.timeDeltas.length&&profile.samples.length>0,"invalid Workerd CPU sample");
  const names=new Map(profile.nodes.map(n=>[n.id,n.callFrame?.functionName??""]));let activeUs=0,activeSamples=0;
- for(let i=0;i<profile.samples.length;i++){const id=profile.samples[i],us=profile.timeDeltas[i];assert(names.has(id)&&Number.isFinite(us)&&us>=0,"invalid Workerd CPU delta");if(!/^\((idle|root|program)\)$/.test(names.get(id))){activeUs+=us;activeSamples++;}}
+ for(let i=0;i<profile.samples.length;i++){
+  const id=profile.samples[i],us=profile.timeDeltas[i];
+  assert(names.has(id),"invalid Workerd CPU sample node");
+  assert(Number.isFinite(us)&&us>=0,"invalid Workerd CPU delta");
+  if(!/^\((idle|root|program)\)$/.test(names.get(id))){activeUs+=us;activeSamples++;}
+ }
  return {activeMs:activeSamples?activeUs/1000:null,activeSamples,totalSamples:profile.samples.length};
 }
 async function profileRoutes(routes,invoke){
@@ -105,22 +110,34 @@ async function profileRoutes(routes,invoke){
   const output=[];
   for(const route of routes){
    const requestsPerProfile=route.requestsPerProfile??15;
-   const cpu=[],wall=[],counts=[];
-   for(let pass=0;pass<3;pass++){
+   const cpu=[],wall=[],counts=[],invalidProfiles=[];
+   const maxAttempts=route.prepare?3:5; // fresh writes never retried for profiler faults
+   for(let pass=0;pass<maxAttempts&& (route.prepare||cpu.length<3);pass++){
     const prepared=route.prepare?await route.prepare(pass,requestsPerProfile):null;
     await inspector.send("Profiler.start");const start=performance.now();
     try{for(let k=0;k<requestsPerProfile;k++)await invoke(route,prepared?.[k]);}catch(e){await inspector.send("Profiler.stop").catch(()=>{});throw e;}
-    const elapsed=performance.now()-start,p=sampleProfile((await inspector.send("Profiler.stop")).profile);
-    counts.push(p.activeSamples);if(p.activeMs!==null)cpu.push(p.activeMs/requestsPerProfile);wall.push(elapsed/requestsPerProfile);
+    const elapsed=performance.now()-start;
+    const profile=(await inspector.send("Profiler.stop")).profile;
+    wall.push(elapsed/requestsPerProfile);
+    // Only malformed measurement data is isolated; HTTP/receipt/readback failures still throw.
+    try{
+     const p=sampleProfile(profile);
+     counts.push(p.activeSamples);
+     if(p.activeMs===null)throw Error("no active Workerd CPU samples");
+     cpu.push(p.activeMs/requestsPerProfile);
+    }catch(e){
+     invalidProfiles.push({pass:pass+1,reason:String(e?.message??"UNKNOWN").slice(0,120)});
+     console.log("STEP_C2_WORKERD_INVALID_PROFILE",JSON.stringify({name:route.name,...invalidProfiles.at(-1)}));
+    }
    }
    const stats=a=>{const x=[...a].sort((x,y)=>x-y);return x.length?{p50:x[Math.ceil(x.length/2)-1],max:x.at(-1)}:null;};
-   const record={name:route.name,cpuEstimateMs:stats(cpu),wallMs:stats(wall),activeSamples:counts,profiles:3,requestsPerProfile,requestedIntervalUs:inspector.intervalUs,validProfiles:cpu.length,notBillableCpu:true};
+   const record={name:route.name,cpuEstimateMs:stats(cpu),wallMs:stats(wall),activeSamples:counts,profiles:3,attemptedProfiles:wall.length,requestsPerProfile,requestedIntervalUs:inspector.intervalUs,validProfiles:cpu.length,invalidProfiles,notBillableCpu:true};
    output.push(record);console.log("STEP_C2_WORKERD_CPU",JSON.stringify(record));
   }
   console.log("STEP_C2_WORKERD_PROFILE_STATUS",output.length===routes.length&&output.every(x=>x.validProfiles===3)?"complete":"incomplete-sample-coverage");
  }catch(e){
   console.log("STEP_C2_WORKERD_PROFILE_STATUS incomplete",String(e?.message??"UNKNOWN").slice(0,140));
-  if(routes.some(r=>r.prepare))throw e; // fresh write fixtures must not silently be skipped
+  if(routes.some(r=>r.prepare))throw e;
  }finally{inspector?.close();}
 }
 function countRequests(path){
