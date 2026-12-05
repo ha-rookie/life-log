@@ -89,7 +89,7 @@ async function intercept(p){
    if(mode==="dashboard-expired"){code=403;data={error:"AUTH_REQUIRED"};}
    if(mode==="dashboard-unavailable"){code=503;data={error:"SERVICE_UNAVAILABLE"};}
  }
- else if(path==="/api/step-drink-capabilities"){data={version:1,stepRead:true,stepWrite:true,drinkRead:false,drinkWrite:false};}
+ else if(path==="/api/step-drink-capabilities"){data={version:1,stepRead:true,stepWrite:true,drinkRead:false,drinkWrite:false,analyticsAvailable:true,exportMaxDays:366,auditStepRead:true,auditDrinkRead:false};}
  else if(path==="/api/eclear/enrichment/preview"){
   data={status:"preview",reviewToken:"synthetic-token",total:1,newMeasurements:0,enrichMeasurements:1,enrichCells:5,sameCells:2,conflictMeasurements:0,missingCells:0,unchangedMeasurements:0,classifications:[]};
   if(mode==="conflict"){data.conflictMeasurements=1;data.enrichCells=0;data.enrichMeasurements=0;data.classifications=[{line:2,status:"conflict",reason:"existing_value_conflict",enrichFields:[],conflictFields:["bodyFatPct"]}];}

@@ -14,6 +14,7 @@ import {DrinkDayAmend} from "./DrinkDayAmend";
 import {initialRecordDay,type FormGuard} from "./record-calendar";
 import { PasskeySetup } from "./PasskeySetup";
 import { MvpFeatures } from "./MvpFeatures";
+import { StepDrinkAudit } from "./StepDrinkAudit";
 
 type Page = "home" | "record" | "insights" | "data";
 type Overview = {
@@ -80,18 +81,26 @@ export function App() {
   const [importStatus, setImportStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshEpoch, setRefreshEpoch] = useState(0);
-  const [caps,setCaps]=useState({stepRead:false,stepWrite:false,drinkRead:false,drinkWrite:false});
+  const emptyCaps={stepRead:false,stepWrite:false,drinkRead:false,drinkWrite:false,analyticsAvailable:null as boolean|null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30};
+  const [caps,setCaps]=useState(emptyCaps);
   useEffect(()=>{
     let active=true,epoch=0;const controller=new AbortController();
-    const load=async()=>{const n=++epoch;try{
+    const load=async()=>{const n=++epoch;setCaps(prev=>({...prev,analyticsAvailable:null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30}));try{
       const res=await fetch("/api/step-drink-capabilities",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+      if(res.status===403){
+        const legacy=await fetch("/api/step-drink-analytics-availability",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+        if(!legacy.ok)throw Error("CAPABILITIES");const v=await legacy.json();
+        if(v.version!==1||v.analyticsAvailable!==true||v.exportMaxDays!==366)throw Error("CAPABILITIES");
+        if(active&&n===epoch)setCaps({...emptyCaps,analyticsAvailable:true,exportMaxDays:366});return;
+      }
       if(!res.ok)throw Error("CAPABILITIES");
       const v=await res.json();
       if(v.version!==1||!["stepRead","stepWrite","drinkRead","drinkWrite"].every(k=>typeof v[k]==="boolean")||(v.stepWrite&&!v.stepRead)||(v.drinkWrite&&!v.drinkRead))throw Error("CAPABILITIES");
-      if(active&&n===epoch)setCaps({stepRead:v.stepRead,stepWrite:v.stepWrite,drinkRead:v.drinkRead,drinkWrite:v.drinkWrite});
-    }catch{if(active&&n===epoch)setCaps(prev=>({...prev,stepWrite:false,drinkWrite:false}));}};
+      const validPolicy=typeof v.analyticsAvailable==="boolean"&&v.exportMaxDays===(v.analyticsAvailable?366:30)&&typeof v.auditStepRead==="boolean"&&typeof v.auditDrinkRead==="boolean"&&(!v.auditStepRead||v.stepRead)&&(!v.auditDrinkRead||v.drinkRead);
+      if(active&&n===epoch)setCaps({stepRead:v.stepRead,stepWrite:v.stepWrite,drinkRead:v.drinkRead,drinkWrite:v.drinkWrite,analyticsAvailable:validPolicy?v.analyticsAvailable:null,exportMaxDays:validPolicy?v.exportMaxDays:30,auditStepRead:validPolicy&&v.auditStepRead,auditDrinkRead:validPolicy&&v.auditDrinkRead});
+    }catch{if(active&&n===epoch)setCaps(prev=>({...prev,stepWrite:false,drinkWrite:false,analyticsAvailable:null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30}));}};
     if(state.kind==="ok"){void load();window.addEventListener("focus",load);}
-    else setCaps({stepRead:false,stepWrite:false,drinkRead:false,drinkWrite:false});
+    else setCaps(emptyCaps);
     return()=>{active=false;controller.abort();window.removeEventListener("focus",load);};
   },[state.kind,refreshEpoch]);
   const selectionEpoch = useRef(0);
@@ -379,7 +388,7 @@ export function App() {
         </>}
         {page==="insights"&&<>
           <ProgressCharts view="analysis" refreshEpoch={refreshEpoch}/>
-          <MvpFeatures mode="analysis" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
+          <MvpFeatures mode="analysis" analyticsAvailable={caps.analyticsAvailable} onSaved={()=>setRefreshEpoch(n=>n+1)}/>
           <details className="advanced-group">
             <summary>体重グラフの詳細・目標設定</summary>
             <WeightTrendPanel key={refreshEpoch}/>
@@ -466,7 +475,8 @@ export function App() {
           {state.kind==="ok"&&<StepImageRegistration registrationEnabled={caps.stepWrite} receiptEnabled={caps.stepRead} remoteReady={true} onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
           <details className="advanced-group">
             <summary>CSVを書き出す</summary>
-            <MvpFeatures mode="data" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
+            <MvpFeatures mode="data" analyticsAvailable={caps.analyticsAvailable} exportMaxDays={caps.exportMaxDays} onSaved={()=>setRefreshEpoch(n=>n+1)}/>
+            {state.kind==="ok"&&(caps.auditStepRead||caps.auditDrinkRead)&&<StepDrinkAudit step={caps.auditStepRead} drink={caps.auditDrinkRead}/> }
           </details>
           <details className="advanced-group">
             <summary>取込履歴・監査の詳細</summary>

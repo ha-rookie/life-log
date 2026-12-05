@@ -92,7 +92,7 @@ function meteredDb(db:DB,m:Meter):DB{
 type Sample=Meter&{route:string;status:number;wallMs:number;nodeCpuMs:number;caseName:string};
 const samples:Sample[]=[];
 const origin="https://synthetic-uat.invalid",raw="d".repeat(64),legacy="e".repeat(64);
-const flags:Partial<Env>={STEP_DRINK_REMOTE_TARGET:"uat",STEP_DRINK_REMOTE_ORIGIN:origin,STEP_IMAGE_REMOTE_READ_ENABLED:"true",STEP_IMAGE_REMOTE_WRITE_ENABLED:"true",DRINK_DAY_REMOTE_READ_ENABLED:"true",DRINK_DAY_REMOTE_WRITE_ENABLED:"true",STEP_IMAGE_REVIEW_KEY:"synthetic-step-only-000000000000000001",DRINK_DAY_REVIEW_KEY:"synthetic-drink-only-00000000000000001"};
+const flags:Partial<Env>={STEP_DRINK_REMOTE_TARGET:"uat",STEP_DRINK_REMOTE_ORIGIN:origin,STEP_IMAGE_REMOTE_READ_ENABLED:"true",STEP_IMAGE_REMOTE_WRITE_ENABLED:"true",DRINK_DAY_REMOTE_READ_ENABLED:"true",DRINK_DAY_REMOTE_WRITE_ENABLED:"true",DRINK_DAY_REMOTE_ANALYTICS_ENABLED:"true",STEP_IMAGE_REVIEW_KEY:"synthetic-step-only-000000000000000001",DRINK_DAY_REVIEW_KEY:"synthetic-drink-only-00000000000000001"};
 const stopped:Partial<Env>={...flags,STEP_IMAGE_REMOTE_WRITE_ENABLED:"false",DRINK_DAY_REMOTE_WRITE_ENABLED:"false",STEP_IMAGE_REVIEW_KEY:undefined,DRINK_DAY_REVIEW_KEY:undefined};
 const day="2025-01-02",step={version:1,source:"screenshot_transcription",confirmedDate:true,confirmedSource:true,rows:Array.from({length:7},(_,i)=>({date:"2025-01-"+String(i+1).padStart(2,"0"),steps:i===0?0:8765}))};
 const drink={version:1,day,state:"drank",additional:true,rows:kinds.map(kind=>({kind,cups:kind==="highball"?null:2,volumeMl:null,abvPct:null})).sort((a,b)=>a.kind.localeCompare(b.kind))};
@@ -122,12 +122,12 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
  },100000);
  afterAll(async()=>{await proxy?.dispose();},60000);
  it("preserves old schema by default, fails closed if C2 explicitly enabled; then exercises independent gates, write stop and receipts",async()=>{
-  expect(await json(await req(caps,undefined,{}))).toEqual({version:1,stepRead:false,stepWrite:false,drinkRead:false,drinkWrite:false});
+  expect(await json(await req(caps,undefined,{}))).toEqual({version:1,stepRead:false,stepWrite:false,drinkRead:false,drinkWrite:false,analyticsAvailable:true,exportMaxDays:366,auditStepRead:false,auditDrinkRead:false});
   expect((await req(month,undefined,{})).status).toBe(200);
   expect((await req(month)).status).toBe(503);
   expect((await req("/api/steps-image/preview",{candidate:step},{})).status).toBe(403);
   for(const ddl of [stepDDL,batchDDL,amendDDL])await migrate(ddl);
-  expect(await json(await req(caps))).toEqual({version:1,stepRead:true,stepWrite:true,drinkRead:true,drinkWrite:true});
+  expect(await json(await req(caps))).toEqual({version:1,stepRead:true,stepWrite:true,drinkRead:true,drinkWrite:true,analyticsAvailable:true,exportMaxDays:366,auditStepRead:true,auditDrinkRead:true});
   expect(await json(await req(caps,undefined,{...flags,DRINK_DAY_REMOTE_READ_ENABLED:undefined,DRINK_DAY_REMOTE_WRITE_ENABLED:undefined}))).toMatchObject({stepWrite:true,drinkRead:false,drinkWrite:false});
   expect(await json(await req(caps,undefined,{...flags,STEP_IMAGE_REMOTE_READ_ENABLED:undefined,STEP_IMAGE_REMOTE_WRITE_ENABLED:undefined}))).toMatchObject({stepRead:false,stepWrite:false,drinkWrite:true});
   const path="/api/steps-image/preview",body={candidate:step};

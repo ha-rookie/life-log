@@ -64,7 +64,7 @@ async function mutate(path:string,method:"POST"|"PUT"|"PATCH"|"DELETE",value:Rec
     "処理できませんでした（"+(data.error??res.status)+"）");
   return data;
 }
-export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoch=0}:{onSaved:()=>void;refreshEpoch?:number;mode?:"quick"|"record"|"analysis"|"data";selectedDay?:string;guard?:{current:{dirty:boolean;blocked:boolean}}}){
+export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoch=0,analyticsAvailable=true,exportMaxDays=366}:{onSaved:()=>void;analyticsAvailable?:boolean|null;exportMaxDays?:number;refreshEpoch?:number;mode?:"quick"|"record"|"analysis"|"data";selectedDay?:string;guard?:{current:{dirty:boolean;blocked:boolean}}}){
   const [drinks,setDrinks]=useState<Drink[]>([]);
   const [historyTo,setHistoryTo]=useState(()=>selectedDay??jstDay());
   const [historyDrinks,setHistoryDrinks]=useState<Drink[]>([]);
@@ -335,8 +335,9 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
     compareEpoch.current+=1;
     setter(next);setComparison(null);setCompareError("");setCompareBusy(false);
   }
+  useEffect(()=>{if(analyticsAvailable!==true){compareEpoch.current++;evidenceSequence.current++;setComparison(null);setEvidence(null);setCompareError("");setEvidenceError("");setCompareBusy(false);setEvidenceBusy(false);}},[analyticsAvailable]);
   async function compare(){
-    if(compareBusy)return;
+    if(compareBusy||analyticsAvailable!==true)return;
     const epoch=++compareEpoch.current;
     setCompareBusy(true);setCompareError("");setComparison(null);
     try{
@@ -350,6 +351,7 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
     }finally{if(epoch===compareEpoch.current)setCompareBusy(false);}
   }
   async function loadExperimentEvidence(id:string){
+    if(analyticsAvailable!==true)return;
     const sequence=++evidenceSequence.current;
     setEvidenceBusy(true);setEvidenceError("");setEvidence(null);
     try{
@@ -399,7 +401,9 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
     finally{setPlanBusy(false);}
   }
   async function downloadCsv(){
-    if(exportBusy)return;setExportBusy(true);setExportError("");
+    if(exportBusy)return;setExportError("");
+    if(Date.parse(exportTo)-Date.parse(exportFrom)>(exportMaxDays-1)*86400000){setExportError("現在は "+exportMaxDays+" 日以内のCSV出力を利用できます。期間を変更してください。");return;}
+    setExportBusy(true);
     try{
       const q=new URLSearchParams({from:exportFrom,to:exportTo});
       const res=await fetch("/api/mvp/export?"+q,{credentials:"same-origin",cache:"no-store"});
@@ -416,7 +420,8 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
   }
 
   return <>
-    {mode==="analysis"&&<HypothesisDashboard/>}
+    {mode==="analysis"&&analyticsAvailable===true&&<HypothesisDashboard/>}
+    {mode==="analysis"&&analyticsAvailable!==true&&<p role="status">{analyticsAvailable===null?"分析の利用可否を確認中です。":"長期分析は現在利用停止中です。日常入力・履歴・行動計画は利用できます。"}</p>}
     {(mode==="quick"||mode==="record")&&<section className="panel drinks-panel" aria-labelledby="drink-title">
       <h2 id="drink-title">{mode==="quick"?"今日の飲酒":"飲酒を記録・訂正"}</h2>
       <p className="metric" aria-live="polite">{mode==="quick"?"今日":"選択日"}の注文杯数：お酒 {todayAlcohol} 杯 ／ ノンアル {todayNoAlcohol} 杯</p>{dateOnly.some(b=>b.day===drinkDay)&&<p className="hint">上記は時刻付き記録のみです。日付のみの追加記録と重複判定は下の履歴・カレンダーを参照してください。</p>}
@@ -599,7 +604,7 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
         <button type="button" disabled={outingBusy} onClick={()=>void cancelOuting(row)}>取消</button>
       </li>)}</ul>
     </section>}
-    {mode==="analysis"&&<section className="panel" aria-labelledby="compare-title">
+    {mode==="analysis"&&analyticsAvailable===true&&<section className="panel" aria-labelledby="compare-title">
       <h2 id="compare-title">2期間の体重・生活比較</h2>
       <p className="hint">両期間は重ならないよう指定してください。測定数が少ない場合、変化や原因を断定しません。</p>
       <div className="mvp-grid">
@@ -697,11 +702,11 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
                 expectedTargetAction:x.targetAction,expectedStartsOn:x.startsOn,expectedEndsOn:x.endsOn
               });}}>計画・期間を訂正</button>}
         </div>}
-        <button type="button" disabled={evidenceBusy}
+        <button type="button" disabled={evidenceBusy||analyticsAvailable!==true}
           onClick={()=>void loadExperimentEvidence(x.id)}>この実験の前後を比較</button>
         {evidenceBusy&&<p role="status">実測記録を照合中…</p>}
         {evidenceError&&<p role="alert">{evidenceError}</p>}
-        {evidence?.id===x.id&&<section className="mvp-experiment-evidence" aria-label="行動実験の比較根拠">
+        {analyticsAvailable===true&&evidence?.id===x.id&&<section className="mvp-experiment-evidence" aria-label="行動実験の比較根拠">
           <h4>開始前と実行期間の比較</h4>
           <p className="hint">状態：{evidence.status==="not_started"?"開始前":evidence.status==="in_progress"?"実行中（途中経過）":"予定期間終了"} ／ 基準日 {evidence.asOf}</p>
           <p className="hint">{evidence.disclaimer}</p>
@@ -745,6 +750,7 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
     </section>}
     {mode==="data"&&<section className="panel" aria-labelledby="export-title">
       <h2 id="export-title">本人データのCSV再出力</h2>
+      <p className="hint">現在の出力上限：{exportMaxDays}日。長期分析停止中も短期間の出力は利用できます。</p>
       <p className="hint">体重、歩数、飲酒、食事、飲みの場を元の出典とともにCSVへ出力します。欠測は空欄です。</p>
       <div className="mvp-grid">
         <label>開始日<input type="date" value={exportFrom} max={jstDay()}
