@@ -1,4 +1,4 @@
--- Synthetic-only extension. Split on -- next-statement in the test, not semicolons in trigger body.
+-- Synthetic-only extension. Each statement uses a dedicated delimiter line.
 ALTER TABLE life_capital_ledger ADD COLUMN provenance_json TEXT CHECK(provenance_json IS NULL OR (typeof(provenance_json)='text' AND length(CAST(provenance_json AS BLOB))<=131072));
 -- next-statement
 CREATE TRIGGER life_capital_provenance_no_downgrade BEFORE INSERT ON life_capital_ledger
