@@ -380,3 +380,6 @@ GET /api/step-drink-capabilities returns private no-store versioned booleans for
 
 ### APP-029 performance contract A (approved local candidate)
 Decode originals and project independent days in bounded groups of eight; preserve ordering and full canonical hash and chain validation. Index original and event groups by day/target; compare/experiment aggregate timed alcohol and lifestyle by day once. Full CSV audit bytes and unknown/zero semantics unchanged. No new API, no runtime bypass, no change to write/authorization paths. Same captured synthetic snapshot baseline A/B and complete regression. See remote activation design.
+
+### APP-029 D
+Audit index/operation JSON, 30-day/20-operation page bounds, complete immutable fields and digest validation. Analytics deferred 503, UI explicit unavailable, no stale data. Legacy availability endpoint exposes only analytics policy under existing owner auth; new audit still passkey-only. See daily release design.

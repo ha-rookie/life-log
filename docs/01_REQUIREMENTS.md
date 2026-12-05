@@ -119,3 +119,6 @@ REQ-015/016の統合UI・browser consumersは候補版で実装済み（APP-028�
 
 ## #372 — STEP/C2 remote-ready candidate (Human approved local implementation only)
 REQ-016/018: Android HTTPS Owner/passkey may use independently configured STEP/C2 receipt/read and preview/confirm capabilities; disabled by default. C2 read remains on once data exists, including after write stop. No remote settings, migration, deployment, real data or PWA scope under this contract. See ARCH-027 and design/step-drink-remote-activation.md.
+
+### REQ-018/019 daily-first D (approved candidate)
+Mandatory daily entry, correction, calendar, 30-day history, receipts and complete stored audit retrieval; long analysis separately available. No silent fallback, no change to full MVP completion. See daily release design.

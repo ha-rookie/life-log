@@ -155,3 +155,6 @@ Trusted UAT target and canonical HTTPS origin + Owner passkey; STEP and C2 read/
 
 ### ARCH-027 contract A (approved local candidate, not released)
 Preserve per-range single atomic D1 snapshot and all source/event/original verification. Request-local groups and bounded independent digest/day tasks (8 maximum); chain sequential, no persistent projection, no migration. Daily input and long analytics release gates may be separated only with explicit availability design/approval: mandatory daily receipt/history/calendar remain complete, no legacy fallback or silent incomplete figures. See remote activation design.
+
+### ARCH-027 D
+Independent C2 analytics availability, not authorization. Existing owner/passkey and read/write boundaries retained; bounded audit snapshots per operation, no schema/config change. See daily release design.

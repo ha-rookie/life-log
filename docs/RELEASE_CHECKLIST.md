@@ -413,3 +413,6 @@ Known Issue → 手順 → Template → CI の順に、再発する判断コス�
 User Testを実施した場合でも、`User Test Ready` やUser Test完了だけで正式Release完了とはしない。
 
 Production Releaseがない変更では、Production関連項目とRelease Convergenceを `Not Applicable` とし、IssueのValidationとDevelopment Convergenceで完了判定する。
+
+### D daily-first scope
+R1 is partial #31, not full MVP. Exact SHA, independent review, local regression, separate authorized migration/activation and real CPU/cost/Android required. See daily release design. No gate waived.
