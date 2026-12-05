@@ -475,6 +475,19 @@ try{
    routeList.push({name:prefix+"/receipt",path:prefix+"/receipt",data:{operationId:saved.operationId},intent});
    if(!prefix.includes("amend"))routeList.push({name:prefix+"/preview",path:prefix+"/preview",data:{candidate:saved.candidate},intent});
   }
+  // Audit API on actual local Workerd, using existing passkey browser session.
+  const denseAuditEnd=new Date(Date.parse(recent+"T00:00:00Z")-7*86400000).toISOString().slice(0,10);
+  const denseAuditFrom=new Date(Date.parse(denseAuditEnd+"T00:00:00Z")-29*86400000).toISOString().slice(0,10);
+  const auditPath="/api/step-drink-audit/index?kind=drink&from="+denseAuditFrom+"&to="+denseAuditEnd;
+  const auditFirst=await get(auditPath);assert.equal(auditFirst.items.length,20);assert.deepEqual(auditFirst.next,auditFirst.items.at(-1));
+  const auditSecond=await get(auditPath+"&afterDay="+auditFirst.next.day+"&afterId="+auditFirst.next.operationId);assert.equal(auditSecond.items.length,10);assert.equal(auditSecond.next,null);
+  const auditOp=await get("/api/step-drink-audit/operation?kind=drink&operationId="+auditFirst.items[0].operationId);
+  assert.equal(auditOp.rows.length,2);assert.equal(auditOp.events.length,3);assert(auditOp.rows.some(x=>x.cups===null));assert.match(auditOp.header.request_digest,/^[a-f0-9]{64}$/);
+  const stepSaved=syntheticConfirms.get("/api/steps-image/confirm");
+  assert(stepSaved?.operationId);const stepAudit=await get("/api/step-drink-audit/operation?kind=step&operationId="+stepSaved.operationId);
+  assert.equal(stepAudit.rows.length,2);assert.match(stepAudit.header.review_digest,/^[a-f0-9]{64}$/);
+  const badAudit=await js("fetch('/api/step-drink-audit/index?kind=drink&from=2025-01-01&to=2025-02-01').then(r=>r.status)");assert.equal(badAudit,400);
+  console.log("PASS DAILY_AUDIT_E2E: real passkey, 30 operations across two pages, full stored digests and unknown cups");
   const firstBatch=history.dateOnly[0];
   if(firstBatch?.operationId)routeList.push({name:"/api/drink-day-amend/preview",path:"/api/drink-day-amend/preview",data:{candidate:{targetId:firstBatch.operationId,day:c2day,expectedRevision:0,action:"replace",reason:"synthetic profiling only",replacement:{state:firstBatch.state,rows:firstBatch.rows},coverage:null}},intent:"drink-day-amend-v1"});
   routeList.push({name:"/api/drink-day-amend/inspect",path:"/api/drink-day-amend/inspect",data:{day:recent},intent:"drink-day-amend-v1"});
