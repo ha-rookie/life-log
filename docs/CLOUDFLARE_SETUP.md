@@ -177,3 +177,6 @@ Production用Functions/Workers/BindingsをDesign Previewへ混入させない。
 - `SECURITY_BASELINE.md`: Recommended Security Headers / Production実測
 - `PUBLIC_WEB_QUALITY.md`: SEO / Search Console / Public Trust / index判断
 - `RELEASE_CHECKLIST.md`: Production verification / Release完了条件
+
+### O-L local-only
+Offline schema classification and staged approval/evidence validation; no remote invocation, no configuration change. Existing ECLEAR profile remains unchanged. O-R workflow implementation and every remote action require separate explicit authorization.

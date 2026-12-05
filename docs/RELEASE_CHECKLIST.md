@@ -416,3 +416,6 @@ Production Releaseがない変更では、Production関連項目とRelease Conve
 
 ### D daily-first scope
 R1 is partial #31, not full MVP. Exact SHA, independent review, local regression, separate authorized migration/activation and real CPU/cost/Android required. See daily release design. No gate waived.
+
+### O-L gate
+Offline validator is advisory evidence checking, not an execution permit. Missing/expired/replayed approval or backup/drain/receipt/target/version mismatch blocks. Preserve C2 reads after data exists; analytics off during R1. No O-R or Human Merge authorization.

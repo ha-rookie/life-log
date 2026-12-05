@@ -179,3 +179,6 @@ Project側で次を確認してから導入する。
 - major assets
 - app固有の追加smoke
 - Analytics / PWA / API / Sensorの追加確認
+
+### O-L evidence
+Actual Cloudflare version-bound CPU/wall/outcome and quota evidence only; offline synthetic evidence tests are not actual edge observations. >=20 per daily workload, normal/max and cold/warm coverage, p95<=8ms, max<=10ms, no missing/error samples, daily budget and 80% combined account threshold. Android real-device separate.

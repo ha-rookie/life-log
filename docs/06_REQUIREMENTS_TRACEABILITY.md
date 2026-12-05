@@ -245,3 +245,5 @@ Inherited #369 exact 755c33ae880f4dbfa00c11ee335522624c0417ac: 427/427, 50 suite
 | #372 contract A / REQ-018 / ARCH-027 / APP-029 | drink-day-effective/read, mvp-features | same-snapshot reference A/B in step-drink-capabilities.test.ts; dense 30/90/366, source drift/corruption/NULL/0, complete CSV/audit and full CI; actual CPU/Android still separate |
 
 | REQ-018/019 D / ARCH-027 / APP-029 | #372 / #374 | daily availability, audit index/operation, Android audit UI, compatibility and security tests | Candidate D; actual CPU/device separate |
+
+| #372 O-L | scripts/d1-schema-readonly.check.mjs; step-drink-release-preflight.check.mjs | isolated actual migration metadata, ordered state/approval and CPU/cost evidence fixtures | Local only; remote evidence and independent review pending |

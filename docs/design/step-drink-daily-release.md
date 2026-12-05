@@ -36,3 +36,6 @@ Cloudflare official https://developers.cloudflare.com/workers/platform/limits/ (
 
 
 Legacy-only availability endpoint as approved in #372; no current source fingerprint in archive, stored source digest preserved. Operational contract candidate: existing schema inspector covers ECLEAR only; separately authorize exact allowlisted metadata for 0007–0009, fixed target, backup/export and Time Travel checkpoint, migration ordering and integrity/row-count verification, disabled deployment and independent read/write/analytics flags, receipt drain and actual invocation CPU/quotas. Existing deploy workflow cannot activate these flags. No operational code or remote call in D.
+
+## Approved O-L offline operations contract
+See #372 O-L frozen nine paths and explicit approval. Offline schema reference from isolated SQLite actual migrations, exact metadata/ordered prefix, unknown/blocked never authorizes migration. Separate staged evidence/approval validator and CPU/cost evidence validator. No network, subprocess, credentials, live configuration or workflow changes. Evidence authenticity and real approval remain Human responsibility. O-R separate. D residual tests only, #31 Android and actual edge evidence pending.
