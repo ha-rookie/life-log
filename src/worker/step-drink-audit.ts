@@ -1,7 +1,7 @@
 import type {ImportDb,Statement} from "./import";
 import {featureRead,type FeatureConfig} from "./step-drink-capabilities";
 import {parseDay} from "../shared/weight-trend";
-import {uuid} from "./drink-day-batch";
+import {uuid,normalize} from "./drink-day-batch";
 import {verifyStepReceipt} from "./step-image-import";
 import {decodeDateBatches} from "./drink-day-read";
 import {replayEvents} from "./drink-day-amend";
@@ -61,7 +61,7 @@ export async function handleStepDrinkAudit(req:Request,db:ImportDb,owner:string,
  const h=hs[0] as DrinkHeader,rows=rs as DrinkRow[],events=es as Event[];
  if(h.operation_id!==op||h.source_id!=="manual:drink-day"||!day(h.local_day)||!digest.test(h.review_digest)||rows.length!==h.expected_rows||new Set(rows.map(x=>x.kind)).size!==rows.length||events.some(e=>!digest.test(e.source_digest)))throw Error("HEADER");
  const decoded=await decodeDateBatches((rows.length?rows:[{kind:null,cups:null,volume_ml:null,abv_pct:null}]).map(x=>({...h,...x})));
- if(decoded.length!==1)throw Error("ORIGINAL");
+ if(decoded.length!==1||JSON.stringify(normalize(JSON.parse(h.candidate_json)))!==h.candidate_json)throw Error("ORIGINAL");
  await replayEvents(decoded[0],events);
  return reply({schemaVersion:1,kind,operationId:op,header:h,rows,events});
  }catch{return fail("AUDIT_UNVERIFIED",503);}

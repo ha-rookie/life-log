@@ -136,6 +136,9 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
   const [exportTo,setExportTo]=useState(jstDay);
   const [exportError,setExportError]=useState("");
   const [exportBusy,setExportBusy]=useState(false);
+  const exportRequest=useRef<{controller:AbortController;days:number}|null>(null);
+  useEffect(()=>{const active=exportRequest.current;if(active&&active.days>exportMaxDays)active.controller.abort();},[exportMaxDays]);
+  useEffect(()=>()=>exportRequest.current?.controller.abort(),[]);
   const loadDrinks=useCallback(async()=>{
     try{
       const r=await jsonGet<{entries:Drink[]}>("/api/mvp/drinks");
@@ -403,20 +406,22 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
   async function downloadCsv(){
     if(exportBusy)return;setExportError("");
     if(Date.parse(exportTo)-Date.parse(exportFrom)>(exportMaxDays-1)*86400000){setExportError("現在は "+exportMaxDays+" 日以内のCSV出力を利用できます。期間を変更してください。");return;}
+    const controller=new AbortController();exportRequest.current={controller,days:(Date.parse(exportTo)-Date.parse(exportFrom))/86400000+1};
     setExportBusy(true);
     try{
       const q=new URLSearchParams({from:exportFrom,to:exportTo});
-      const res=await fetch("/api/mvp/export?"+q,{credentials:"same-origin",cache:"no-store"});
+      const res=await fetch("/api/mvp/export?"+q,{credentials:"same-origin",cache:"no-store",signal:controller.signal});
       if(res.status===403 && await redirectOnExpiredOwnerSession(res))throw Error("ログインが必要です");
       if(!res.ok)throw Error("CSVを出力できません（HTTP "+res.status+"）");
       const blob=await res.blob();
+      if(controller.signal.aborted)return;
       const url=URL.createObjectURL(blob);
       try{
         const a=document.createElement("a");a.href=url;a.download="life-log-"+exportFrom+"-"+exportTo+".csv";
         document.body.appendChild(a);a.click();a.remove();
       }finally{URL.revokeObjectURL(url);}
-    }catch(err){setExportError(err instanceof Error?err.message:"CSV出力に失敗しました。");}
-    finally{setExportBusy(false);}
+    }catch(err){setExportError(controller.signal.aborted?"利用条件が変わったため出力を中断しました。":err instanceof Error?err.message:"CSV出力に失敗しました。");}
+    finally{if(exportRequest.current?.controller===controller){exportRequest.current=null;setExportBusy(false);}}
   }
 
   return <>
