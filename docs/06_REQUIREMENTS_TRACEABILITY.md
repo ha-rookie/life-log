@@ -246,4 +246,7 @@ Inherited #369 exact 755c33ae880f4dbfa00c11ee335522624c0417ac: 427/427, 50 suite
 
 | REQ-018/019 D / ARCH-027 / APP-029 | #372 / #374 | daily availability, audit index/operation, Android audit UI, compatibility and security tests | Candidate D; actual CPU/device separate |
 
-| #372 O-L | scripts/d1-schema-readonly.check.mjs; step-drink-release-preflight.check.mjs | isolated actual migration metadata, ordered state/approval and CPU/cost evidence fixtures | Local only; remote evidence and independent review pending |
+| #372 O-L | scripts/d1-schema-readonly.check.mjs; step-drink-release-preflight.check.mjs | isolated actual migration metadata, ordered state/approval and CPU/cost evidence fixtures | Local only; remote evidence pending; independent review N/A (prohibited) |
+
+## Current governance correction (2026-12-05)
+Independent review is prohibited and not applicable. No reviewer request, Copilot/Codex review or fabricated review evidence. Earlier references are historical and superseded. Development Convergence is based on scoped acceptance, exact candidate SHA and CI; Human Merge Gate is separate and remains mandatory. Operation evidence uses candidateHead (validated PR HEAD), approvedMain (resulting main SHA), convergenceVerified and humanMergeApproved, not independentReview. Daily metadata workflow uses candidate_head/CANDIDATE_HEAD. No remote or configuration authorization is implied.
