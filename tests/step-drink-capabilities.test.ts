@@ -207,9 +207,9 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
   expect((await req(audit+"operation?kind=step&operationId="+otherOp,undefined,daily)).status).toBe(404);
   await db.prepare("DELETE FROM step_image_receipts WHERE owner_id=? AND operation_id=?").bind("other",otherOp).run();
   const rawHash=await digest(raw);
-  const oldSession=await db.prepare("SELECT * FROM owner_passkey_sessions WHERE session_hash=?").bind(rawHash).first();
+  const oldSession=await db.prepare("SELECT * FROM owner_passkey_sessions WHERE token_hash=?").bind(rawHash).first();
   expect(oldSession).not.toBeNull();
-  await db.prepare("DELETE FROM owner_passkey_sessions WHERE session_hash=?").bind(rawHash).run();
+  await db.prepare("DELETE FROM owner_passkey_sessions WHERE token_hash=?").bind(rawHash).run();
   expect((await req(stepUrl,undefined,daily)).status).toBe(403);
   await db.prepare("INSERT INTO owner_passkey_sessions VALUES(?)").bind(rawHash).run();
   const stepIndex=await json(await req(audit+"index?kind=step&from="+step.rows[0].date+"&to="+step.rows[0].date,undefined,daily));
@@ -327,7 +327,7 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
   expect((await req(indexPath+"&afterDay="+first.next.day,undefined,daily2)).status).toBe(400);
   expect((await req(indexPath+"&afterDay="+first.next.day+"&afterId=bad",undefined,daily2)).status).toBe(400);
   const rawHash2=await digest(raw);
-  await db.prepare("DELETE FROM owner_passkey_sessions WHERE session_hash=?").bind(rawHash2).run();
+  await db.prepare("DELETE FROM owner_passkey_sessions WHERE token_hash=?").bind(rawHash2).run();
   expect((await req(indexPath+"&afterDay="+first.next.day+"&afterId="+first.next.operationId,undefined,daily2)).status).toBe(403);
   await db.prepare("INSERT INTO owner_passkey_sessions VALUES(?)").bind(rawHash2).run();
   const auditTarget=first.items[0].operationId;

@@ -488,6 +488,25 @@ try{
   assert.equal(stepAudit.rows.length,2);assert.match(stepAudit.header.review_digest,/^[a-f0-9]{64}$/);
   const badAudit=await js("fetch('/api/step-drink-audit/index?kind=drink&from=2025-01-01&to=2025-02-01').then(r=>r.status)");assert.equal(badAudit,400);
   console.log("PASS DAILY_AUDIT_E2E: real passkey, 30 operations across two pages, full stored digests and unknown cups");
+  // Actual Chromium download to ephemeral test directory, not a mocked Blob.
+  await cmd("Page.setDownloadBehavior",{behavior:"allow",downloadPath:dir});
+  await navigate("/#data");
+  await wait(()=>contains("歩数・飲酒の監査原本"),"daily audit panel");
+  const auditPanel="[aria-labelledby=step-drink-audit-title]";
+  await setInput(auditPanel+" select","drink");
+  await setInput(auditPanel+" label:nth-of-type(3) input",denseAuditEnd);
+  // The first date input and end date are in separate labels.
+  await setInput(auditPanel+" label:nth-of-type(2) input",denseAuditFrom);
+  await click("監査原本JSONを取得");
+  const file=join(dir,"life-log-audit-drink-"+denseAuditFrom+"-"+denseAuditEnd+".json");
+  let archive;
+  await wait(async()=>{try{archive=JSON.parse(await readFile(file,"utf8"));return true;}catch{return false;}},"audit JSON downloaded",60000);
+  assert.equal(archive.operationCount,30);assert.equal(archive.notGlobalSnapshot,true);
+  assert.deepEqual(archive.operations[0],auditOp);assert.equal(archive.manifest.length,30);
+  assert(archive.manifest.every(x=>/^[a-f0-9]{64}$/.test(x.sha256)));
+  assert.equal(await js("document.documentElement.scrollWidth<=innerWidth"),true);
+  console.log("PASS DAILY_AUDIT_DOWNLOAD: actual Chromium file, 30 operations and exact stored payload, 390px");
+
   const firstBatch=history.dateOnly[0];
   if(firstBatch?.operationId)routeList.push({name:"/api/drink-day-amend/preview",path:"/api/drink-day-amend/preview",data:{candidate:{targetId:firstBatch.operationId,day:c2day,expectedRevision:0,action:"replace",reason:"synthetic profiling only",replacement:{state:firstBatch.state,rows:firstBatch.rows},coverage:null}},intent:"drink-day-amend-v1"});
   routeList.push({name:"/api/drink-day-amend/inspect",path:"/api/drink-day-amend/inspect",data:{day:recent},intent:"drink-day-amend-v1"});
