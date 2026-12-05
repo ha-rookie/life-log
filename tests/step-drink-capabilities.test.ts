@@ -78,6 +78,11 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
   expect(await json(await req(month,undefined,stopped))).toMatchObject({version:1});
   expect((await req(history,undefined,{...stopped,STEP_DRINK_REMOTE_ORIGIN:"https://wrong.invalid"})).status).toBe(503);
   expect((await req(history,undefined,stopped,{},origin,legacy)).status).toBe(403);
+  // C2 read policy must not change the pre-existing timed manual write gate.
+  const existingManual={...stopped,MANUAL_REMOTE_WRITE_ENABLED:"true",MANUAL_REMOTE_TARGET:"uat",MANUAL_REMOTE_ORIGIN:origin};
+  const invalidManual=await req("/api/mvp/drinks",{},existingManual,{"X-Life-Log-Intent":"manual-write-v1"},origin,legacy);
+  expect(invalidManual.status).toBe(400);expect(await invalidManual.json()).toMatchObject({error:"KEY"});
+  expect((await req("/api/mvp/drinks",{},stopped,{"X-Life-Log-Intent":"manual-write-v1"},origin,legacy)).status).toBe(403);
   expect((await req("/manifest.webmanifest",undefined,flags)).status).toBe(403);
   expect((await req("/api/private-share/session",{},flags)).status).toBe(403);
   expect(await db.prepare("SELECT count(*) n FROM drink_day_batches").first()).toEqual({n:1});

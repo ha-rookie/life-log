@@ -107,7 +107,7 @@ export function createHandler(authorize: Authorizer = verifyOwner) {
           return handleStepImage(request,env.DB as unknown as ImportDb,ownerId,step);
         }
         let c2=false;
-        if(c2Consumers.has(path)){
+        if(request.method==="GET"&&c2Consumers.has(path)){
           const configured=env.DRINK_DAY_REMOTE_READ_ENABLED==="true"||env.DRINK_DAY_REMOTE_WRITE_ENABLED==="true";
           if(configured&&!featureRead(request,drink))return Response.json({error:"C2_UNAVAILABLE"},{status:503,headers:privateHeaders});
           if(featureRead(request,drink)){if(!await passkey())return denied();c2=true;}
