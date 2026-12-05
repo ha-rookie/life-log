@@ -28,7 +28,7 @@ type SnapshotRow={local_day:string;timed:string;daily:string;events:string};
 async function baselineDecode(results:OriginalRow[]):Promise<DateBatch[]>{
  if(!Array.isArray(results))throw Error("RESULT");
  if(results.length>10000)throw Error("TOO_MANY");
- const map=new Map<string,{head:Row;batch:DateBatch}>();
+ const map=new Map<string,{head:OriginalRow;batch:DateBatch}>();
  for(const r of results){let item=map.get(r.operation_id);if(!item){item={head:r,batch:{operationId:r.operation_id,day:r.local_day,revision:r.revision,state:r.state,recordedAt:r.recorded_at,rows:[]}};map.set(r.operation_id,item);}
  if(r.kind!==null){const row={kind:r.kind,cups:r.cups,volumeMl:r.volume_ml,abvPct:r.abv_pct};if(!validDateItem(row))throw Error("ROW");item.batch.rows.push(row);}}
  for(const {head,batch} of map.values()){
