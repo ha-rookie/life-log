@@ -491,6 +491,8 @@ try{
   // Actual Chromium download to ephemeral test directory, not a mocked Blob.
   await cmd("Page.setDownloadBehavior",{behavior:"allow",downloadPath:dir});
   await navigate("/#data");
+  await wait(()=>contains("CSVを書き出す"),"data tab");
+  await openDetails("CSVを書き出す");
   await wait(()=>contains("歩数・飲酒の監査原本"),"daily audit panel");
   const auditPanel="[aria-labelledby=step-drink-audit-title]";
   await setInput(auditPanel+" select","drink");
