@@ -95,7 +95,8 @@ export async function handleDrinkDayBatch(req:Request,db:ImportDb,o:string,confi
   const ops:Statement[]=[assertion(db,o,op,0,SESSION+" AND unixepoch()<?",[o,s,expiry]),assertion(db,o,op,1,queries.map(q=>"("+q+")=?").join(" AND "),guardArgs.flatMap((a,i)=>[...a,values[i]]))];
   ops.push(assertion(db,o,op,3,"("+eventQuery+")=?",[o,c.day,st.eventJson]));
   ops.push(db.prepare("INSERT INTO drink_day_batches VALUES(?,?,?,?,?,'manual:drink-day',?,?,?,?,?)").bind(o,op,c.day,ev.revision+1,c.state,new Date().toISOString(),d,h,raw,c.rows.length));
-  for(const row of c.rows)ops.push(db.prepare("INSERT INTO drink_day_batch_rows VALUES(?,?,?,?,?,?)").bind(o,op,row.kind,row.cups,row.volumeMl,row.abvPct));
+  // 10 kinds maximum, 60 bindings; same atomic batch and row-count guard.
+  if(c.rows.length)ops.push(db.prepare("INSERT INTO drink_day_batch_rows VALUES"+c.rows.map(()=>"(?,?,?,?,?,?)").join(",")).bind(...c.rows.flatMap(row=>[o,op,row.kind,row.cups,row.volumeMl,row.abvPct])));
   ops.push(assertion(db,o,op,2,"(SELECT count(*) FROM drink_day_batch_rows WHERE owner_id=? AND operation_id=?)=?",[o,op,c.rows.length]));
   ops.push(db.prepare("DELETE FROM drink_day_asserts WHERE owner_id=? AND operation_id=?").bind(o,op));
   try{await db.batch(ops);}catch{if(!await active(db,o,s))return fail("PASSKEY_REQUIRED",403);return await receipt(db,o,op,d)??fail("CONFIRM_UNVERIFIED",503);}

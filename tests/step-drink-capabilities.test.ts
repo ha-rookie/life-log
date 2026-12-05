@@ -18,8 +18,8 @@ import {kinds} from "../src/shared/drink-measures";
 import {queries,digest} from "../src/worker/drink-day-batch";
 interface S extends Statement{bind(...v:unknown[]):S;run():Promise<unknown>}
 interface DB extends ImportDb{prepare(s:string):S}
-type Meter={calls:number;statements:number;rowsRead:number;rowsWritten:number;metaStatements:number;firstStatements:number};
-const newMeter=():Meter=>({calls:0,statements:0,rowsRead:0,rowsWritten:0,metaStatements:0,firstStatements:0});
+type Meter={calls:number;statements:number;rowsRead:number;rowsWritten:number;metaStatements:number;firstStatements:number;d1AwaitMs:number;d1BatchAwaitMs:number};
+const newMeter=():Meter=>({calls:0,statements:0,rowsRead:0,rowsWritten:0,metaStatements:0,firstStatements:0,d1AwaitMs:0,d1BatchAwaitMs:0});
 // Local measurement adapter, first() replaced by singleton all() to expose meta; never production or billed totals. No query executed twice.
 function meteredDb(db:DB,m:Meter):DB{
  const originals=new WeakMap<object,S>();
@@ -37,15 +37,15 @@ function meteredDb(db:DB,m:Meter):DB{
     // SELECT. One all() (no rerun) gives metadata and equivalent first/null.
     // Reject multirow shape rather than silently overcount or truncate.
     if(args.length)throw Error("UNSUPPORTED_FIRST_COLUMN");
-    const v=await target.all();if(v.results.length>1)throw Error("NON_SINGLETON_FIRST");
+    const start=performance.now();const v=await target.all();m.d1AwaitMs+=performance.now()-start;if(v.results.length>1)throw Error("NON_SINGLETON_FIRST");
     observe(v);return v.results[0]??null;
    };
-   if(key==="all"||key==="run")return async()=>{m.calls++;m.statements++;const v=await target[key]();observe(v);return v;};
+   if(key==="all"||key==="run")return async()=>{m.calls++;m.statements++;const start=performance.now();const v=await target[key]();m.d1AwaitMs+=performance.now()-start;observe(v);return v;};
    const v=Reflect.get(target,key);return typeof v==="function"?v.bind(target):v;
   }});originals.set(p,s);return p;
  }
  return {prepare:(sql:string)=>wrap(db.prepare(sql)),batch:async(stmts:Statement[])=>{
-  m.calls++;m.statements+=stmts.length;const result=await db.batch(stmts.map(s=>originals.get(s)??s));result.forEach(observe);return result;
+  m.calls++;m.statements+=stmts.length;const start=performance.now();const result=await db.batch(stmts.map(s=>originals.get(s)??s));const elapsed=performance.now()-start;m.d1AwaitMs+=elapsed;m.d1BatchAwaitMs+=elapsed;result.forEach(observe);return result;
  }};
 }
 type Sample=Meter&{route:string;status:number;wallMs:number;nodeCpuMs:number;caseName:string};
@@ -100,8 +100,10 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
   expect((await req("/api/steps-image/unknown",{})).status).toBe(403);
   const a=await confirm("/api/steps-image",step,"7-step-rows");
   expect(a.value).toMatchObject({status:"confirmed",inserted:7});
+  expect(samples.find(x=>x.route==="/api/steps-image/confirm"&&x.caseName==="7-step-rows")?.statements).toBe(33);
   const b=await confirm("/api/drink-day",drink,"10-drink-kinds");
   expect(b.value).toMatchObject({status:"confirmed",day,rows:drink.rows});
+  expect(samples.find(x=>x.route==="/api/drink-day/confirm"&&x.caseName==="10-drink-kinds")?.statements).toBe(16);
   const amend={targetId:b.p.operationId,day,expectedRevision:0,action:"replace",reason:"synthetic correction",replacement:{state:"drank",rows:[{kind:"beer",cups:3,volumeMl:null,abvPct:null}]},coverage:null};
   const c=await confirm("/api/drink-day-amend",amend,"fresh-amend");
   expect(c.value).toMatchObject({status:"confirmed",revision:1});
@@ -207,7 +209,7 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
    const stat=(values:number[])=>{const a=[...values].sort((x,y)=>x-y);return {p50:a[Math.ceil(a.length/2)-1],max:a.at(-1)};};
    const max=(f:(s:Sample)=>number)=>Math.max(...group.map(f));
    expect(group.every(x=>x.calls>0&&x.statements>=x.calls)).toBe(true);
-   console.log("STEP_C2_ROUTE_LOAD",JSON.stringify({name,n:group.length,wallMs:stat(group.map(x=>x.wallMs)),nodeProcessCpuMs:stat(group.map(x=>x.nodeCpuMs)),calls:max(x=>x.calls),statements:max(x=>x.statements),firstViaAll:max(x=>x.firstStatements),metaStatements:max(x=>x.metaStatements),missingMetaStatements:max(x=>x.statements-x.metaStatements),rowsRead:max(x=>x.rowsRead),rowsWritten:max(x=>x.rowsWritten),notBillableCpu:true,measurementAdapter:"singleton-all"}));
+   console.log("STEP_C2_ROUTE_LOAD",JSON.stringify({name,n:group.length,wallMs:stat(group.map(x=>x.wallMs)),nodeProcessCpuMs:stat(group.map(x=>x.nodeCpuMs)),d1AwaitMs:stat(group.map(x=>x.d1AwaitMs)),d1BatchAwaitMs:stat(group.map(x=>x.d1BatchAwaitMs)),d1AwaitMayOverlap:true,calls:max(x=>x.calls),statements:max(x=>x.statements),firstViaAll:max(x=>x.firstStatements),metaStatements:max(x=>x.metaStatements),missingMetaStatements:max(x=>x.statements-x.metaStatements),rowsRead:max(x=>x.rowsRead),rowsWritten:max(x=>x.rowsWritten),notBillableCpu:true,measurementAdapter:"singleton-all"}));
   }
  },240000);
 });

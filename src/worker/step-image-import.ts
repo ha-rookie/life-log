@@ -8,7 +8,8 @@ const HEADERS={"Cache-Control":"private, no-store","X-Content-Type-Options":"nos
 const json=(body:unknown,status=200)=>Response.json(body,{status,headers:HEADERS});
 const fail=(error:string,status=400)=>json({error},status);
 const enc=new TextEncoder();
-const hex=(b:Uint8Array)=>Array.from(b,x=>x.toString(16).padStart(2,"0")).join("");
+const HEX="0123456789abcdef";
+const hex=(b:Uint8Array)=>{let out="";for(const x of b)out+=HEX[x>>>4]+HEX[x&15];return out;};
 const hash=async(x:unknown)=>hex(new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(JSON.stringify(x)))));
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 type Row={date:string;steps:number};
@@ -113,13 +114,16 @@ async function commit(db:ImportDb,owner:string,session:string,op:string,digest:s
   const ops:Statement[]=[assertion(db,owner,op,0,SESSION+" AND unixepoch()<?",[owner,session,expiry])];
   for(let i=0;i<days.length;i++)ops.push(snapshotGuard(db,owner,op,i+1,days[i]));
   ops.push(db.prepare("INSERT INTO step_image_receipts(owner_id,operation_id,contract_version,request_digest,review_digest,confirmed_at,expected_rows,inserted,skipped) VALUES(?,?,'step-image-v1',?,?,?,?,?,?)").bind(owner,op,digest,snapshot,new Date().toISOString(),days.length,inserted,skipped));
-  for(const d of days){
-    const id=SOURCE+":"+owner+":"+d.row.date;
-    if(d.decision==="inserted")ops.push(db.prepare("INSERT INTO activity_daily(id,owner_id,local_day,steps,source_id,source_row_key) VALUES(?,?,?,?,?,?)").bind(id,owner,d.row.date,d.row.steps,SOURCE,d.row.date));
-    const ref=d.decision==="inserted"?{kind:"activity",id,source:SOURCE}:d.ref!;
-    ops.push(db.prepare("INSERT INTO step_image_receipt_rows(owner_id,operation_id,local_day,steps,decision,reason,reference_kind,reference_id,reference_source) VALUES(?,?,?,?,?,?,?,?,?)").bind(owner,op,d.row.date,d.row.steps,d.decision,d.decision==="inserted"?"new_image":"same_value",ref.kind,ref.id,ref.source));
-    if(d.decision==="inserted")ops.push(assertion(db,owner,op,20+days.indexOf(d),"EXISTS(SELECT 1 FROM activity_daily WHERE owner_id=? AND id=? AND local_day=? AND source_id=? AND source_row_key=? AND steps=?)",[owner,id,d.row.date,SOURCE,d.row.date,d.row.steps]));
-  }
+  // At most 7*6 and 7*9 bindings: below D1's 100-bound-parameter limit.
+  // Keep all preconditions, original receipt, per-day audit and postconditions
+  // inside the same atomic batch. Plain INSERT retains conflict rollback.
+  const newDays=days.filter(d=>d.decision==="inserted");
+  if(newDays.length)ops.push(db.prepare("INSERT INTO activity_daily(id,owner_id,local_day,steps,source_id,source_row_key) VALUES"+newDays.map(()=>"(?,?,?,?,?,?)").join(",")).bind(...newDays.flatMap(d=>[SOURCE+":"+owner+":"+d.row.date,owner,d.row.date,d.row.steps,SOURCE,d.row.date])));
+  ops.push(db.prepare("INSERT INTO step_image_receipt_rows(owner_id,operation_id,local_day,steps,decision,reason,reference_kind,reference_id,reference_source) VALUES"+days.map(()=>"(?,?,?,?,?,?,?,?,?)").join(",")).bind(...days.flatMap(d=>{
+    const ref=d.decision==="inserted"?{kind:"activity",id:SOURCE+":"+owner+":"+d.row.date,source:SOURCE}:d.ref!;
+    return [owner,op,d.row.date,d.row.steps,d.decision,d.decision==="inserted"?"new_image":"same_value",ref.kind,ref.id,ref.source];
+  })));
+  for(const [i,d] of days.entries())if(d.decision==="inserted")ops.push(assertion(db,owner,op,20+i,"EXISTS(SELECT 1 FROM activity_daily WHERE owner_id=? AND id=? AND local_day=? AND source_id=? AND source_row_key=? AND steps=?)",[owner,SOURCE+":"+owner+":"+d.row.date,d.row.date,SOURCE,d.row.date,d.row.steps]));
   ops.push(assertion(db,owner,op,40,"(SELECT COUNT(*) FROM step_image_receipt_rows WHERE owner_id=? AND operation_id=?)=? AND (SELECT COUNT(*) FROM step_image_receipt_rows WHERE owner_id=? AND operation_id=? AND decision='inserted')=?",[owner,op,days.length,owner,op,inserted]));
   ops.push(db.prepare("DELETE FROM step_image_asserts WHERE owner_id=? AND operation_id=?").bind(owner,op));
   await db.batch(ops);

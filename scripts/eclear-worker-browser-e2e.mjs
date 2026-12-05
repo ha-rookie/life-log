@@ -94,14 +94,36 @@ async function workerProfiler(){
 }
 function sampleProfile(profile){
  assert(Array.isArray(profile?.nodes)&&Array.isArray(profile.samples)&&Array.isArray(profile.timeDeltas)&&profile.samples.length===profile.timeDeltas.length&&profile.samples.length>0,"invalid Workerd CPU sample");
- const names=new Map(profile.nodes.map(n=>[n.id,n.callFrame?.functionName??""]));let activeUs=0,activeSamples=0;
+ const names=new Map(profile.nodes.map(n=>[n.id,n.callFrame?.functionName??""]));
+ const parents=new Map();for(const n of profile.nodes)for(const child of n.children??[])parents.set(child,n.id);
+ const categories=["d1","json","crypto","history","aggregate","writePlan","auth","other","idle"];
+ const phases=Object.fromEntries(categories.map(k=>[k,{samples:0,deltaUs:0}]));
+ // Exclusive nearest recognizable stack frame. Native or minified frames may
+ // be unidentifiable; never redistribute unknown samples.
+ const phase=id=>{
+  const seen=new Set();
+  for(let cur=id;cur!==undefined&&!seen.has(cur);cur=parents.get(cur)){
+   seen.add(cur);const n=names.get(cur)??"";
+   if(/^\((idle|root|program)\)$/.test(n)&&cur===id)return "idle";
+   if(/^(?:JSON\.)?(?:parse|stringify)$|^json$|^csvSafe$/.test(n))return "json";
+   if(/^(?:digest|hash|hex|mac|sign|verify|key|requestDigest|snapshotDigest|sourceFingerprint)$/.test(n))return "crypto";
+   if(/^(?:D1Database|D1PreparedStatement|_send|_sendOrThrow|_sendBatch|batch|prepare|bind|first|all|run)(?:\.|$)/.test(n))return "d1";
+   if(/^(?:validateEvent|replayEvents|projectEffective|decodeDateBatches|loadAmendmentState|readC2Snapshot|transition|rowToEvent|eventPayload|initialEffective)$/.test(n))return "history";
+   if(/^(?:comparePeriod|experimentEvidence|resolveDateEvidence|groupDateBatches|buildAnalysisMetrics|buildLagAnalysis|evidence|exportCsv)$/.test(n))return "aggregate";
+   if(/^(?:commit|plan|snapshotGuard|assertion|normalize|canonical)$/.test(n))return "writePlan";
+   if(/^(?:sessionHash|session|active|featurePost|authenticate|authorize)$/.test(n))return "auth";
+  }
+  return "other";
+ };
+ let activeUs=0,activeSamples=0;
  for(let i=0;i<profile.samples.length;i++){
   const id=profile.samples[i],us=profile.timeDeltas[i];
   assert(names.has(id),"invalid Workerd CPU sample node");
   assert(Number.isFinite(us)&&us>=0,"invalid Workerd CPU delta");
-  if(!/^\((idle|root|program)\)$/.test(names.get(id))){activeUs+=us;activeSamples++;}
+  const category=phase(id);phases[category].samples++;phases[category].deltaUs+=us;
+  if(category!=="idle"){activeUs+=us;activeSamples++;}
  }
- return {activeMs:activeSamples?activeUs/1000:null,activeSamples,totalSamples:profile.samples.length};
+ return {activeMs:activeSamples?activeUs/1000:null,activeSamples,totalSamples:profile.samples.length,phases};
 }
 async function profileRoutes(routes,invoke){
  let inspector;
@@ -110,7 +132,7 @@ async function profileRoutes(routes,invoke){
   const output=[];
   for(const route of routes){
    const requestsPerProfile=route.requestsPerProfile??15;
-   const cpu=[],wall=[],counts=[],invalidProfiles=[];
+   const cpu=[],wall=[],counts=[],invalidProfiles=[],phaseTotals={};let validRequests=0;
    const maxAttempts=route.prepare?3:5; // fresh writes never retried for profiler faults
    for(let pass=0;pass<maxAttempts&& (route.prepare||cpu.length<3);pass++){
     const prepared=route.prepare?await route.prepare(pass,requestsPerProfile):null;
@@ -124,7 +146,8 @@ async function profileRoutes(routes,invoke){
      const p=sampleProfile(profile);
      counts.push(p.activeSamples);
      if(p.activeMs===null)throw Error("no active Workerd CPU samples");
-     cpu.push(p.activeMs/requestsPerProfile);
+     cpu.push(p.activeMs/requestsPerProfile);validRequests+=requestsPerProfile;
+     for(const [k,v] of Object.entries(p.phases)){const t=phaseTotals[k]??={samples:0,deltaUs:0};t.samples+=v.samples;t.deltaUs+=v.deltaUs;}
     }catch(e){
      invalidProfiles.push({pass:pass+1,reason:String(e?.message??"UNKNOWN").slice(0,120)});
      console.log("STEP_C2_WORKERD_INVALID_PROFILE",JSON.stringify({name:route.name,...invalidProfiles.at(-1)}));
@@ -133,6 +156,7 @@ async function profileRoutes(routes,invoke){
    const stats=a=>{const x=[...a].sort((x,y)=>x-y);return x.length?{p50:x[Math.ceil(x.length/2)-1],max:x.at(-1)}:null;};
    const record={name:route.name,cpuEstimateMs:stats(cpu),wallMs:stats(wall),activeSamples:counts,profiles:3,attemptedProfiles:wall.length,requestsPerProfile,requestedIntervalUs:inspector.intervalUs,validProfiles:cpu.length,invalidProfiles,notBillableCpu:true};
    output.push(record);console.log("STEP_C2_WORKERD_CPU",JSON.stringify(record));
+   console.log("STEP_C2_WORKERD_PHASES",JSON.stringify({name:route.name,validRequests,requestedIntervalUs:inspector.intervalUs,phases:phaseTotals,nominalSamplingOnly:true,deltaIncludesSchedulingAndWait:true,notBillableCpu:true}));
   }
   console.log("STEP_C2_WORKERD_PROFILE_STATUS",output.length===routes.length&&output.every(x=>x.validProfiles===3)?"complete":"incomplete-sample-coverage");
  }catch(e){
