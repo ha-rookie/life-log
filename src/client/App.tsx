@@ -89,7 +89,7 @@ export function App() {
       const v=await res.json();
       if(v.version!==1||!["stepRead","stepWrite","drinkRead","drinkWrite"].every(k=>typeof v[k]==="boolean")||(v.stepWrite&&!v.stepRead)||(v.drinkWrite&&!v.drinkRead))throw Error("CAPABILITIES");
       if(active&&n===epoch)setCaps({stepRead:v.stepRead,stepWrite:v.stepWrite,drinkRead:v.drinkRead,drinkWrite:v.drinkWrite});
-    }catch{if(active&&n===epoch)setCaps({stepRead:false,stepWrite:false,drinkRead:false,drinkWrite:false});}};
+    }catch{if(active&&n===epoch)setCaps(prev=>({...prev,stepWrite:false,drinkWrite:false}));}};
     if(state.kind==="ok"){void load();window.addEventListener("focus",load);}
     else setCaps({stepRead:false,stepWrite:false,drinkRead:false,drinkWrite:false});
     return()=>{active=false;controller.abort();window.removeEventListener("focus",load);};
