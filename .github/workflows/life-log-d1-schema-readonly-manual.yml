@@ -16,8 +16,8 @@ on:
         options: [eclear, daily]
         default: eclear
         required: true
-      reviewed_head:
-        description: 'Daily only: reviewed candidate full SHA'
+      candidate_head:
+        description: 'Daily only: validated candidate full SHA'
         type: string
         required: false
       approval_ref:
@@ -65,7 +65,7 @@ jobs:
           TARGET_SHA: ${{ inputs.target_sha }}
           CONFIRMATION: ${{ inputs.confirmation }}
           METADATA_PROFILE: ${{ inputs.profile }}
-          REVIEWED_HEAD: ${{ inputs.reviewed_head }}
+          CANDIDATE_HEAD: ${{ inputs.candidate_head }}
           APPROVAL_REF: ${{ inputs.approval_ref }}
           READ_SCOPE_ATTESTATION: ${{ inputs.read_scope_attestation }}
           GH_TOKEN: ${{ github.token }}
@@ -94,7 +94,7 @@ jobs:
           TARGET_SHA: ${{ inputs.target_sha }}
           CONFIRMATION: ${{ inputs.confirmation }}
           METADATA_PROFILE: ${{ inputs.profile }}
-          REVIEWED_HEAD: ${{ inputs.reviewed_head }}
+          CANDIDATE_HEAD: ${{ inputs.candidate_head }}
           APPROVAL_REF: ${{ inputs.approval_ref }}
           READ_SCOPE_ATTESTATION: ${{ inputs.read_scope_attestation }}
           GH_TOKEN: ${{ github.token }}

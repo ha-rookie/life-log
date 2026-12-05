@@ -301,7 +301,7 @@ export const DAILY_CONFIRMATION="READ LIFELOG DAILY D1 METADATA ONLY";
 export function assertDailyContext(env){
  assertManualContext({...env,CONFIRMATION:env.CONFIRMATION===DAILY_CONFIRMATION?CONFIRMATION:"INVALID"});
  assert.equal(env.METADATA_PROFILE,"daily","PROFILE");
- assert(/^[a-f0-9]{40}$/.test(env.REVIEWED_HEAD??""),"REVIEWED_HEAD");
+ assert(/^[a-f0-9]{40}$/.test(env.CANDIDATE_HEAD??""),"CANDIDATE_HEAD");
  assert(/^APR-[0-9]{1,12}$/.test(env.APPROVAL_REF??""),"APPROVAL_REF");
  assert.equal(env.READ_SCOPE_ATTESTATION,"D1_READ_ONLY_VERIFIED","READ_SCOPE_REQUIRED");
  return true;
@@ -363,11 +363,11 @@ export async function readDailyMetadata(fetchFn,env,configText){
  assert(eq(first,second),"METADATA_CHANGED");
  const classification=checkSchema(second);
  // Never return DDL, database identifiers, credentials or arbitrary error detail.
- return {profile:"daily",target:"uat-existing",mainSha:env.TARGET_SHA,reviewedHead:env.REVIEWED_HEAD,approvalRef:env.APPROVAL_REF,status:classification.status,pending:classification.status==="VERIFIED_PREFIX"?classification.pending:[],authorization:false,atomicSnapshot:false};
+ return {profile:"daily",target:"uat-existing",mainSha:env.TARGET_SHA,candidateHead:env.CANDIDATE_HEAD,approvalRef:env.APPROVAL_REF,status:classification.status,pending:classification.status==="VERIFIED_PREFIX"?classification.pending:[],authorization:false,atomicSnapshot:false};
 }
 export function renderDailySummary(data){
- assert(data.profile==="daily"&&data.target==="uat-existing"&&/^[a-f0-9]{40}$/.test(data.mainSha)&&/^[a-f0-9]{40}$/.test(data.reviewedHead)&&/^APR-[0-9]{1,12}$/.test(data.approvalRef)&&["VERIFIED_PREFIX","BLOCKED","UNKNOWN"].includes(data.status)&&Array.isArray(data.pending)&&data.pending.every(x=>DAILY_MIGRATIONS.slice(6).includes(x)),"SUMMARY");
- return ["### Daily metadata only","- Target: uat-existing","- Main SHA: "+data.mainSha,"- Reviewed HEAD: "+data.reviewedHead,"- Approval reference: "+data.approvalRef,"- Classification: "+data.status,"- Pending: "+(data.pending.join(", ")||"(none reported)"),"- Two observations; not an atomic snapshot; not authorization.",""].join("\n");
+ assert(data.profile==="daily"&&data.target==="uat-existing"&&/^[a-f0-9]{40}$/.test(data.mainSha)&&/^[a-f0-9]{40}$/.test(data.candidateHead)&&/^APR-[0-9]{1,12}$/.test(data.approvalRef)&&["VERIFIED_PREFIX","BLOCKED","UNKNOWN"].includes(data.status)&&Array.isArray(data.pending)&&data.pending.every(x=>DAILY_MIGRATIONS.slice(6).includes(x)),"SUMMARY");
+ return ["### Daily metadata only","- Target: uat-existing","- Main SHA: "+data.mainSha,"- Candidate HEAD: "+data.candidateHead,"- Approval reference: "+data.approvalRef,"- Classification: "+data.status,"- Pending: "+(data.pending.join(", ")||"(none reported)"),"- Two observations; not an atomic snapshot; not authorization.",""].join("\n");
 }
 export async function runDailyRemote(env=process.env,fetchFn=fetch){
  const result=await readDailyMetadata(fetchFn,env,readFileSync("wrangler.jsonc","utf8"));

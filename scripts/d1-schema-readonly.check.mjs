@@ -199,7 +199,7 @@ import "./step-drink-release-preflight.check.mjs";
 
 import {DAILY_CONFIRMATION,DAILY_METADATA_SQL,DAILY_INDEX_SQL,assertDailyContext,readDailyMetadata,renderDailySummary} from "./d1-schema-readonly.mjs";
 import {syntheticSchema} from "./step-drink-release-preflight.mjs";
-const dailyEnv=()=>({...env(),METADATA_PROFILE:"daily",CONFIRMATION:DAILY_CONFIRMATION,REVIEWED_HEAD:"c".repeat(40),APPROVAL_REF:"APR-372",READ_SCOPE_ATTESTATION:"D1_READ_ONLY_VERIFIED"});
+const dailyEnv=()=>({...env(),METADATA_PROFILE:"daily",CONFIRMATION:DAILY_CONFIRMATION,CANDIDATE_HEAD:"c".repeat(40),APPROVAL_REF:"APR-372",READ_SCOPE_ATTESTATION:"D1_READ_ONLY_VERIFIED"});
 function dailyStub({prefix=9,modify,wrongIdentity=false,wrongMain=false}={}){
  const fixtures=[syntheticSchema(prefix),syntheticSchema(prefix)],requests=[];let pass=-1;
  const fetchFn=async(url,opts)=>{
@@ -233,11 +233,11 @@ test("O-R fixed daily queries, stable double read, four prefixes and redacted re
   assert.equal(s.requests.filter(x=>x.method==="GET").length,6);
   const summary=renderDailySummary(v);
   for(const forbidden of [DATABASE_ID,DATABASE_NAME,"synthetic-cloudflare-token-only","CREATE TABLE","NO_VALUE_MAY_ESCAPE"])assert(!summary.includes(forbidden));
-  assert.deepEqual(Object.keys(v).sort(),["profile","target","mainSha","reviewedHead","approvalRef","status","pending","authorization","atomicSnapshot"].sort());
+  assert.deepEqual(Object.keys(v).sort(),["profile","target","mainSha","candidateHead","approvalRef","status","pending","authorization","atomicSnapshot"].sort());
  }
 });
 test("O-R preguard zero requests, wrong identity and changed main stop before query",async()=>{
- for(const change of [{METADATA_PROFILE:"eclear"},{CONFIRMATION:CONFIRMATION},{READ_SCOPE_ATTESTATION:"NOT_VERIFIED"},{APPROVAL_REF:"bad\n::notice::"},{REVIEWED_HEAD:"bad"},{TARGET_SHA:"bad"},{GITHUB_EVENT_NAME:"push"},{GITHUB_REF:"refs/heads/feature"},{GITHUB_REPOSITORY:"other/repo"},{CLOUDFLARE_API_TOKEN:""},{CLOUDFLARE_ACCOUNT_ID:"x"}]){
+ for(const change of [{METADATA_PROFILE:"eclear"},{CONFIRMATION:CONFIRMATION},{READ_SCOPE_ATTESTATION:"NOT_VERIFIED"},{APPROVAL_REF:"bad\n::notice::"},{CANDIDATE_HEAD:"bad"},{TARGET_SHA:"bad"},{GITHUB_EVENT_NAME:"push"},{GITHUB_REF:"refs/heads/feature"},{GITHUB_REPOSITORY:"other/repo"},{CLOUDFLARE_API_TOKEN:""},{CLOUDFLARE_ACCOUNT_ID:"x"}]){
   const s=dailyStub();await assert.rejects(()=>readDailyMetadata(s.fetchFn,{...dailyEnv(),...change},config()));assert.equal(s.requests.length,0);
  }
  const s=dailyStub();const bad=JSON.parse(config());bad.env.uat.name="wrong";

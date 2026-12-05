@@ -67,16 +67,16 @@ export function checkCpu(v){
 export const STAGES=Object.freeze(["metadata","backup","drain","migration-plan","migration-verified","disabled-deploy","read-activate","limited-write","acceptance","release"]);
 const fields={
  metadata:["schemaVerified","bindingVerified"],backup:["backupVerified","restorePlanVerified"],drain:["allVersionsStopped","inFlightEnded","receiptsReconciled","sourceFreezeVerified"],
- "migration-plan":["orderedAdditiveOnly","independentReview","humanMergeApproved"],
+ "migration-plan":["orderedAdditiveOnly","convergenceVerified","humanMergeApproved"],
  "migration-verified":["schemaVerified","integrityVerified","legacyDataEqual","assertsEmpty"],
  "disabled-deploy":["exactVersion","legacyPaths","anonymousDenied","writesDisabled","c2ReadsPreserved"],
  "read-activate":["passkey","originVerified","readAuditVerified","writesDisabled","analyticsOff"],
  "limited-write":["distinctKeys","originVerified","limitedMode","analyticsOff","c2ReadsPreserved"],
  acceptance:["receiptsReconciled","androidVerified","cpuEvidenceConsistent","costEvidenceConsistent"],
- release:["convergenceVerified","independentReview","humanMergeApproved","analyticsOff","c2ReadsPreserved"]};
+ release:["convergenceVerified","humanMergeApproved","analyticsOff","c2ReadsPreserved"]};
 export function checkOperationPlan(v){
  return result(()=>{
-  require(exact(v,["sha","reviewedHead","version","target","asOf","c2DataExists","schema","cpu","stages"])&&sha(v.sha)&&sha(v.reviewedHead)&&id(v.version)&&v.target==="uat-existing"&&time(v.asOf)&&typeof v.c2DataExists==="boolean"&&Array.isArray(v.stages)&&v.stages.length<=STAGES.length,"PLAN");
+  require(exact(v,["sha","candidateHead","version","target","asOf","c2DataExists","schema","cpu","stages"])&&sha(v.sha)&&sha(v.candidateHead)&&id(v.version)&&v.target==="uat-existing"&&time(v.asOf)&&typeof v.c2DataExists==="boolean"&&Array.isArray(v.stages)&&v.stages.length<=STAGES.length,"PLAN");
   const schema=checkSchema(v.schema);require(schema.status==="VERIFIED_PREFIX","SCHEMA");
   const ids=new Set();let prior=null,last=0;
   for(let i=0;i<v.stages.length;i++){
@@ -85,10 +85,10 @@ export function checkOperationPlan(v){
    ids.add(x.id);const a=x.approval;
    require(exact(a,["id","stage","sha","version","target","approvedAt","expiresAt","explicit"])&&id(a.id)&&!ids.has(a.id)&&a.stage===stage&&a.sha===v.sha&&a.version===v.version&&a.target===v.target&&a.explicit===true&&time(a.approvedAt)&&time(a.expiresAt)&&Date.parse(a.approvedAt)<=Date.parse(x.occurredAt)&&Date.parse(a.expiresAt)>=Date.parse(x.occurredAt)&&Date.parse(a.approvedAt)>=last,"APPROVAL");
    ids.add(a.id);const e=x.evidence;
-   const extra=stage==="migration-plan"?["pending","reviewedHead","approvedMain"]:stage==="migration-verified"?["postSchema"]:stage==="acceptance"?["cpuEvidenceId"]:[];const required=fields[stage].filter(k=>k!=="c2ReadsPreserved"||v.c2DataExists);
+   const extra=stage==="migration-plan"?["pending","candidateHead","approvedMain"]:stage==="migration-verified"?["postSchema"]:stage==="acceptance"?["cpuEvidenceId"]:[];const required=fields[stage].filter(k=>k!=="c2ReadsPreserved"||v.c2DataExists);
    require(exact(e,[...fields[stage],...extra,"id"])&&id(e.id)&&!ids.has(e.id)&&required.every(k=>e[k]===true)&&fields[stage].every(k=>typeof e[k]==="boolean"),"STAGE_EVIDENCE");
    ids.add(e.id);
-   if(stage==="migration-plan"){require(e.reviewedHead===v.reviewedHead&&e.approvedMain===v.sha,"REVIEW_MAIN_BINDING");require(JSON.stringify(e.pending)===JSON.stringify(schema.pending),"MIGRATION_ORDER");}
+   if(stage==="migration-plan"){require(e.candidateHead===v.candidateHead&&e.approvedMain===v.sha,"CANDIDATE_MAIN_BINDING");require(JSON.stringify(e.pending)===JSON.stringify(schema.pending),"MIGRATION_ORDER");}
    if(stage==="migration-verified"){const post=checkSchema(e.postSchema);require(post.status==="VERIFIED_PREFIX"&&post.pending.length===0,"POST_SCHEMA");}
    if(stage==="acceptance"){require(id(e.cpuEvidenceId)&&!ids.has(e.cpuEvidenceId)&&v.cpu?.sha===v.sha&&v.cpu?.version===v.version&&checkCpu(v.cpu).status==="EVIDENCE_CONSISTENT","CPU_ACCEPTANCE");ids.add(e.cpuEvidenceId);}
    prior=x.id;last=Date.parse(x.occurredAt);

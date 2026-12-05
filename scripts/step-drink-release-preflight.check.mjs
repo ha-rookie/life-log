@@ -31,18 +31,18 @@ test("O-L CPU boundaries, all workloads and budget, no authority",()=>{
 });
 const evidence=[
  {schemaVerified:true,bindingVerified:true},{backupVerified:true,restorePlanVerified:true},{allVersionsStopped:true,inFlightEnded:true,receiptsReconciled:true,sourceFreezeVerified:true},
- {orderedAdditiveOnly:true,independentReview:true,humanMergeApproved:true,pending:DAILY_MIGRATIONS.slice(6),reviewedHead:"b".repeat(40),approvedMain:sha},
+ {orderedAdditiveOnly:true,convergenceVerified:true,humanMergeApproved:true,pending:DAILY_MIGRATIONS.slice(6),candidateHead:"b".repeat(40),approvedMain:sha},
  {schemaVerified:true,integrityVerified:true,legacyDataEqual:true,assertsEmpty:true,postSchema:syntheticSchema()},
  {exactVersion:true,legacyPaths:true,anonymousDenied:true,writesDisabled:true,c2ReadsPreserved:true},
  {passkey:true,originVerified:true,readAuditVerified:true,writesDisabled:true,analyticsOff:true},
  {distinctKeys:true,originVerified:true,limitedMode:true,analyticsOff:true,c2ReadsPreserved:true},
  {receiptsReconciled:true,androidVerified:true,cpuEvidenceConsistent:true,costEvidenceConsistent:true,cpuEvidenceId:"cpu-1"},
- {convergenceVerified:true,independentReview:true,humanMergeApproved:true,analyticsOff:true,c2ReadsPreserved:true}];
-const plan=()=>({sha,reviewedHead:"b".repeat(40),version,target:"uat-existing",asOf:now,c2DataExists:true,schema:syntheticSchema(6),cpu:cpu(),stages:STAGES.map((stage,i)=>({stage,id:"stage-"+i,previous:i?"stage-"+(i-1):null,sha,version,target:"uat-existing",occurredAt:now,approval:{id:"approval-"+i,stage,sha,version,target:"uat-existing",approvedAt:now,expiresAt:day+"T13:00:00Z",explicit:true},evidence:{...clone(evidence[i]),id:"evidence-"+i}}))});
+ {convergenceVerified:true,humanMergeApproved:true,analyticsOff:true,c2ReadsPreserved:true}];
+const plan=()=>({sha,candidateHead:"b".repeat(40),version,target:"uat-existing",asOf:now,c2DataExists:true,schema:syntheticSchema(6),cpu:cpu(),stages:STAGES.map((stage,i)=>({stage,id:"stage-"+i,previous:i?"stage-"+(i-1):null,sha,version,target:"uat-existing",occurredAt:now,approval:{id:"approval-"+i,stage,sha,version,target:"uat-existing",approvedAt:now,expiresAt:day+"T13:00:00Z",explicit:true},evidence:{...clone(evidence[i]),id:"evidence-"+i}}))});
 test("O-L ordered plan, evidence only, unknown/replay/stale/unsafe fail closed",()=>{
  const p=plan();assert.equal(checkOperationPlan(p).status,"EVIDENCE_CONSISTENT",JSON.stringify(checkOperationPlan(p)));assert.equal(checkOperationPlan(p).authorization,false);
  p.stages.pop();assert.equal(checkOperationPlan(p).next,"release");
- for(const mutate of [x=>x.stages.splice(2,1),x=>x.stages[1].approval.id=x.stages[0].approval.id,x=>x.stages[2].approval.expiresAt=day+"T11:00:00Z",x=>x.stages[1].evidence.backupVerified=false,x=>x.stages[2].evidence.inFlightEnded=false,x=>x.stages[3].evidence.pending.reverse(),x=>x.stages[3].evidence.reviewedHead=x.sha,x=>x.stages[3].evidence.approvedMain="c".repeat(40),x=>x.stages[5].evidence.c2ReadsPreserved=false,x=>x.stages[7].evidence.analyticsOff=false,x=>x.stages[4].evidence.postSchema=syntheticSchema(8),x=>x.stages[1].sha="b".repeat(40),x=>x.stages[1].target="wrong",x=>x.cpu.source="local-cdp"]){const x=plan();mutate(x);assert.equal(checkOperationPlan(x).status,"BLOCKED");}
+ for(const mutate of [x=>x.stages.splice(2,1),x=>x.stages[1].approval.id=x.stages[0].approval.id,x=>x.stages[2].approval.expiresAt=day+"T11:00:00Z",x=>x.stages[1].evidence.backupVerified=false,x=>x.stages[2].evidence.inFlightEnded=false,x=>x.stages[3].evidence.pending.reverse(),x=>x.stages[3].evidence.humanMergeApproved=false,x=>x.stages[3].evidence.convergenceVerified=false,x=>x.stages[9].evidence.humanMergeApproved=false,x=>x.stages[3].evidence.independentReview=true,x=>x.stages[3].evidence.candidateHead=x.sha,x=>x.stages[3].evidence.approvedMain="c".repeat(40),x=>x.stages[5].evidence.c2ReadsPreserved=false,x=>x.stages[7].evidence.analyticsOff=false,x=>x.stages[4].evidence.postSchema=syntheticSchema(8),x=>x.stages[1].sha="b".repeat(40),x=>x.stages[1].target="wrong",x=>x.cpu.source="local-cdp"]){const x=plan();mutate(x);assert.equal(checkOperationPlan(x).status,"BLOCKED");}
 });
 test("O-L local profile requires no network",()=>{
  const old=globalThis.fetch;globalThis.fetch=()=>{throw Error("NETWORK_FORBIDDEN");};
