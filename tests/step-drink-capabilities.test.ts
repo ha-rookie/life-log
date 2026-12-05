@@ -154,6 +154,35 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
    expect(await json(await req(prefix+"/receipt",{operationId:x.p.operationId},stopped,{},origin,raw,"stopped-receipt"))).toEqual(x.value);
    expect((await req(prefix+"/receipt",{operationId:x.p.operationId},stopped,{},origin,legacy)).status).toBe(403);
   }
+  const daily={...stopped,DRINK_DAY_REMOTE_ANALYTICS_ENABLED:undefined};
+  expect(await json(await req(caps,undefined,daily))).toMatchObject({analyticsAvailable:false,exportMaxDays:30,auditStepRead:true,auditDrinkRead:true});
+  for(const path of ["/api/mvp/metrics","/api/mvp/lag","/api/mvp/compare","/api/mvp/experiments/evidence","/api/mvp/export?from=2025-01-01&to=2025-02-01"]){
+   const res=await req(path,undefined,daily);expect(res.status).toBe(503);expect(await res.json()).toEqual({error:"ANALYTICS_DEFERRED"});
+   expect(samples.at(-1)!.statements).toBeLessThanOrEqual(3); // session checks only
+  }
+  expect((await req("/api/mvp/export?from=2025-01-01&to=bad",undefined,daily)).status).toBe(400);
+  expect((await req("/api/mvp/experiments",undefined,daily)).status).toBe(200);
+  const short="/api/mvp/export?from=2025-01-01&to=2025-01-30";
+  expect(await (await req(short,undefined,daily)).text()).toBe(await (await req(short,undefined,stopped)).text());
+  expect((await req(history,undefined,daily)).status).toBe(200);
+  expect((await req(month,undefined,daily)).status).toBe(200);
+  const audit="/api/step-drink-audit/";
+  for(const [kind,op] of [["step",a.p.operationId],["drink",b.p.operationId]] as const){
+   const url=audit+"operation?kind="+kind+"&operationId="+op;
+   const res=await req(url,undefined,daily);expect(res.status).toBe(200);expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+   const data=await res.json() as {header:Record<string,unknown>;rows:unknown[];events:unknown[]};
+   expect(data.header).toMatchObject({operation_id:op,request_digest:expect.stringMatching(/^[a-f0-9]{64}$/),review_digest:expect.stringMatching(/^[a-f0-9]{64}$/)});
+   expect(data.rows).toHaveLength(kind==="step"?7:10);
+   expect(data.events).toHaveLength(kind==="step"?0:1);
+   expect((await req(url,undefined,daily,{},origin,legacy)).status).toBe(403);
+   expect((await req(url,undefined,daily,{"Sec-Fetch-Site":"cross-site"})).status).toBe(403);
+   expect((await req(url,undefined,{})).status).toBe(403);
+   expect((await req(url+"&owner=other",undefined,daily)).status).toBe(400);
+   expect((await req(url+"&kind="+kind,undefined,daily)).status).toBe(400);
+  }
+  const stepIndex=await json(await req(audit+"index?kind=step&from="+step.rows[0].date+"&to="+step.rows[0].date,undefined,daily));
+  expect(stepIndex.items).toEqual([{day:step.rows[0].date,operationId:a.p.operationId}]);
+  expect(stepIndex.next).toBeNull();
   expect((await req(path,body,stopped)).status).toBe(403);
   expect(await json(await req("/api/drink-day-amend/inspect",{day},stopped))).toMatchObject({day,targets:[{revision:1}]});
   const read=await json(await req(history,undefined,stopped));
@@ -256,6 +285,18 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
    const corrupt={prepare:(sql:string)=>db.prepare(sql),batch:async()=>bad};
    await expect(readC2Snapshot(corrupt,"owner",at(n-1),end)).rejects.toThrow("RECEIPT");
   }
+  const daily2={...stopped,DRINK_DAY_REMOTE_ANALYTICS_ENABLED:"false"};
+  const indexPath="/api/step-drink-audit/index?kind=drink&from="+at(29)+"&to="+end;
+  const first=await json(await req(indexPath,undefined,daily2));expect(first.items).toHaveLength(20);expect(first.next).toEqual(first.items.at(-1));
+  const second=await json(await req(indexPath+"&afterDay="+first.next.day+"&afterId="+first.next.operationId,undefined,daily2));expect(second.items).toHaveLength(10);expect(second.next).toBeNull();
+  expect(new Set([...first.items,...second.items].map((x:{operationId:string})=>x.operationId)).size).toBe(30);
+  const auditOp="/api/step-drink-audit/operation?kind=drink&operationId="+first.items[0].operationId;
+  const auditData=await json(await req(auditOp,undefined,daily2));expect(auditData.events).toHaveLength(3);expect(auditData.rows.some((x:{cups:number|null})=>x.cups===null)).toBe(true);
+  const auditTarget=first.items[0].operationId;
+  const auditHash=await db.prepare("SELECT request_digest FROM drink_day_batches WHERE owner_id=? AND operation_id=?").bind("owner",auditTarget).first<{request_digest:string}>();
+  await db.prepare("UPDATE drink_day_batches SET request_digest=? WHERE owner_id=? AND operation_id=?").bind("0".repeat(64),"owner",auditTarget).run();
+  expect((await req(auditOp,undefined,daily2)).status).toBe(503);
+  await db.prepare("UPDATE drink_day_batches SET request_digest=? WHERE owner_id=? AND operation_id=?").bind(auditHash!.request_digest,"owner",auditTarget).run();
   const dense=await json(await req("/api/mvp/drinks?from="+at(29)+"&to="+end,undefined,stopped,{},origin,raw,"dense-30d"));
   expect(dense.dateOnly).toHaveLength(30);
   expect(dense.dateOnly.every((b:{projection:{events:unknown[];coverage:string};rows:{cups:number|null}[]})=>b.projection.events.length===3&&b.projection.coverage==="additional"&&b.rows.some(x=>x.cups===null))).toBe(true);

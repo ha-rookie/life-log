@@ -45,6 +45,7 @@ describe("release candidate old-schema compatibility and disabled remote gates",
    for(const [path,intent] of [["/api/steps-image/preview","step-image-v1"],["/api/steps-image/confirm","step-image-v1"],["/api/steps-image/receipt","step-image-v1"],["/api/drink-day/preview","drink-day-v1"],["/api/drink-day/confirm","drink-day-v1"],["/api/drink-day/receipt","drink-day-v1"],["/api/drink-day-amend/inspect","drink-day-amend-v1"],["/api/drink-day-amend/preview","drink-day-amend-v1"],["/api/drink-day-amend/confirm","drink-day-amend-v1"],["/api/drink-day-amend/receipt","drink-day-amend-v1"],["/api/private-share/session","private-share-v1"]])expect((await request(path,{method:"POST",intent,flags:f})).status).toBe(403);
    for(const p of ["/manifest.webmanifest","/share-sw.js"])expect((await request(p,{flags:f})).status).toBe(403);
    expect((await request(pathMonth,{flags:f})).status).toBe(200);
+   expect((await request("/api/step-drink-audit/index?kind=step&from=2025-01-01&to=2025-01-02",{flags:f})).status).toBe(403);
   }
   expect(await db.prepare("SELECT cups FROM drink_entries WHERE id='old-drink'").first()).toEqual({cups:3});
  });

@@ -29,7 +29,7 @@ export async function handleStepDrinkAudit(req:Request,db:ImportDb,owner:string,
  if(!featureRead(req,kind==="step"?step:drink))return fail("DISABLED",403);
  const exact=(required:string[],optional:string[]=[])=>required.every(k=>q.getAll(k).length===1)&&[...q.keys()].every(k=>[...required,...optional].includes(k)&&q.getAll(k).length===1);
  try{
- if(u.pathname.endsWith("/index")){
+ if(u.pathname==="/api/step-drink-audit/index"){
   if(!exact(["kind","from","to"],["afterDay","afterId"]))return fail("QUERY");
   const from=q.get("from"),to=q.get("to"),afterDay=q.get("afterDay"),afterId=q.get("afterId");
   if(!day(from)||!day(to)||from>to||Date.parse(to)-Date.parse(from)>29*86400000||(afterDay===null)!==(afterId===null)||afterDay!==null&&(!day(afterDay)||afterDay<from||afterDay>to||!uuid.test(afterId!)))return fail("RANGE");
@@ -41,7 +41,7 @@ export async function handleStepDrinkAudit(req:Request,db:ImportDb,owner:string,
   if(rows.length>21||rows.some((x,i)=>!day(x.day)||x.day<from||x.day>to||!uuid.test(x.operationId)||i>0&&(x.day<rows[i-1].day||x.day===rows[i-1].day&&x.operationId<=rows[i-1].operationId)))throw Error("INDEX");
   const items=rows.slice(0,20);return reply({schemaVersion:1,kind,items,next:rows.length===21?items.at(-1):null});
  }
- if(!u.pathname.endsWith("/operation")||!exact(["kind","operationId"]))return fail("QUERY");
+ if(u.pathname!=="/api/step-drink-audit/operation"||!exact(["kind","operationId"]))return fail("QUERY");
  const op=q.get("operationId")!;if(!uuid.test(op))return fail("OPERATION");
  if(kind==="step"){
   const [hs,rs]=await snapshot(db,[db.prepare("SELECT operation_id,contract_version,request_digest,review_digest,confirmed_at,expected_rows,inserted,skipped FROM step_image_receipts WHERE owner_id=? AND operation_id=?").bind(owner,op),db.prepare("SELECT local_day,steps,decision,reason,reference_kind,reference_id,reference_source FROM step_image_receipt_rows WHERE owner_id=? AND operation_id=? ORDER BY local_day LIMIT 8").bind(owner,op)]);
