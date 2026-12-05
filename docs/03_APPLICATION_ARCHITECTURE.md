@@ -377,3 +377,6 @@ REQ-019。manifest/share-sw.jsは既存Owner/passkey・local-only、share/csvは
 
 ### APP-028/029 #372 refinement (proposed)
 GET /api/step-drink-capabilities returns private no-store versioned booleans for STEP/C2 read/write from server config and Owner/passkey. UI never authorizes by hostname; receipt and edit controls separated. STEP receipt and C2 inspect/receipt do not depend on signing key when read is enabled. Preview/confirm require write + key + same-origin metadata; existing HMAC/session/source/revision batch guards preserved. C2 consumer routing uses read policy independently of writes. See design/step-drink-remote-activation.md.
+
+### APP-029 performance contract A (approved local candidate)
+Decode originals and project independent days in bounded groups of eight; preserve ordering and full canonical hash and chain validation. Index original and event groups by day/target; compare/experiment aggregate timed alcohol and lifestyle by day once. Full CSV audit bytes and unknown/zero semantics unchanged. No new API, no runtime bypass, no change to write/authorization paths. Same captured synthetic snapshot baseline A/B and complete regression. See remote activation design.

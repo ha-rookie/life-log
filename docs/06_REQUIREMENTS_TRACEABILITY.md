@@ -241,3 +241,5 @@ Inherited #369 exact 755c33ae880f4dbfa00c11ee335522624c0417ac: 427/427, 50 suite
 
 ## #372 remote-ready delta (proposed)
 | REQ-016/018, ARCH-027, APP-028/029 | step-drink-capabilities, index, STEP/C2 handlers and UI | step-drink-capabilities.test.ts, existing local D1/browser, release-candidate-compatibility, UI tests; actual Android/Worker CPU pending |
+
+| #372 contract A / REQ-018 / ARCH-027 / APP-029 | drink-day-effective/read, mvp-features | same-snapshot reference A/B in step-drink-capabilities.test.ts; dense 30/90/366, source drift/corruption/NULL/0, complete CSV/audit and full CI; actual CPU/Android still separate |

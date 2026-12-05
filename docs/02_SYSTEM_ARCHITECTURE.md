@@ -152,3 +152,6 @@ Access保護対象URLと本人ID、別Preview/Production D1、Workers runtime en
 
 ### ARCH-027 #372 refinement (proposed)
 Trusted UAT target and canonical HTTPS origin + Owner passkey; STEP and C2 read/write independently opted in, writes require read and valid feature key. Local-only flags are not remote opt-ins. C2 read setting is latched operationally after first C2 write; wrong origin/auth/config while enabled fails closed for C2 consumers. Stop new writes, drain previous versions, reconcile receipts; no atomic flag revocation claim. No new migration or deployment config. See design/step-drink-remote-activation.md.
+
+### ARCH-027 contract A (approved local candidate, not released)
+Preserve per-range single atomic D1 snapshot and all source/event/original verification. Request-local groups and bounded independent digest/day tasks (8 maximum); chain sequential, no persistent projection, no migration. Daily input and long analytics release gates may be separated only with explicit availability design/approval: mandatory daily receipt/history/calendar remain complete, no legacy fallback or silent incomplete figures. See remote activation design.
