@@ -103,3 +103,38 @@ assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
 assert not conn.execute("PRAGMA foreign_key_check").fetchall()
 assert all(conn.execute('SELECT count(*) FROM "' + name + '"').fetchone()[0] == 0 for name in new_tables)
 print("PASS #370 full synthetic upgrade: 0001–0009, original rows/schema unchanged, seven new tables, integrity/FK checks")
+
+# #397: isolated additive LC4 migration, upgrade/reapply and rollback rehearsal.
+lc_ddl = (ROOT / "migrations/0010_life_capital_ledger.sql").read_text(encoding="utf-8")
+all_prior = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+prior_rows = snapshot_rows(all_prior)
+prior_schema = conn.execute("SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").fetchall()
+conn.commit()
+try:
+    conn.executescript("BEGIN;\n" + lc_ddl + "\nINSERT INTO missing_lc_table VALUES (1);")
+except sqlite3.OperationalError:
+    conn.rollback()
+else:
+    raise AssertionError("Expected synthetic migration failure")
+assert conn.execute("SELECT name FROM sqlite_master WHERE name='life_capital_ledger'").fetchone() is None
+conn.executescript(lc_ddl)
+conn.executescript(lc_ddl)
+assert snapshot_rows(all_prior) == prior_rows
+assert all(r in conn.execute("SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall() for r in prior_schema)
+legacy = ("owner","legacy001","household","2026-01",1,1,"a"*64,"[]")
+insert_lc = "INSERT INTO life_capital_ledger(owner_id,batch_id,source,local_month,revision,source_revision,digest,metrics_json) VALUES (?,?,?,?,?,?,?,?)"
+conn.execute(insert_lc, legacy)
+rejects(insert_lc, ("missing","legacy002","household","2026-01",1,1,"a"*64,"[]"))
+rejects(insert_lc, ("owner","lc4_fake1","household","2026-02",1,1,"a"*64,"[]"))
+conn.commit()
+import hashlib
+def dump_digest(db):
+    return hashlib.sha256("\n".join(db.iterdump()).encode()).hexdigest()
+restored = sqlite3.connect(":memory:")
+conn.backup(restored)
+assert dump_digest(restored) == dump_digest(conn)
+assert restored.execute("SELECT batch_id,provenance_json FROM life_capital_ledger").fetchall() == [("legacy001",None)]
+assert restored.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+assert not restored.execute("PRAGMA foreign_key_check").fetchall()
+restored.close()
+print("PASS #397 isolated 0010 upgrade/reapply/rollback/backup-restore; legacy rows preserved")
