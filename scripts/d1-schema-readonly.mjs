@@ -369,11 +369,25 @@ async function collectDailyMetadata(fetchFn,env,configText){
  return {profile:"daily",target:"uat-existing",mainSha:env.TARGET_SHA,candidateHead:env.CANDIDATE_HEAD,approvalRef:env.APPROVAL_REF,status:classification.status,pending:classification.status==="VERIFIED_PREFIX"?classification.pending:[],authorization:false,atomicSnapshot:false};
 }
 export const RELEASE_PHASES=Object.freeze({"migrate":"MIGRATE LIFELOG DAILY","deploy-read":"DEPLOY LIFELOG DAILY READ","activate":"ACTIVATE LIFELOG DAILY WRITES","stop-writes":"STOP LIFELOG DAILY WRITES"});
-export function assertDailyReleaseContext(env){
+export const R1_ONCE_MESSAGE="chore(release): execute daily R1 once (issue 377)\n\nAuthorized daily R1 release for issue 377; existing UAT only.";
+export const R1_ONCE_PARENT="90ca13eec749fc9bea53d3992bd3c492c6022c88";
+export function assertDailyReleaseContext(env,event){
  assert(Object.hasOwn(RELEASE_PHASES,env.RELEASE_PHASE??"")&&env.CONFIRMATION===RELEASE_PHASES[env.RELEASE_PHASE],"RELEASE_CONFIRMATION");
- assertManualContext({...env,CONFIRMATION});
- assert.equal(env.GITHUB_ACTOR,"ha-rookie","RELEASE_OWNER");
- assert.equal(env.GITHUB_TRIGGERING_ACTOR,"ha-rookie","RELEASE_TRIGGERING_OWNER");
+ if(env.GITHUB_EVENT_NAME==="workflow_run"){
+  const e=event??JSON.parse(readFileSync(env.GITHUB_EVENT_PATH,"utf8")),w=e.workflow_run;
+  assert.equal(e.action,"completed","R1_ACTION");
+  assert.equal(w?.name,"Life-log local app and D1 CI","R1_CI");
+  assert.equal(w?.event,"push","R1_PUSH");assert.equal(w?.head_branch,"main","R1_MAIN");
+  assert.equal(w?.status,"completed","R1_STATUS");assert.equal(w?.conclusion,"success","R1_SUCCESS");
+  assert.equal(w?.run_attempt,1,"R1_CI_ATTEMPT");assert.equal(w?.head_repository?.full_name,REPO,"R1_REPO");
+  assert.equal(w?.head_sha,env.TARGET_SHA,"R1_SHA");assert.equal(w?.head_commit?.message?.trim(),R1_ONCE_MESSAGE,"R1_MESSAGE");
+  assert(["migrate","deploy-read","activate"].includes(env.RELEASE_PHASE),"R1_PHASE");
+  assertManualContext({...env,GITHUB_EVENT_NAME:"workflow_dispatch",CONFIRMATION});
+ }else{
+  assertManualContext({...env,CONFIRMATION});
+  assert.equal(env.GITHUB_ACTOR,"ha-rookie","RELEASE_OWNER");
+  assert.equal(env.GITHUB_TRIGGERING_ACTOR,"ha-rookie","RELEASE_TRIGGERING_OWNER");
+ }
  assert.equal(env.GITHUB_RUN_ATTEMPT,"1","NO_REPLAY");
  assert.equal(env.GITHUB_WORKFLOW_REF,REPO+"/.github/workflows/life-log-daily-release.yml@refs/heads/main","RELEASE_WORKFLOW");
  return true;
