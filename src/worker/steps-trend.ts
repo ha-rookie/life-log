@@ -3,7 +3,7 @@ import { dateRange, defaultRange, jstDay, parseDay } from "../shared/weight-tren
 type Entry={local_day:string;steps:number|null;source_id:string};
 type Statement={bind(...values:unknown[]):{all<T>():Promise<{results:T[]}>}};
 export type StepsTrendDb={prepare(sql:string):Statement};
-export type StepDay={day:string;steps:number|null;source:"Google Fit"|"手入力"|null};
+export type StepDay={day:string;steps:number|null;source:"Google Fit"|"手入力"|"画像転記"|null};
 export type StepsTrend={
   from:string;to:string;timezone:"Asia/Tokyo";days:StepDay[];
   observedDays:number;missingDays:number;zeroDays:number;meanSteps:number|null;
@@ -19,16 +19,16 @@ export function isFitSource(s:string):boolean {
 export function buildStepsTrend(rows:readonly Entry[],from:string,to:string):StepsTrend {
   const range=dateRange(from,to);
   if(!range)throw Error("INVALID_RANGE");
-  const chosen=new Map<string,{steps:number;rank:number;source:"Google Fit"|"手入力"}>();
+  const chosen=new Map<string,{steps:number;rank:number;source:"Google Fit"|"手入力"|"画像転記"}>();
   for(const row of rows){
     if(row.steps===null||!Number.isSafeInteger(row.steps)||row.steps<0||
       row.local_day<from||row.local_day>to)continue;
-    const rank=isFitSource(row.source_id)?0:row.source_id.startsWith("manual:")?1:2;
-    if(rank===2)continue;
+    const rank=isFitSource(row.source_id)?0:row.source_id.startsWith("manual:")?1:row.source_id==="screenshot:steps"?2:3;
+    if(rank===3)continue;
     const previous=chosen.get(row.local_day);
     if(!previous||rank<previous.rank){
       chosen.set(row.local_day,{
-        steps:row.steps,rank,source:rank===0?"Google Fit":"手入力",
+        steps:row.steps,rank,source:rank===0?"Google Fit":rank===1?"手入力":"画像転記",
       });
     }
   }

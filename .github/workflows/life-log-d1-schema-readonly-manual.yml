@@ -1,4 +1,4 @@
-name: Life-log manual ECLEAR D1 schema and migration metadata only
+name: Life-log manual D1 schema and migration metadata only
 
 # This workflow NEVER runs on push, PR, workflow_run or schedule.
 # A future dispatch requires separate approval; even main merging it is not
@@ -10,8 +10,28 @@ on:
         description: 'Exact approved current 40-character main SHA'
         type: string
         required: true
+      profile:
+        description: 'Fixed metadata profile'
+        type: choice
+        options: [eclear, daily]
+        default: eclear
+        required: true
+      candidate_head:
+        description: 'Daily only: validated candidate full SHA'
+        type: string
+        required: false
+      approval_ref:
+        description: 'Daily only: separately recorded APR-number'
+        type: string
+        required: false
+      read_scope_attestation:
+        description: 'Daily only: owner independently verified read-only token scope'
+        type: choice
+        options: [NOT_VERIFIED, D1_READ_ONLY_VERIFIED]
+        default: NOT_VERIFIED
+        required: true
       confirmation:
-        description: 'Enter READ LIFELOG D1 SCHEMA ONLY after separate read authorization'
+        description: 'Exact profile confirmation after separate read authorization'
         type: string
         required: true
 
@@ -28,7 +48,8 @@ jobs:
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
       github.repository == 'ha-rookie/life-log' &&
-      inputs.confirmation == 'READ LIFELOG D1 SCHEMA ONLY'
+      ((inputs.profile == 'eclear' && inputs.confirmation == 'READ LIFELOG D1 SCHEMA ONLY') ||
+       (inputs.profile == 'daily' && inputs.confirmation == 'READ LIFELOG DAILY D1 METADATA ONLY' && inputs.read_scope_attestation == 'D1_READ_ONLY_VERIFIED'))
     runs-on: ubuntu-latest
     timeout-minutes: 6
     steps:
@@ -43,6 +64,10 @@ jobs:
         env:
           TARGET_SHA: ${{ inputs.target_sha }}
           CONFIRMATION: ${{ inputs.confirmation }}
+          METADATA_PROFILE: ${{ inputs.profile }}
+          CANDIDATE_HEAD: ${{ inputs.candidate_head }}
+          APPROVAL_REF: ${{ inputs.approval_ref }}
+          READ_SCOPE_ATTESTATION: ${{ inputs.read_scope_attestation }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
@@ -50,14 +75,15 @@ jobs:
           test "$GITHUB_EVENT_NAME" = 'workflow_dispatch'
           test "$GITHUB_REF" = 'refs/heads/main'
           test "$GITHUB_REPOSITORY" = 'ha-rookie/life-log'
-          test "$CONFIRMATION" = 'READ LIFELOG D1 SCHEMA ONLY'
           [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$TARGET_SHA" = "$GITHUB_SHA"
           test "$(git rev-parse HEAD)" = "$TARGET_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$TARGET_SHA"
           node --input-type=module <<'JS'
           import {readFileSync} from "node:fs";
-          import {validateLocalConfig} from "./scripts/d1-schema-readonly.mjs";
+          import {validateLocalConfig,assertManualContext,assertDailyContext} from "./scripts/d1-schema-readonly.mjs";
+          if(process.env.METADATA_PROFILE==="daily")assertDailyContext(process.env);
+          else {if(process.env.METADATA_PROFILE!=="eclear")throw Error("PROFILE");assertManualContext(process.env); }
           validateLocalConfig(readFileSync("wrangler.jsonc","utf8"));
           console.log("PASS: exact approved SHA and pinned local UAT D1 metadata contract");
           JS
@@ -67,6 +93,10 @@ jobs:
         env:
           TARGET_SHA: ${{ inputs.target_sha }}
           CONFIRMATION: ${{ inputs.confirmation }}
+          METADATA_PROFILE: ${{ inputs.profile }}
+          CANDIDATE_HEAD: ${{ inputs.candidate_head }}
+          APPROVAL_REF: ${{ inputs.approval_ref }}
+          READ_SCOPE_ATTESTATION: ${{ inputs.read_scope_attestation }}
           GH_TOKEN: ${{ github.token }}
           # Secrets are NEVER passed to the preliminary validation or test steps.
           # Token should have Cloudflare D1 Read permission only; no changes now.
@@ -76,4 +106,8 @@ jobs:
         run: |
           set -euo pipefail
           # Do not turn on shell tracing, dump environment or print API response bodies.
-          node scripts/d1-schema-readonly.mjs --remote
+          case "$METADATA_PROFILE" in
+            eclear) node scripts/d1-schema-readonly.mjs --remote ;;
+            daily) node scripts/d1-schema-readonly.mjs --remote-daily ;;
+            *) exit 1 ;;
+          esac

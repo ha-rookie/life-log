@@ -231,9 +231,156 @@ export async function runRemote(env=process.env,fetchFn=fetch){
     "; ECLEAR tables="+result.eclearTablePresence+"; no row values emitted");
   return result;
 }
+
+/** Separate daily registry; never included in legacy SAFE_SQL/queryOnly. */
+export const DAILY_MIGRATIONS=Object.freeze([
+ "0001_initial.sql","0002_owner_auth.sql","0003_owner_passkey.sql","0004_drink_details.sql",
+ "0005_eclear_enrichment_audit.sql","0006_csv_target_audit_v3.sql",
+ "0007_step_image_receipts.sql","0008_drink_day_batches.sql","0009_drink_day_amendments.sql"]);
+export const DAILY_GROUPS=Object.freeze([
+ Object.freeze(["step_image_receipts","step_image_receipt_rows","step_image_asserts"]),
+ Object.freeze(["drink_day_batches","drink_day_batch_rows","drink_day_asserts"]),
+ Object.freeze(["drink_day_amendments"])]);
+const dailyTables=DAILY_GROUPS.flat();
+const dailyQuoted=["d1_migrations",...dailyTables].map(x=>"'"+x+"'").join(",");
+export const DAILY_METADATA_SQL=Object.freeze({
+ schema:"SELECT type,name,tbl_name,sql FROM sqlite_schema WHERE type IN ('table','index') AND (name IN ("+dailyQuoted+") OR tbl_name IN ("+dailyQuoted+")) ORDER BY type,name LIMIT 100",
+ ledger:"SELECT name FROM d1_migrations ORDER BY id LIMIT 100",
+ ...Object.fromEntries(dailyTables.flatMap(t=>[
+  ["columns:"+t,"PRAGMA table_info('"+t+"')"],
+  ["indexes:"+t,"PRAGMA index_list('"+t+"')"],
+  ["fk:"+t,"PRAGMA foreign_key_list('"+t+"')"]]))});
+const dailyIndexNames=Object.freeze(["drink_day_amend_day",...dailyTables.flatMap(t=>[1,2].map(n=>"sqlite_autoindex_"+t+"_"+n))]);
+export const DAILY_INDEX_SQL=Object.freeze(Object.fromEntries(dailyIndexNames.map(n=>[n,"PRAGMA index_xinfo('"+n+"')"])));
+const keysAre=(x,keys)=>!!x&&typeof x==="object"&&!Array.isArray(x)&&Object.keys(x).sort().join("|")===[...keys].sort().join("|");
+const canon=x=>Array.isArray(x)?x.map(canon):x&&typeof x==="object"?Object.fromEntries(Object.keys(x).sort().map(k=>[k,canon(x[k])])):x;
+const eq=(a,b)=>JSON.stringify(canon(a))===JSON.stringify(canon(b));
+function exactRows(rows,keys,identity){
+ assert(Array.isArray(rows)&&rows.length<100,"METADATA_INCOMPLETE");
+ const seen=new Set();for(const x of rows){assert(keysAre(x,keys),"METADATA_FIELDS");const id=identity(x);assert(!seen.has(id),"METADATA_DUPLICATE");seen.add(id);}
+}
+function verifyDailyShape(v){
+ assert(keysAre(v,["complete","changed","schema","ledger","tables"])&&v.complete===true&&v.changed===false,"METADATA_UNVERIFIED");
+ exactRows(v.schema,["type","name","tbl_name","sql"],x=>x.name);
+ assert(v.schema.every(x=>["table","index"].includes(x.type)&&["d1_migrations",...dailyTables].includes(x.tbl_name)&&typeof x.name==="string"&&(x.sql===null||typeof x.sql==="string")),"SCHEMA_SCOPE");
+ assert(v.tables&&typeof v.tables==="object"&&!Array.isArray(v.tables)&&Object.keys(v.tables).every(t=>dailyTables.includes(t)),"TABLE_SCOPE");
+ for(const [t,m] of Object.entries(v.tables)){
+  assert(keysAre(m,["columns","indexes","foreignKeys","indexColumns"]),"TABLE_FIELDS");
+  exactRows(m.columns,["cid","name","type","notnull","dflt_value","pk"],x=>x.cid);
+  exactRows(m.indexes,["seq","name","unique","origin","partial"],x=>x.name);
+  exactRows(m.foreignKeys,["id","seq","table","from","to","on_update","on_delete","match"],x=>x.id+":"+x.seq);
+  assert(keysAre(m.indexColumns,m.indexes.map(i=>i.name)),"INDEX_FIELDS");
+  for(const [n,rows] of Object.entries(m.indexColumns)){assert(dailyIndexNames.includes(n),"INDEX_SCOPE");exactRows(rows,["seqno","cid","name","desc","coll","key"],x=>x.seqno);}
+  assert(v.schema.some(x=>x.type==="table"&&x.name===t),"TABLE_MISSING");
+ }
+ if(v.ledger!==null)exactRows(v.ledger,["name"],x=>x.name);
+}
+export function classifyDailySchema(observed,reference){
+ const blocked=reason=>({status:"BLOCKED",reason,migrations:[],pending:[]});
+ try{
+  verifyDailyShape(observed);verifyDailyShape(reference);
+  const hasLedger=observed.schema.some(x=>x.type==="table"&&x.name==="d1_migrations");
+  if(observed.ledger===null&&!hasLedger)return {status:"UNKNOWN",reason:"LEDGER_MISSING",migrations:[],pending:[]};
+  assert(hasLedger&&observed.ledger!==null,"LEDGER_INCONSISTENT");
+  const names=observed.ledger.map(x=>x.name);
+  assert(eq(reference.ledger.map(x=>x.name),DAILY_MIGRATIONS),"REFERENCE_INVALID");
+  assert(names.length>=6&&names.length<=9&&eq(names,DAILY_MIGRATIONS.slice(0,names.length)),"LEDGER_PREFIX");
+  const migrations=DAILY_GROUPS.map((group,i)=>{
+   const applied=names.includes(DAILY_MIGRATIONS[i+6]);
+   const actual=observed.schema.filter(x=>group.includes(x.tbl_name));
+   const expected=reference.schema.filter(x=>group.includes(x.tbl_name));
+   const present=group.filter(t=>Object.hasOwn(observed.tables,t));
+   assert(applied?present.length===group.length&&eq(actual,expected)&&group.every(t=>eq(observed.tables[t],reference.tables[t])):present.length===0&&actual.length===0,"SCHEMA_MISMATCH_"+(i+7));
+   return {name:DAILY_MIGRATIONS[i+6],status:applied?"PRESENT_VERIFIED":"ABSENT"};
+  });
+  return {status:"VERIFIED_PREFIX",migrations,pending:migrations.filter(m=>m.status==="ABSENT").map(m=>m.name)};
+ }catch(e){return blocked(typeof e?.message==="string"&&/^[A-Z_0-9]+$/.test(e.message)?e.message:"SCHEMA_UNVERIFIED");}
+}
+
+export const DAILY_CONFIRMATION="READ LIFELOG DAILY D1 METADATA ONLY";
+export function assertDailyContext(env){
+ assertManualContext({...env,CONFIRMATION:env.CONFIRMATION===DAILY_CONFIRMATION?CONFIRMATION:"INVALID"});
+ assert.equal(env.METADATA_PROFILE,"daily","PROFILE");
+ assert(/^[a-f0-9]{40}$/.test(env.CANDIDATE_HEAD??""),"CANDIDATE_HEAD");
+ assert(/^APR-[0-9]{1,12}$/.test(env.APPROVAL_REF??""),"APPROVAL_REF");
+ assert.equal(env.READ_SCOPE_ATTESTATION,"D1_READ_ONLY_VERIFIED","READ_SCOPE_REQUIRED");
+ return true;
+}
+const dailyKeys={schema:["type","name","tbl_name","sql"],ledger:["name"],columns:KEYS.columns,indexes:KEYS.indexes,fk:KEYS.foreignKeys,index:["seqno","cid","name","desc","coll","key"]};
+function sanitizeDaily(rows,kind){
+ assert(Array.isArray(rows)&&rows.length<100,"METADATA_INCOMPLETE");
+ const fields=dailyKeys[kind];assert(fields,"METADATA_KIND");
+ for(const row of rows){
+  assert(keysAre(row,fields),"METADATA_FIELDS");
+  for(const v of Object.values(row))assert(v===null||isInteger(v)||typeof v==="number"&&Number.isSafeInteger(v)&&v>=-2||safeString(v,22000),"METADATA_VALUE");
+  if(kind==="schema"){
+   assert(["table","index"].includes(row.type)&&identifier(row.name)&&identifier(row.tbl_name)&&["d1_migrations",...dailyTables].includes(row.tbl_name),"SCHEMA_SCOPE");
+   assert(row.sql===null||typeof row.sql==="string"&&/^CREATE (?:TABLE|(?:UNIQUE )?INDEX)\b/i.test(row.sql.trim()),"SCHEMA_DDL");
+  }else if(kind==="ledger")assert(safeString(row.name,160)&&/^[a-zA-Z0-9_.\/-]+$/.test(row.name),"LEDGER_NAME");
+  else if(kind==="columns")assert(isInteger(row.cid)&&identifier(row.name)&&safeString(row.type,120)&&[0,1].includes(row.notnull)&&isInteger(row.pk)&&(row.dflt_value===null||safeString(row.dflt_value,240)),"COLUMN");
+  else if(kind==="indexes")assert(isInteger(row.seq)&&identifier(row.name)&&[0,1].includes(row.unique)&&["c","u","pk"].includes(row.origin)&&[0,1].includes(row.partial),"INDEX");
+  else if(kind==="fk")assert(isInteger(row.id)&&isInteger(row.seq)&&identifier(row.table)&&identifier(row.from)&&(row.to===null||identifier(row.to))&&["on_update","on_delete","match"].every(k=>safeString(row[k],24)&&/^[A-Z ]+$/.test(row[k])),"FOREIGN_KEY");
+  else if(kind==="index")assert(isInteger(row.seqno)&&Number.isSafeInteger(row.cid)&&row.cid>=-2&&(row.name===null||identifier(row.name))&&[0,1].includes(row.desc)&&[0,1].includes(row.key)&&safeString(row.coll,120),"INDEX_COLUMN");
+ }
+ return rows;
+}
+// Caller supplies a registered identifier, never SQL. This function stays private.
+async function dailyQuery(fetchFn,env,id,index=false){
+ const registry=index?DAILY_INDEX_SQL:DAILY_METADATA_SQL;
+ assert(Object.hasOwn(registry,id),"DAILY_QUERY_ID");
+ const sql=registry[id];
+ assert(!sql.includes(";")&&/^(SELECT |PRAGMA (?:table_info|index_list|foreign_key_list|index_xinfo)\()/i.test(sql),"DAILY_SQL");
+ const data=await callJson(fetchFn,"https://api.cloudflare.com/client/v4/accounts/"+env.CLOUDFLARE_ACCOUNT_ID+"/d1/database/"+DATABASE_ID+"/query",{method:"POST",headers:{Authorization:"Bearer "+env.CLOUDFLARE_API_TOKEN,"Content-Type":"application/json"},body:JSON.stringify({sql,params:[]})});
+ assert(data.success===true&&Array.isArray(data.result)&&data.result.length===1&&data.result[0].success===true,"DAILY_QUERY_FAILED");
+ const result=data.result[0];
+ assert(result.meta?.changes===0&&result.meta?.changed_db===false,"DAILY_CHANGE_META");
+ return sanitizeDaily(result.results,index?"index":id.split(":")[0]);
+}
+async function dailySnapshot(fetchFn,env){
+ const schema=await dailyQuery(fetchFn,env,"schema");
+ const ledger=schema.some(r=>r.type==="table"&&r.name==="d1_migrations")?await dailyQuery(fetchFn,env,"ledger"):null;
+ const tables={};
+ for(const t of dailyTables)if(schema.some(r=>r.type==="table"&&r.name===t)){
+  const columns=await dailyQuery(fetchFn,env,"columns:"+t),indexes=await dailyQuery(fetchFn,env,"indexes:"+t),foreignKeys=await dailyQuery(fetchFn,env,"fk:"+t),indexColumns={};
+  for(const i of indexes){assert(Object.hasOwn(DAILY_INDEX_SQL,i.name),"INDEX_SCOPE");assert(!Object.hasOwn(indexColumns,i.name),"INDEX_DUPLICATE");indexColumns[i.name]=await dailyQuery(fetchFn,env,i.name,true);}
+  tables[t]={columns,indexes,foreignKeys,indexColumns};
+ }
+ const snapshot={complete:true,changed:false,schema,ledger,tables};
+ verifyDailyShape(snapshot);
+ return snapshot;
+}
+export async function readDailyMetadata(fetchFn,env,configText){
+ assertDailyContext(env);validateLocalConfig(configText);
+ assert(/^[0-9a-fA-F]{32}$/.test(env.CLOUDFLARE_ACCOUNT_ID??""),"ACCOUNT_ID_INVALID");
+ assert(typeof env.CLOUDFLARE_API_TOKEN==="string"&&env.CLOUDFLARE_API_TOKEN.length>=12,"READ_TOKEN_MISSING");
+ assert(typeof env.GH_TOKEN==="string"&&env.GH_TOKEN.length>=12,"GITHUB_TOKEN_MISSING");
+ const {checkSchema}=await import("./step-drink-release-preflight.mjs");
+ await checkGithubMainSha(fetchFn,env);await checkDatabaseIdentity(fetchFn,env);
+ const first=await dailySnapshot(fetchFn,env);
+ await checkGithubMainSha(fetchFn,env);await checkDatabaseIdentity(fetchFn,env);
+ const second=await dailySnapshot(fetchFn,env);
+ await checkGithubMainSha(fetchFn,env);await checkDatabaseIdentity(fetchFn,env);
+ assert(eq(first,second),"METADATA_CHANGED");
+ const classification=checkSchema(second);
+ // Never return DDL, database identifiers, credentials or arbitrary error detail.
+ return {profile:"daily",target:"uat-existing",mainSha:env.TARGET_SHA,candidateHead:env.CANDIDATE_HEAD,approvalRef:env.APPROVAL_REF,status:classification.status,pending:classification.status==="VERIFIED_PREFIX"?classification.pending:[],authorization:false,atomicSnapshot:false};
+}
+export function renderDailySummary(data){
+ assert(data.profile==="daily"&&data.target==="uat-existing"&&/^[a-f0-9]{40}$/.test(data.mainSha)&&/^[a-f0-9]{40}$/.test(data.candidateHead)&&/^APR-[0-9]{1,12}$/.test(data.approvalRef)&&["VERIFIED_PREFIX","BLOCKED","UNKNOWN"].includes(data.status)&&Array.isArray(data.pending)&&data.pending.every(x=>DAILY_MIGRATIONS.slice(6).includes(x)),"SUMMARY");
+ return ["### Daily metadata only","- Target: uat-existing","- Main SHA: "+data.mainSha,"- Candidate HEAD: "+data.candidateHead,"- Approval reference: "+data.approvalRef,"- Classification: "+data.status,"- Pending: "+(data.pending.join(", ")||"(none reported)"),"- Two observations; not an atomic snapshot; not authorization.",""].join("\n");
+}
+export async function runDailyRemote(env=process.env,fetchFn=fetch){
+ const result=await readDailyMetadata(fetchFn,env,readFileSync("wrangler.jsonc","utf8"));
+ if(env.GITHUB_STEP_SUMMARY)appendFileSync(env.GITHUB_STEP_SUMMARY,renderDailySummary(result),{encoding:"utf8",flag:"a"});
+ console.log("Daily metadata classification: "+result.status+"; no row values emitted");
+ if(result.status!=="VERIFIED_PREFIX")throw Error("DAILY_METADATA_BLOCKED");
+ return result;
+}
+// Entry point must be after daily registry initialization. Legacy CLI unchanged.
 if(process.argv[1]&&new URL("file://"+process.argv[1]).href===import.meta.url){
-  if(process.argv.length!==3||process.argv[2]!=="--remote")
-    throw Error("MANUAL_REMOTE_INVOCATION_ONLY; offline tests use node --test");
-  try{await runRemote();}
-  catch{console.error("D1_METADATA_INSPECTION_FAILED (reason intentionally redacted)");process.exitCode=1;}
+ if(process.argv.length!==3||!["--remote","--remote-daily"].includes(process.argv[2]))throw Error("MANUAL_REMOTE_INVOCATION_ONLY");
+ void (async()=>{try{
+  if(process.argv[2]==="--remote-daily")await runDailyRemote();
+  else {assert(!process.env.METADATA_PROFILE||process.env.METADATA_PROFILE==="eclear","PROFILE");await runRemote();}
+ }catch{console.error("D1_METADATA_INSPECTION_FAILED (reason intentionally redacted)");process.exitCode=1;}})();
 }

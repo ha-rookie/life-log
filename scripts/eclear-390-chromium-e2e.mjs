@@ -26,10 +26,12 @@ const vite=spawn("npm",["run","dev:ui","--","--port","5187","--strictPort"],{std
 let chrome,ws,seq=0,mode="ok",confirmed=0,readbacks=0,normal=0;
 let syntheticDrink=null,lastDrinkPost=null,lastDrinkPatch=null,lastHistoryQuery=null,lastManualRange=null,lastNormalPost=null;
 let expiredInterceptions=0;
+let dailyAnalytics=true,auditRead=true;
 const auditRequestLog=[];
 const syntheticManualDay=new Date(Date.now()+9*3600000-45*86400000).toISOString().slice(0,10);
 const pending=new Map();
 const calls=[];
+let a0Checking=false,a0Mutation=0,a0Leak=0;
 const blockedRemoteOrigins=new Set();
 // All Chromium HTTP(S) traffic is intercepted: localhost is the *only*
 // allowed host. Test data must never reach any live UAT or production endpoint.
@@ -46,6 +48,17 @@ const encode=x=>Buffer.from(JSON.stringify(x)).toString("base64");
 const roundSynthetic=x=>Math.round(x*100)/100;
 async function intercept(p){
  const url=new URL(p.request.url);
+ if(a0Checking){
+   // PasskeySetup mounts again when entering the data page; status is a
+   // read-only POST (verified passkey-auth.ts status handler). Only the exact
+   // endpoint with an empty JSON object is exempt; all other POSTs fail.
+   if(url.pathname.startsWith("/api/")&&!["GET","HEAD"].includes(p.request.method)&&
+     !(url.pathname==="/api/auth/passkey/status"&&!url.search&&p.request.method==="POST"&&p.request.postData==="{}")){
+     a0Mutation++;console.error("A0 unexpected mutation",p.request.method,url.pathname);
+   }
+   if((p.request.url+" "+(p.request.postData??"")).includes("screenshot_transcription")||
+      (p.request.postData??"").includes("876543"))a0Leak++;
+ }
  if(url.protocol==="http:"||url.protocol==="https:"){
    if(url.origin!=="http://127.0.0.1:5187"){
      blockedRemoteOrigins.add(url.origin);
@@ -77,6 +90,10 @@ async function intercept(p){
    if(mode==="dashboard-expired"){code=403;data={error:"AUTH_REQUIRED"};}
    if(mode==="dashboard-unavailable"){code=503;data={error:"SERVICE_UNAVAILABLE"};}
  }
+ else if(path==="/api/step-drink-capabilities"){data={version:1,stepRead:true,stepWrite:true,drinkRead:false,drinkWrite:false,analyticsAvailable:dailyAnalytics,exportMaxDays:dailyAnalytics?366:30,auditStepRead:auditRead,auditDrinkRead:false};}
+ else if(path==="/api/mvp/export"){data={synthetic:"CSV response"};}
+ else if(path==="/api/step-drink-audit/index"){data={schemaVersion:1,kind:"step",items:[{day:url.searchParams.get("from"),operationId:"d3720000-0000-4000-8000-000000000001"}],next:null};}
+ else if(path==="/api/step-drink-audit/operation"){data={schemaVersion:1,kind:"step",operationId:url.searchParams.get("operationId"),header:{operation_id:url.searchParams.get("operationId"),expected_rows:1},rows:[{steps:0}],events:[]};}
  else if(path==="/api/eclear/enrichment/preview"){
   data={status:"preview",reviewToken:"synthetic-token",total:1,newMeasurements:0,enrichMeasurements:1,enrichCells:5,sameCells:2,conflictMeasurements:0,missingCells:0,unchangedMeasurements:0,classifications:[]};
   if(mode==="conflict"){data.conflictMeasurements=1;data.enrichCells=0;data.enrichMeasurements=0;data.classifications=[{line:2,status:"conflict",reason:"existing_value_conflict",enrichFields:[],conflictFields:["bodyFatPct"]}];}
@@ -256,6 +273,7 @@ async function intercept(p){
      b:summary(q.get("bFrom"),q.get("bTo"),false),
      disclaimer:"Synthetic only; no causal claim."};
  }
+ else if(path==="/api/mvp/record-month"){const month=url.searchParams.get("month");const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);const days=Array.from({length:31},(_,i)=>new Date(Date.parse(month+"-01T00:00:00Z")+i*86400000).toISOString().slice(0,10)).filter(d=>d.startsWith(month)&&d<=today).map(day=>({day,weight:null,steps:null,meals:{lunch:null,dinner:null,late:null,conflict:false},drinks:{state:"unobserved",cups:null,timedCups:0,dailyCups:null},outings:0}));data={version:1,month,through:days.at(-1)?.day??null,days};}
  else if(path==="/api/mvp/meals"||path==="/api/mvp/outings")data={entries:[]};
  else {code=404;data={error:"SYNTHETIC_UNHANDLED"};}
  await cmd("Fetch.fulfillRequest",{requestId:p.requestId,responseCode:code,responseHeaders:[{name:"content-type",value:"application/json"}],body:encode(data)});
@@ -270,7 +288,7 @@ async function wait(check,label,limit=14000){
  while(Date.now()-started<limit){if(await check())return;await sleep(150);}
  const context=ws?.readyState===WebSocket.OPEN
   ?String(await js("document.body?.innerText")).slice(-450)
-  : "PRE_BROWSER_STARTUP (Vite did not become reachable)";
+  : "PRE_BROWSER_STARTUP (browser CDP not connected)";
  throw Error("Timeout "+label+" "+context);
 }
 const contains=t=>js("document.body?.innerText.includes("+JSON.stringify(t)+")");
@@ -295,7 +313,7 @@ try{
  "--disable-background-networking","--no-first-run","--remote-debugging-port=0",
  "--user-data-dir="+join(dir,"profile"),"about:blank"],{stdio:"ignore"});
  let port=0;
- await wait(async()=>{try{port=Number((await readFile(join(dir,"profile","DevToolsActivePort"),"utf8")).split("\n")[0]);return port>0;}catch{return false;}},"Chrome CDP");
+ await wait(async()=>{if(chrome.exitCode!==null||chrome.signalCode!==null)throw Error("CHROME_PROCESS_EXIT:"+chrome.exitCode+":"+chrome.signalCode);try{port=Number((await readFile(join(dir,"profile","DevToolsActivePort"),"utf8")).split("\n")[0]);return port>0;}catch{return false;}},"Chrome CDP startup",45000);
  const tabs=await (await fetch("http://127.0.0.1:"+port+"/json/list")).json();
  ws=new WebSocket(tabs.find(x=>x.type==="page").webSocketDebuggerUrl);
  await new Promise((resolve,reject)=>{ws.addEventListener("open",resolve,{once:true});ws.addEventListener("error",reject,{once:true});});
@@ -318,6 +336,68 @@ try{
  await cmd("Page.navigate",{url:"http://127.0.0.1:5187/#data"});
  await wait(()=>contains("CSVを取り込む"),"React app mounted");
  assert.equal(await js("window.innerWidth"),390);
+ // #320 A0: real React DOM interactions with synthetic values only.
+ const a0="document.querySelector('#step-image-title').closest('section')";
+ const a0Text=t=>js(a0+".innerText.includes("+JSON.stringify(t)+")");
+ const a0Set=async(selector,value)=>{
+   await js("(()=>{const el="+a0+".querySelector("+JSON.stringify(selector)+");"+
+     "const proto=el instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;"+
+     "Object.getOwnPropertyDescriptor(proto,'value').set.call(el,"+JSON.stringify(value)+");"+
+     "el.dispatchEvent(new Event('input',{bubbles:true}));})()");
+ };
+ const a0Click=async(selector)=>assert(await js("(()=>{const e="+a0+".querySelector("+JSON.stringify(selector)+");if(!e||e.disabled)return false;e.click();return true})()"));
+ const a0Button=async(t)=>assert(await js("(()=>{const e=[..."+a0+".querySelectorAll('button')].find(b=>b.textContent.trim()==="+JSON.stringify(t)+");if(!e||e.disabled)return false;e.click();return true})()"));
+ await wait(()=>js("!!document.querySelector('#step-image-title')&&"+a0+".innerText.includes('登録結果を照会')"),"A0 owner dashboard and server capability ready");
+ const a0Today=await js("new Date(Date.now()+9*3600000).toISOString().slice(0,10)");
+ const a0Json=JSON.stringify({version:1,source:"screenshot_transcription",rows:[
+   {date:"2025-12-31",steps:0,weekday:"水"},{date:"2026-01-01",steps:null,weekday:"木"},
+   {date:a0Today,steps:876543}
+ ]});
+ a0Checking=true;
+ const a0InitialCalls=calls.length;
+ async function fillA0(value=a0Json){
+   await a0Set("textarea",value);
+   await wait(()=>js(a0+".querySelector('textarea').value==="+JSON.stringify(value)),"A0 paste");
+   assert.equal(await js(a0+".querySelector('button').disabled"),true,"explicit date confirmation required");
+   await a0Click('p input[type="checkbox"]');
+   await a0Button("候補を確認する");
+ }
+ await fillA0();
+ await wait(()=>a0Text("未登録：1日分"),"unified eligible preview");
+ assert(await a0Text("読取不明"));assert(await a0Text("当日途中・未確定"));
+ assert.equal(await js(a0+".querySelectorAll('li input[type=text]')[0].value"),"0");
+ assert.equal(await js(a0+".querySelectorAll('li input[type=text]')[1].value"),"");
+ await a0Click("li:nth-child(2) input[type=checkbox]");
+ await a0Set("li:nth-child(2) input[type=text]","1234");
+ await wait(()=>js(a0+".querySelectorAll('li input[type=text]')[1].value==='1234'"),"A0 edit");
+ await a0Set("li:nth-child(2) input[type=text]","1000001");
+ await wait(()=>a0Text("0〜1000000"),"A0 invalid edit");
+ assert.equal(await js(a0+".querySelectorAll('li input[type=text]')[1].value"),"1234");
+ await a0Click("li:nth-child(2) input[type=checkbox]");
+ await wait(()=>a0Text("未登録：1日分"),"A0 exclude");
+ assert.equal(await js(a0+".querySelectorAll('li input[type=text]')[1].disabled"),true);
+ assert.equal(await js("!!"+a0+".querySelector('textarea')&&[..."+a0+".querySelectorAll('button')].some(b=>b.textContent.includes('確認して一括登録'))"),false);
+ assert.equal(calls.length,a0InitialCalls,"A0 paste/edit/exclude made API calls");
+ assert.equal(await js("JSON.stringify([Object.entries(localStorage),Object.entries(sessionStorage)]).includes('876543')"),false);
+ await a0Set("textarea",a0Json+" ");
+ await wait(()=>js(a0+".querySelectorAll('li').length===0&&"+a0+".querySelector('button').disabled"),"A0 invalidated on raw edit");
+ await a0Button("候補を消去");
+ await fillA0(JSON.stringify({version:1,source:"fit",rows:[{date:"2026-01-01",steps:1}]}));
+ await wait(()=>a0Text("登録は行っていません"),"A0 wrong source rejected");
+ assert.equal(await js(a0+".querySelectorAll('li').length"),0);
+ await a0Button("候補を消去");
+ await fillA0();await wait(()=>a0Text("未登録：1日分"),"A0 re-preview");
+ await js("window.dispatchEvent(new PageTransitionEvent('pagehide'))");
+ await wait(()=>js(a0+".querySelector('textarea').value===''&&"+a0+".querySelectorAll('li').length===0"),"A0 simulated pagehide clears");
+ await fillA0();await wait(()=>a0Text("未登録：1日分"),"A0 before navigate");
+ await js("location.hash='home'");
+ await wait(()=>js("!document.querySelector('#step-image-title')"),"A0 unmount");
+ await js("location.hash='data'");
+ await wait(()=>js("!!document.querySelector('#step-image-title')&&"+a0+".querySelector('textarea').value===''"),"A0 re-entry cleared");
+ assert.equal(a0Mutation,0,"A0 must not write");assert.equal(a0Leak,0,"A0 must not transmit candidates");
+ assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false,"A0 390px overflow");
+ a0Checking=false;
+ console.log("STEP_IMAGE_A0_CHROMIUM_INTERACTION_PASS");
  await upload();
  await click("体組成の不足項目だけ補完");
  await click("不足項目を確認する");
@@ -423,6 +503,16 @@ try{
  await cmd("Page.navigate",{url:"http://127.0.0.1:5187/#record"});
  await wait(()=>js("Boolean(document.querySelector('#drink-cups-new'))"),"drink form mounted");
  await wait(()=>js("Boolean(document.querySelector('#steps-day'))"),"daily manual fields mounted");
+ await wait(()=>js("!!document.querySelector('[data-selected-day]')"),"calendar mounted");
+ const originalDay=await js("document.querySelector('[data-selected-day]').dataset.selectedDay");
+ await js("[...document.querySelectorAll('.calendar-nav button')].find(b=>b.textContent==='前日').click()");
+ const chosenDay=await js("document.querySelector('[data-selected-day]').dataset.selectedDay");
+ assert.notEqual(chosenDay,originalDay);
+ await wait(()=>js("['#steps-day','#meal-day','#outing-day','#drink-day-new'].every(s=>document.querySelector(s)?.value==="+JSON.stringify(chosenDay)+")"),"calendar date propagated");
+ assert.equal(await js("document.querySelector('#drink-clock-new').value"),"");
+ await js("[...document.querySelectorAll('.calendar-nav button')].find(b=>b.textContent==='翌日').click()");
+ await wait(()=>js("document.querySelector('#steps-day').value==="+JSON.stringify(originalDay)),"calendar return");
+ assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false);
  const jstYesterday=new Date(Date.now()+9*3600000-86400000).toISOString().slice(0,10);
  const completedDefault=await js(`(()=>({
    steps:document.querySelector('#steps-day')?.value,
@@ -633,6 +723,61 @@ try{
  assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false,"drink form 390px overflow");
  assert.equal(await js("window.innerWidth"),390);
  assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false,"390px overflow");
+ // D residual: deliberately hold successful synthetic network responses
+ // AFTER receipt, so late results can still resolve even after policy changes.
+ // Capture abort signals and download attempts without writing personal files.
+ await js(`(()=>{
+   const original=window.fetch.bind(window),anchor=HTMLAnchorElement.prototype.click;
+   window.__dHold={};window.__dPending={};window.__dDownloads=0;
+   HTMLAnchorElement.prototype.click=function(){if(this.download){window.__dDownloads++;return;}return anchor.call(this);};
+   window.fetch=async(input,init)=>{
+     const path=new URL(typeof input==='string'?input:input.url,location.href).pathname;
+     const hold=window.__dHold[path];
+     const response=await original(input,init);
+     if(hold){delete window.__dHold[path];await new Promise(resolve=>{window.__dPending[path]={release:resolve,signal:init?.signal};});}
+     return response;
+   };
+ })()`);
+ const comparePath="/api/mvp/compare",evidencePath="/api/mvp/experiments/evidence",csvPath="/api/mvp/export",auditPath="/api/step-drink-audit/index";
+ const hold=path=>js("window.__dHold["+JSON.stringify(path)+"]=true");
+ const held=path=>js("Boolean(window.__dPending["+JSON.stringify(path)+"])");
+ const aborted=path=>js("Boolean(window.__dPending["+JSON.stringify(path)+"]?.signal?.aborted)");
+ const release=path=>js("(()=>{const p="+JSON.stringify(path)+";window.__dPending[p].release();delete window.__dPending[p];})()");
+ const policy=async(value,audit=true)=>{dailyAnalytics=value;auditRead=audit;await js("window.dispatchEvent(new Event('focus'))");};
+ await hold(comparePath);await hold(evidencePath);
+ await click("期間を比較");await click("この実験の前後を比較");
+ await wait(async()=>await held(comparePath)&&await held(evidencePath),"both late analysis responses held");
+ await policy(false);
+ await wait(()=>contains("長期分析は現在利用停止中"),"analysis policy off");
+ assert.equal(await contains("生活習慣の仮説検証"),false);
+ assert.equal(await contains("2期間の体重・生活比較"),false);
+ assert(await contains("合成：散歩の実験"),"plan preserved when analytics off");
+ await policy(true);
+ await wait(()=>contains("2期間の体重・生活比較"),"analysis policy restored");
+ await release(comparePath);await release(evidencePath);await sleep(300);
+ assert.equal(await contains("期間内の最初の実測"),false,"late compare discarded after re-enable");
+ assert.equal(await contains("開始前と実行期間の比較"),false,"late evidence discarded after re-enable");
+ await click("期間を比較");await wait(()=>contains("期間内の最初の実測"),"fresh compare usable");
+ console.log("PASS D_DYNAMIC_ANALYTICS: off/on and late compare/evidence discarded");
+ await cmd("Page.navigate",{url:"http://127.0.0.1:5187/#data"});
+ await wait(()=>contains("CSVを書き出す"),"data tab");
+ await js("[...document.querySelectorAll('details')].find(x=>x.querySelector('summary')?.textContent.includes('CSVを書き出す')).open=true");
+ await wait(()=>contains("現在の出力上限：366日"),"long CSV available");
+ await js(`(()=>{const el=document.querySelector('[aria-labelledby=export-title] input[type=date]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'2026-01-01');el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+ await hold(csvPath);await click("CSVを書き出す");await wait(()=>held(csvPath),"late CSV held");
+ await policy(false);await wait(()=>contains("現在の出力上限：30日"),"short CSV only");await wait(()=>aborted(csvPath),"long CSV signal aborted");
+ await release(csvPath);await sleep(300);assert.equal(await js("window.__dDownloads"),0,"revoked long CSV not saved");
+ await click("CSVを書き出す");await wait(()=>contains("現在は 30 日以内"),"long range explicitly rejected");
+ console.log("PASS D_DYNAMIC_CSV: abort and no file after policy revocation");
+ await wait(()=>contains("歩数・飲酒の監査原本"),"audit panel");
+ await hold(auditPath);await click("監査原本JSONを取得");await wait(()=>held(auditPath),"audit held");
+ await click("中断");await wait(()=>aborted(auditPath),"audit cancellation signal");await release(auditPath);
+ await wait(()=>contains("取得を中断しました"),"audit interruption visible");assert.equal(await js("window.__dDownloads"),0,"cancelled audit not saved");
+ await hold(auditPath);await click("監査原本JSONを取得");await wait(()=>held(auditPath),"audit held before policy loss");
+ await policy(false,false);await wait(()=>js("!document.querySelector('#step-drink-audit-title')"),"audit permission removed");
+ await wait(()=>aborted(auditPath),"audit unmount abort");await release(auditPath);await sleep(300);assert.equal(await js("window.__dDownloads"),0,"revoked audit not saved");
+ await policy(true,true);await wait(()=>contains("歩数・飲酒の監査原本"),"audit permission restored");
+ console.log("PASS D_AUDIT_ABORT: cancel and permission loss prevent output");
  // An already-open SPA must distinguish expired authentication from outage.
  // 503 remains an in-app error; 403 navigates to the same-origin login screen.
  mode="dashboard-unavailable";
@@ -646,9 +791,10 @@ try{
  await wait(()=>contains("SYNTHETIC LOGIN ENTRY"),"raw 403 drinks API redirects to login",22000);
  assert.equal(await js("location.pathname"),"/login","drink 403 directs to passkey login");
  mode="dashboard-expired";
- await cmd("Page.navigate",{url:"http://127.0.0.1:5187/?syntheticAuthCase=403#home"});
+ await cmd("Page.navigate",{url:"http://127.0.0.1:5187/?syntheticAuthCase=403#data"});
  await wait(()=>contains("SYNTHETIC LOGIN ENTRY"),"403 dashboard routes to same-origin login",22000);
  assert.equal(await js("location.pathname"),"/login","403 directs to local passkey login entry");
+ assert.equal(await js("!!document.querySelector('#step-image-title')"),false,"no A0 panel after denial");
  assert.deepEqual([...blockedRemoteOrigins],[],"Chrome tried to request a non-local host");
  console.log(JSON.stringify({result:"PASS",browser:"Chromium",viewport:390,
   verified:["React UI","file picker","normal import isolation","preview","conflict",

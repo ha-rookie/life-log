@@ -98,3 +98,27 @@ ChatGPT Plus の既存Google Drive接続を使う **任意・別途承認対象�
 - Google Sheetsを本人認証・D1の正本・確実なFIFO queue・改ざんできないResultsとはみなさない。単一Workbookはファイル単位権限であり結果・READタブもEditorが編集できるため、独立したD1確定照合方法が確立するまで成功表示は未検証。新規登録は最初はmanual体重/歩数に限定し、訂正や飲酒/食事の拡張は個別の受入ゲートを通す
 - 正本は ECLEAR 体重 / Google Fit 歩数。他出典のデータは勝手に置換しない
 - `TBD-AI-001`〜`TBD-AI-008` は ADR-0008 に記載。日別の明示禁酒・飲酒あり（杯数不明）・未記録は `Read_DrinkDays` で区別する。Phase Aの文書作成だけでは運用開始・実データ接続・Google認証設定を意味しない
+
+## REQ-015 — 歩数画像の構造化候補プレビュー（#318 / #320 A0）
+本人のデータ管理画面に候補JSONを明示貼付し、最大7日を確認・編集・除外できる。年を本人が確認し、未知/nullと0、当日未完了を区別。登録・既存値との競合解決・OCR・画像送信は別契約。REQ-001/006・NFR-001/002/006維持。
+
+## REQ-016 — 画像転記歩数の本人確定 (#318 / #325)
+D01–D07 Human承認済み (2026-12-04)。完了済みJST日最大7日、0〜300000、出典 screenshot:steps、Fit > manual > screenshot、同値skip・異値hold。本人確認前の保存なし、原子確定と永続receipt/監査、再送は同一結果。#325は合成local D1のみ、A0 #322とは独立。UI/全consumer/AI出典契約/訂正取消/OCR/実運用は別ゲート。
+
+
+## REQ-017 — 日別記録・月間カレンダー（#289 / #370）
+Owner限定でJST日別の観測状態（未観測、明示0、未知、競合）を月単位に読み、歩数・食事・飲酒・会食の入力日を共有する。未保存入力の日付変更は本人確認、処理中・結果不明は保留。過去日を再取得し保存後再表示。既存Remote manual write gateを変更しない。
+
+## REQ-018 — 日付精度の飲酒記録と訂正（#289 / #370）
+実時刻がない飲酒に時刻を付与しない。追加分を酒類別に登録し、未知杯数と非飲酒を区別する。既存時刻付き/CSV原本を維持し、訂正・取消は追記監査、重複判定は出典fingerprintに束縛。競合・出典変更は保留し、確定はOwner/passkey、原子batch、永続receipt。月間/履歴/比較/分析/lag/CSVに同じ有効状態を反映。既存CSV合計と重なる新規飲酒の追加は保留。新規writeとC2 readはlocal-only、remote有効化は別承認。
+
+## REQ-019 — Private PWA CSV共有（#317 / #370）
+Owner/passkey・trusted local runtimeで一時的な一回限りの受信と明示プレビュー。自動登録、raw永続化、公開asset例外なし。Human Upload・Android OS共有受入・remote activationは未承認。
+
+REQ-015/016の統合UI・browser consumersは候補版で実装済み（APP-028）。旧A0独立画面は検証互換のみ。歩数の画像転記訂正取消・AI Bridge・OCRは別契約。#370はコード収束候補で、実運用開始ではない。
+
+## #372 — STEP/C2 remote-ready candidate (Human approved local implementation only)
+REQ-016/018: Android HTTPS Owner/passkey may use independently configured STEP/C2 receipt/read and preview/confirm capabilities; disabled by default. C2 read remains on once data exists, including after write stop. No remote settings, migration, deployment, real data or PWA scope under this contract. See ARCH-027 and design/step-drink-remote-activation.md.
+
+### REQ-018/019 daily-first D (approved candidate)
+Mandatory daily entry, correction, calendar, 30-day history, receipts and complete stored audit retrieval; long analysis separately available. No silent fallback, no change to full MVP completion. See daily release design.

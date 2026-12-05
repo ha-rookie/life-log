@@ -220,3 +220,33 @@ Baseline main `9a6bf549707c0d726dd5b65e4fc0c7334799f340`。Phase Aの設計PRは
 **Security stop:** TBD-AI-007 (writable Sheet has untrusted Results, no independent D1 success proof) and TBD-AI-008 (resume/backlog/snapshot controls) are **blocking** for activating writes. Sheet `Results` alone is not D1 proof; read-only and write-enabled acceptance are independent.
 
 **Evidence gap / stop:** No Google credential/shared workbook, Cron Worker, D1 ledger schema, synthetic sync E2E, production release or user acceptance is created in #299. Independent Phase implementations and permissions are required. The established #31 Android MVP acceptance is not replaced.
+
+## #320 — REQ-015 / APP-026 / ADR-0011
+ tests/step-image-candidates.test.ts と tests/step-image-import-ui.test.tsx で合成JSONの検証、NULL/0、編集・除外、明示未登録表示を確認予定。既存CIと別のAndroid受入・独立レビューを維持。A1/B/Cは未実装。
+
+## #325 — REQ-016 / ARCH-026 / APP-027 / ADR-0012
+src/worker/step-image-import.ts / index.ts、0007 migration、tests/step-image-import.test.ts、scripts/validate-schema.py。合成local D1の認証/CSRF、無変更preview、0/上限/日付、競合・stale、原子rollback、owner/session、receipt/replayを検証予定。実運用とUI・全consumer・AI bridge・訂正取消・独立レビューは未成立。
+
+
+## #370 — 統合リリース候補 Traceability (proposed)
+| Requirement / Design | Runtime / schema | Acceptance evidence |
+|---|---|---|
+| REQ-015/016 / APP-026–028 / ADR-0011/12 | StepImageRegistration, step-image-import, steps-trend, summary, metrics, 0007 | step-image-*.test.*, steps-trend-worker, dashboard, integrated browser/SQL readback, zero vs null, fit priority |
+| REQ-017 / APP-028 | RecordCalendar, ManualEntry, MvpFeatures, record-month | record-calendar, record-month, real browser old month / dirty / save refresh |
+| REQ-018 / APP-029 / ARCH-027 | drink-day-batch/amend/read/effective, metrics/lag/mvp, 0008/0009 | drink-day-*.test.*, real browser registration, source change 409, correction UI/receipt/cancellation, CSV and same-day step, immutable D1 readback |
+| REQ-019 / APP-030 | private-share, private-share-auth, manifest, share-sw | private-share tests, actual local controlled SW preview, one-use/no auto-write/no cache |
+| NFR-001/002/006, ARCH-027 | owner/passkey, default disabled gate, migrations | validate-schema.py, release-candidate-compatibility.test.ts, full existing CI |
+
+Inherited #369 exact 755c33ae880f4dbfa00c11ee335522624c0417ac: 427/427, 50 suites, actual 390px Owner/Worker/D1 E2E. Final #370 candidate evidence must be checked on its own SHA. Independent review, Android physical acceptance, remote activation/migration, AI Bridge/OCR remain unfulfilled or separate. Prior "planned" statements above describe historical slice evidence, not current release status.
+
+## #372 remote-ready delta (proposed)
+| REQ-016/018, ARCH-027, APP-028/029 | step-drink-capabilities, index, STEP/C2 handlers and UI | step-drink-capabilities.test.ts, existing local D1/browser, release-candidate-compatibility, UI tests; actual Android/Worker CPU pending |
+
+| #372 contract A / REQ-018 / ARCH-027 / APP-029 | drink-day-effective/read, mvp-features | same-snapshot reference A/B in step-drink-capabilities.test.ts; dense 30/90/366, source drift/corruption/NULL/0, complete CSV/audit and full CI; actual CPU/Android still separate |
+
+| REQ-018/019 D / ARCH-027 / APP-029 | #372 / #374 | daily availability, audit index/operation, Android audit UI, compatibility and security tests | Candidate D; actual CPU/device separate |
+
+| #372 O-L | scripts/d1-schema-readonly.check.mjs; step-drink-release-preflight.check.mjs | isolated actual migration metadata, ordered state/approval and CPU/cost evidence fixtures | Local only; remote evidence pending; independent review N/A (prohibited) |
+
+## Current governance correction (2026-12-05)
+Independent review is prohibited and not applicable. No reviewer request, Copilot/Codex review or fabricated review evidence. Earlier references are historical and superseded. Development Convergence is based on scoped acceptance, exact candidate SHA and CI; Human Merge Gate is separate and remains mandatory. Operation evidence uses candidateHead (validated PR HEAD), approvedMain (resulting main SHA), convergenceVerified and humanMergeApproved, not independentReview. Daily metadata workflow uses candidate_head/CANDIDATE_HEAD. No remote or configuration authorization is implied.

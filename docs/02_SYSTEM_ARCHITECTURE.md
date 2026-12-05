@@ -142,3 +142,19 @@ Access保護対象URLと本人ID、別Preview/Production D1、Workers runtime en
 **Review stop:** 一つのWorkbookのファイル共有権限で `Commands` のみをEditorにし `Results/Read_*` を同じアカウントから改ざん不能にすることはできない。**writeを有効にする前に TBD-AI-007 / 008 と独立した本人確認・検証・期限切れコマンドの拒否を解決する。** `Read_DrinkDays` の明示禁酒/未記録分離を保持する。
 
 **Interfaces and schema:** `docs/03_APPLICATION_ARCHITECTURE.md` の `IF-AI-001..004`、`DATA-AI-001..004` を正本とする。Releaseは #300 → #301 → #302 → #303 の独立段階で、#299の設計PRは配信対象ではない。
+
+## ARCH-026 — 歩数画像確定境界 (#325)
+既存Owner認証を維持、local-only明示opt-inに加え有効な既存passkey sessionを確認。loopback、Origin、Fetch Metadata、intent、JSON制限。新規remote branchなし、デプロイ設定/秘密値変更なし。D1の追加receipt/監査/原子assertionだけを合成DBで検証。ADR-0012参照。
+
+
+## ARCH-027 — 日別統合候補の環境・schema境界 (#370)
+#369の固定成功HEADをmain上の候補として収束。REQ-017–019 / APP-028–030。既存Owner認証を全API・assetで維持。月間GETは既存schemaで動作、新規画像登録・C2・private shareは信頼済みloopback opt-inと既存passkeyのみ（remote flagの追加・設定変更なし）。C2無効時は新規テーブル参照なし。0007→0008→0009は追加CREATE TABLE/INDEXのみ。0001–0006既存行、auth、監査を保持し、remoteへの適用は別承認、main mergeによる既存自動deploy経路にも注意。復旧時に新規原本/receiptを削除せず、機能無効化・互換runtimeへ戻す判断を別途行う。実Android・CPU/費用・実運用未検証。AI Bridge/OCR別。
+
+### ARCH-027 #372 refinement (proposed)
+Trusted UAT target and canonical HTTPS origin + Owner passkey; STEP and C2 read/write independently opted in, writes require read and valid feature key. Local-only flags are not remote opt-ins. C2 read setting is latched operationally after first C2 write; wrong origin/auth/config while enabled fails closed for C2 consumers. Stop new writes, drain previous versions, reconcile receipts; no atomic flag revocation claim. No new migration or deployment config. See design/step-drink-remote-activation.md.
+
+### ARCH-027 contract A (approved local candidate, not released)
+Preserve per-range single atomic D1 snapshot and all source/event/original verification. Request-local groups and bounded independent digest/day tasks (8 maximum); chain sequential, no persistent projection, no migration. Daily input and long analytics release gates may be separated only with explicit availability design/approval: mandatory daily receipt/history/calendar remain complete, no legacy fallback or silent incomplete figures. See remote activation design.
+
+### ARCH-027 D
+Independent C2 analytics availability, not authorization. Existing owner/passkey and read/write boundaries retained; bounded audit snapshots per operation, no schema/config change. See daily release design.

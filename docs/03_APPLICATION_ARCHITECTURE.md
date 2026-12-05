@@ -358,3 +358,28 @@ The real credential selection, secret placement, Cron setup and additions to D1 
 - **Availability/cost:** Separate read snapshot refresh from Commands polling where suitable (daily vs provisional 15-min); don't rewrite 90-day health data 96 times/day by default. Google Sheets quota, new 2026 billing rules, Cloudflare Cron UTC, runtime limits and 429/503 backoff must be verified before choosing schedules; stop/freeze jobs on budget limit or lost credentials.
 - **Recovery:** A stale/old `Commands` row remains untrusted after service resumption. Quarantine over-age/pause-window items rather than executing a backlog on credential restoration. Fail closed when full Sheet data/manifest is not read consistently, and never auto-promote an unknown sync outcome to successful.
 - **Synthetics:** Future tests S15–S20 are added in ADR-0008 for tampered Results, pre-read command mutation, daily alcohol presence, backlogged commands, torn snapshots and lost connector readback. These are not executed in this docs-only PR.
+
+## APP-026 — Screenshot candidate preview (#320 A0)
+入力 {version:1, source:"screenshot_transcription", rows:[{date:"YYYY-MM-DD",steps:integer|null,weekday?:"月".."日"}]}。1–7行、UTF-8 8192 bytes以内、未知キー拒否、厳密日付・重複・未来・曜日・0..1000000を検証。JST今日未完了、null読取不明。年/日付を本人確認し、編集・除外はローカルstateのみ。画面切替/非表示/取消で破棄、登録API・永続化・自動clipboard・送信なし。App既存owner routeとdashboard成功時に表示。A1のsource_id/優先順位・競合・永続化、B OCR、C AI directは未決。ADR-0011参照。
+
+## APP-027 — Step image core (#325)
+POST /api/steps-image/{preview,confirm,receipt}（receiptはread-only）。候補 version=1/source=screenshot_transcription/confirmedDate=true/confirmedSource=true/rows:[{date,steps}]。confirmは candidate + operationId + reviewToken + confirmed=true。候補は日付順に正規化、過去JST日の整数0..300000。全出典activity/lifestyleの関連行を日単位上限12で比較し、異値/曖昧はhold、同値skip、空きのみinsert。review HMACはowner・passkey session hash・operationId・候補digest・完全snapshot digest・5分expiryを結合。confirmで再読後、D1 batch内でsession/expiry・各日の行数と完全行一致をCHECK assertionで保証し、receipt・行監査・新規データ・結果件数を一括確定。receiptは同一operation/digestを再実行せず返す。ACK不明はowner receipt照会、再送の自動化なし。ログ/画像/生tokenなし。A0 UI/consumer/AI契約/訂正取消は別。詳細ADR-0012。
+
+
+## APP-028 — 統合画面と月間読取 (#370)
+REQ-015–017。App/RecordCalendar/ManualEntry/MvpFeatures/StepImageRegistration。GET /api/mvp/record-month?month=YYYY-MM（JST、未来未観測、最大31日、Owner、no-store、D1 read batch）。Fit>manual>screenshot:steps、0≠null、CSV lifestyle歩数は参考のみ。体重・飲酒・食事・会食の原本は保持。画像候補はJSON貼付、日付/出典確認、照合、別の確定承認、receipt。remoteでは候補previewのみ、登録非表示。C1日付変更の未保存保護・結果不明保留。詳細設計は record-calendar-*.md / step-image-unified-ui.md。
+
+## APP-029 — 日付のみ飲酒、訂正と共通read (#370)
+REQ-018。POST /api/drink-day/{preview,confirm,receipt} と /api/drink-day-amend/{inspect,preview,confirm,receipt}。local_dayのみ、recorded_atは監査時刻。drink_day_batches/rows は原本・連番・digest・確定receipt、drink_day_amendments はtarget/revision/action/理由/before/after/source/receipt digestの追記。sourceとevent snapshotをHMACで束縛、D1 CHECK assertionで認証/expiry/競合を同一write batch内で再検証。再送同一結果、失効/不明結果は自動再送なし。変更履歴を検証して有効状態を再構築、source変化時にcoverage失効、取消原本非削除。C2の月間・比較各期間・履歴・metrics/lag・CSVは各rangeごとに同一D1 read batch（複数API間のglobal snapshotではない）。既存CSVとの重複は保留、included/additionalは本人判定、架空時刻・未知0化なし。詳細 design/drink-day-*.md。初期の amended-day 全面holdはeffective appendで置換済み。
+
+## APP-030 — Private PWA共有と候補境界 (#370)
+REQ-019。manifest/share-sw.jsは既存Owner/passkey・local-only、share/csvは2MB上限、短寿命メモリslotとclient/nonce/challenge/session proof、一回消費、既存CSV previewへ接続。未承認icon・Android install/OS shareは別Gate。Remote activation、AI Bridge、OCR、実データは対象外。#370のリリース候補の意味と残Gateは design/step-drink-release-candidate.md。
+
+### APP-028/029 #372 refinement (proposed)
+GET /api/step-drink-capabilities returns private no-store versioned booleans for STEP/C2 read/write from server config and Owner/passkey. UI never authorizes by hostname; receipt and edit controls separated. STEP receipt and C2 inspect/receipt do not depend on signing key when read is enabled. Preview/confirm require write + key + same-origin metadata; existing HMAC/session/source/revision batch guards preserved. C2 consumer routing uses read policy independently of writes. See design/step-drink-remote-activation.md.
+
+### APP-029 performance contract A (approved local candidate)
+Decode originals and project independent days in bounded groups of eight; preserve ordering and full canonical hash and chain validation. Index original and event groups by day/target; compare/experiment aggregate timed alcohol and lifestyle by day once. Full CSV audit bytes and unknown/zero semantics unchanged. No new API, no runtime bypass, no change to write/authorization paths. Same captured synthetic snapshot baseline A/B and complete regression. See remote activation design.
+
+### APP-029 D
+Audit index/operation JSON, 30-day/20-operation page bounds, complete immutable fields and digest validation. Analytics deferred 503, UI explicit unavailable, no stale data. Legacy availability endpoint exposes only analytics policy under existing owner auth; new audit still passkey-only. See daily release design.

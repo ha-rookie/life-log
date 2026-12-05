@@ -55,3 +55,6 @@ Issue専用Branch、設計ID、ADR番号はTemplate規約を継続。本人の�
 - `.github/workflows/life-log-ci.yml` validates both PR and main push with `npm ci`; no Cloudflare Secrets or remote D1 commands.
 - `tests/auth.test.ts`, `tests/worker.test.ts` expand fail-closed negative cases for forged identity, JWT claims, wrong signing key, future validity, unsigned static/API/method variants and D1 read failure.
 - Real Access/production protection remains unverified; main push runs the separate read-only Cloudflare metadata check.
+
+### D candidate paths
+src/worker/step-drink-audit.ts and src/client/StepDrinkAudit.tsx; corresponding tests and daily release design. No migration/config changes.
