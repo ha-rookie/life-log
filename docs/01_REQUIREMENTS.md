@@ -116,3 +116,6 @@ Owner限定でJST日別の観測状態（未観測、明示0、未知、競合�
 Owner/passkey・trusted local runtimeで一時的な一回限りの受信と明示プレビュー。自動登録、raw永続化、公開asset例外なし。Human Upload・Android OS共有受入・remote activationは未承認。
 
 REQ-015/016の統合UI・browser consumersは候補版で実装済み（APP-028）。旧A0独立画面は検証互換のみ。歩数の画像転記訂正取消・AI Bridge・OCRは別契約。#370はコード収束候補で、実運用開始ではない。
+
+## #372 — STEP/C2 remote-ready candidate (Human approved local implementation only)
+REQ-016/018: Android HTTPS Owner/passkey may use independently configured STEP/C2 receipt/read and preview/confirm capabilities; disabled by default. C2 read remains on once data exists, including after write stop. No remote settings, migration, deployment, real data or PWA scope under this contract. See ARCH-027 and design/step-drink-remote-activation.md.

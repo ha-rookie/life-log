@@ -238,3 +238,6 @@ src/worker/step-image-import.ts / index.ts、0007 migration、tests/step-image-i
 | NFR-001/002/006, ARCH-027 | owner/passkey, default disabled gate, migrations | validate-schema.py, release-candidate-compatibility.test.ts, full existing CI |
 
 Inherited #369 exact 755c33ae880f4dbfa00c11ee335522624c0417ac: 427/427, 50 suites, actual 390px Owner/Worker/D1 E2E. Final #370 candidate evidence must be checked on its own SHA. Independent review, Android physical acceptance, remote activation/migration, AI Bridge/OCR remain unfulfilled or separate. Prior "planned" statements above describe historical slice evidence, not current release status.
+
+## #372 remote-ready delta (proposed)
+| REQ-016/018, ARCH-027, APP-028/029 | step-drink-capabilities, index, STEP/C2 handlers and UI | step-drink-capabilities.test.ts, existing local D1/browser, release-candidate-compatibility, UI tests; actual Android/Worker CPU pending |

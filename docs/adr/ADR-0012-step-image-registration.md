@@ -13,3 +13,5 @@ Receipt row reason is explicitly new_image/same_value; for equal existing values
 
 
 #370: UI and browser consumers integrated, source priorities retained. Screenshot correction/retraction, AI Bridge and OCR remain separate. Candidate remains local-only for writes, not remote release authorization.
+
+#372 refinement: independently authorized remote UAT read/receipt and write capability, exact trusted origin plus Owner/passkey, separate review keys. Local-only CSV/PWA rules unchanged. Receipt recovery independent of signing-key rotation; existing HMAC and atomic guard unchanged. Human approved code-only implementation and operational drain/reconcile, not configuration, merge or release. See design/step-drink-remote-activation.md.
