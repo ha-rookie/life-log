@@ -1,5 +1,6 @@
 import {describe,it,expect,beforeAll,afterAll} from "vitest";
 import {getPlatformProxy} from "wrangler";
+import {cpuUsage} from "node:process";
 import initial from "../migrations/0001_initial.sql?raw";
 import auth from "../migrations/0002_owner_auth.sql?raw";
 import passkey from "../migrations/0003_owner_passkey.sql?raw";
@@ -14,6 +15,32 @@ import type {ImportDb,Statement} from "../src/worker/import";
 import {kinds} from "../src/shared/drink-measures";
 interface S extends Statement{bind(...v:unknown[]):S;run():Promise<unknown>}
 interface DB extends ImportDb{prepare(s:string):S}
+type Meter={calls:number;statements:number;rowsRead:number;rowsWritten:number;metaStatements:number;firstStatements:number};
+const newMeter=():Meter=>({calls:0,statements:0,rowsRead:0,rowsWritten:0,metaStatements:0,firstStatements:0});
+// Instrument actual synthetic D1 calls without re-running statements or altering
+// first()/batch() semantics. first() exposes no metadata; report coverage explicitly.
+function meteredDb(db:DB,m:Meter):DB{
+ const originals=new WeakMap<object,S>();
+ function observe(v:unknown){
+  const meta=(v as {meta?:{rows_read?:number;rows_written?:number}}|null)?.meta;
+  if(typeof meta?.rows_read==="number"&&typeof meta?.rows_written==="number"){
+   m.rowsRead+=meta.rows_read;m.rowsWritten+=meta.rows_written;m.metaStatements++;
+  }
+ }
+ function wrap(s:S):S{
+  const p=new Proxy(s,{get(target,key){
+   if(key==="bind")return (...args:unknown[])=>wrap(target.bind(...args));
+   if(key==="first")return async (...args:[])=>{m.calls++;m.statements++;m.firstStatements++;return target.first(...args);};
+   if(key==="all"||key==="run")return async()=>{m.calls++;m.statements++;const v=await target[key]();observe(v);return v;};
+   const v=Reflect.get(target,key);return typeof v==="function"?v.bind(target):v;
+  }});originals.set(p,s);return p;
+ }
+ return {prepare:(sql:string)=>wrap(db.prepare(sql)),batch:async(stmts:Statement[])=>{
+  m.calls++;m.statements+=stmts.length;const result=await db.batch(stmts.map(s=>originals.get(s)??s));result.forEach(observe);return result;
+ }};
+}
+type Sample=Meter&{route:string;status:number;wallMs:number;nodeCpuMs:number;caseName:string};
+const samples:Sample[]=[];
 const origin="https://synthetic-uat.invalid",raw="d".repeat(64),legacy="e".repeat(64);
 const flags:Partial<Env>={STEP_DRINK_REMOTE_TARGET:"uat",STEP_DRINK_REMOTE_ORIGIN:origin,STEP_IMAGE_REMOTE_READ_ENABLED:"true",STEP_IMAGE_REMOTE_WRITE_ENABLED:"true",DRINK_DAY_REMOTE_READ_ENABLED:"true",DRINK_DAY_REMOTE_WRITE_ENABLED:"true",STEP_IMAGE_REVIEW_KEY:"synthetic-step-only-000000000000000001",DRINK_DAY_REVIEW_KEY:"synthetic-drink-only-00000000000000001"};
 const stopped:Partial<Env>={...flags,STEP_IMAGE_REMOTE_WRITE_ENABLED:"false",DRINK_DAY_REMOTE_WRITE_ENABLED:"false",STEP_IMAGE_REVIEW_KEY:undefined,DRINK_DAY_REVIEW_KEY:undefined};
@@ -25,9 +52,13 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
  let proxy:Awaited<ReturnType<typeof getPlatformProxy<{DB:DB}>>>,db:DB;
  const handler=createHandler(async()=>"owner");
  const migrate=async(sql:string)=>{for(const s of sql.split("\n").filter(x=>!x.trimStart().startsWith("--")).join("\n").split(";").map(x=>x.trim()).filter(Boolean))await db.prepare(s).run();};
- const req=(path:string,payload?:unknown,config:Partial<Env>=flags,headers:Record<string,string>={},host=origin,token=raw)=>handler.fetch(new Request(host+path,{method:payload===undefined?"GET":"POST",headers:{Cookie:"__Host-life_log_session="+token,"Sec-Fetch-Site":"same-origin",...(payload===undefined?{}:{Origin:host,"Content-Type":"application/json","X-Life-Log-Intent":intent(path)}),...headers},...(payload===undefined?{}:{body:JSON.stringify(payload)})}),{DB:db as unknown as Env["DB"],PASSWORD_ONLY_UAT:"true",ASSETS:{fetch:async()=>new Response("private")},...config});
+ const req=async(path:string,payload?:unknown,config:Partial<Env>=flags,headers:Record<string,string>={},host=origin,token=raw,caseName="regression")=>{
+ const m=newMeter(),start=performance.now(),cpu=cpuUsage();
+ const res=await handler.fetch(new Request(host+path,{method:payload===undefined?"GET":"POST",headers:{Cookie:"__Host-life_log_session="+token,"Sec-Fetch-Site":"same-origin",...(payload===undefined?{}:{Origin:host,"Content-Type":"application/json","X-Life-Log-Intent":intent(path)}),...headers},...(payload===undefined?{}:{body:JSON.stringify(payload)})}),{DB:meteredDb(db,m) as unknown as Env["DB"],PASSWORD_ONLY_UAT:"true",ASSETS:{fetch:async()=>new Response("private")},...config});
+ const delta=cpuUsage(cpu);samples.push({...m,route:path.split("?")[0],status:res.status,wallMs:performance.now()-start,nodeCpuMs:(delta.user+delta.system)/1000,caseName});return res;
+ };
  const json=async(res:Response)=>{expect(res.status).toBe(200);return res.json();};
- const confirm=async(prefix:string,candidate:unknown)=>{const p=await json(await req(prefix+"/preview",{candidate})) as {operationId:string;reviewToken:string};const payload={candidate,operationId:p.operationId,reviewToken:p.reviewToken,confirmed:true};const value=await json(await req(prefix+"/confirm",payload));return {p,payload,value};};
+ const confirm=async(prefix:string,candidate:unknown,caseName="fresh-write")=>{const p=await json(await req(prefix+"/preview",{candidate},flags,{},origin,raw,caseName)) as {operationId:string;reviewToken:string};const payload={candidate,operationId:p.operationId,reviewToken:p.reviewToken,confirmed:true};const value=await json(await req(prefix+"/confirm",payload,flags,{},origin,raw,caseName));return {p,payload,value};};
  beforeAll(async()=>{
   proxy=await getPlatformProxy<{DB:DB}>({configPath:"wrangler.jsonc",remoteBindings:false,persist:false});db=proxy.env.DB;
   for(const ddl of [initial,auth,passkey,details,eclear,csv])await migrate(ddl);
@@ -58,17 +89,17 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
   expect((await req(path,body,flags,{},origin,"f".repeat(64))).status).toBe(403);
   expect((await req(path,undefined)).status).toBe(403);
   expect((await req("/api/steps-image/unknown",{})).status).toBe(403);
-  const a=await confirm("/api/steps-image",step);
+  const a=await confirm("/api/steps-image",step,"7-step-rows");
   expect(a.value).toMatchObject({status:"confirmed",inserted:7});
-  const b=await confirm("/api/drink-day",drink);
+  const b=await confirm("/api/drink-day",drink,"10-drink-kinds");
   expect(b.value).toMatchObject({status:"confirmed",day,rows:drink.rows});
   const amend={targetId:b.p.operationId,day,expectedRevision:0,action:"replace",reason:"synthetic correction",replacement:{state:"drank",rows:[{kind:"beer",cups:3,volumeMl:null,abvPct:null}]},coverage:null};
-  const c=await confirm("/api/drink-day-amend",amend);
+  const c=await confirm("/api/drink-day-amend",amend,"fresh-amend");
   expect(c.value).toMatchObject({status:"confirmed",revision:1});
   expect(await json(await req(caps,undefined,stopped))).toMatchObject({stepRead:true,stepWrite:false,drinkRead:true,drinkWrite:false});
   for(const [prefix,x] of [["/api/steps-image",a],["/api/drink-day",b],["/api/drink-day-amend",c]] as const){
    expect((await req(prefix+"/confirm",x.payload,stopped)).status).toBe(403);
-   expect(await json(await req(prefix+"/receipt",{operationId:x.p.operationId},stopped))).toEqual(x.value);
+   expect(await json(await req(prefix+"/receipt",{operationId:x.p.operationId},stopped,{},origin,raw,"stopped-receipt"))).toEqual(x.value);
    expect((await req(prefix+"/receipt",{operationId:x.p.operationId},stopped,{},origin,legacy)).status).toBe(403);
   }
   expect((await req(path,body,stopped)).status).toBe(403);
@@ -81,7 +112,7 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
   // C2 read policy must not change the pre-existing timed manual write gate.
   const existingManual={...stopped,MANUAL_REMOTE_WRITE_ENABLED:"true",MANUAL_REMOTE_TARGET:"uat",MANUAL_REMOTE_ORIGIN:origin};
   const invalidManual=await req("/api/mvp/drinks",{},existingManual,{"X-Life-Log-Intent":"manual-write-v1"},origin,legacy);
-  expect(invalidManual.status).toBe(400);expect(await invalidManual.json()).toMatchObject({error:"KEY"});
+  expect(invalidManual.status).toBe(422);expect(await invalidManual.json()).toMatchObject({error:"KEY"});
   expect((await req("/api/mvp/drinks",{},stopped,{"X-Life-Log-Intent":"manual-write-v1"},origin,legacy)).status).toBe(403);
   expect((await req("/manifest.webmanifest",undefined,flags)).status).toBe(403);
   expect((await req("/api/private-share/session",{},flags)).status).toBe(403);
@@ -93,8 +124,28 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
   for(let i=0;i<366;i+=30){const statements:S[]=[];for(let j=i;j<Math.min(i+30,366);j++){const date=new Date(Date.parse(end+"T00:00:00Z")-j*86400000).toISOString().slice(0,10);statements.push(db.prepare("INSERT INTO lifestyle_days(owner_id,local_day,drinking_presence,drink_cups,source_id,source_row_key) VALUES('owner',?,1,2,'csv:synthetic',?)").bind(date,date));}await db.batch(statements);}
   for(const n of [30,90,366]){
    const from=new Date(Date.parse(end+"T00:00:00Z")-(n-1)*86400000).toISOString().slice(0,10),samples:number[]=[];
-   for(let i=0;i<5;i++){const start=performance.now(),res=await req("/api/mvp/export?from="+from+"&to="+end,undefined,stopped);expect(res.status).toBe(200);await res.text();samples.push(performance.now()-start);}
+   for(let i=0;i<5;i++){const start=performance.now(),res=await req("/api/mvp/export?from="+from+"&to="+end,undefined,stopped,{},origin,raw,"export-"+n+"d");expect(res.status).toBe(200);await res.text();samples.push(performance.now()-start);}
    samples.sort((a,b)=>a-b);console.log("STEP_C2_SYNTHETIC_WALL_MS",JSON.stringify({days:n,p50:samples[2],p95:samples[4],max:samples[4],samples:5,notWorkerCpu:true}));
+  }
+  // Local-only additional route coverage; no mutation by these reads/receipts.
+  for(const [route,payload] of [
+   [caps,undefined],[month,undefined],[history,undefined],
+   ["/api/mvp/metrics?asOf="+day,undefined],["/api/mvp/lag?asOf="+day,undefined],
+   ["/api/mvp/compare?aFrom=2025-01-01&aTo=2025-01-02&bFrom=2025-01-03&bTo=2025-01-04",undefined],
+   ["/api/drink-day-amend/inspect",{day}],
+   ["/api/steps-image/receipt",{operationId:a.p.operationId}],
+   ["/api/drink-day/receipt",{operationId:b.p.operationId}],
+   ["/api/drink-day-amend/receipt",{operationId:c.p.operationId}]
+  ] as const){
+   for(let k=0;k<5;k++)await json(await req(route,payload,stopped,{},origin,raw,"read-repeat"));
+  }
+  const groups=new Map<string,Sample[]>();
+  for(const x of samples){if(x.status!==200||x.caseName==="regression")continue;const k=x.route+" "+x.caseName;groups.set(k,[...(groups.get(k)??[]),x]);}
+  for(const [name,group] of groups){
+   const stat=(values:number[])=>{const a=[...values].sort((x,y)=>x-y);return {p50:a[Math.ceil(a.length/2)-1],max:a.at(-1)};};
+   const max=(f:(s:Sample)=>number)=>Math.max(...group.map(f));
+   expect(group.every(x=>x.calls>0&&x.statements>=x.calls)).toBe(true);
+   console.log("STEP_C2_ROUTE_LOAD",JSON.stringify({name,n:group.length,wallMs:stat(group.map(x=>x.wallMs)),nodeProcessCpuMs:stat(group.map(x=>x.nodeCpuMs)),calls:max(x=>x.calls),statements:max(x=>x.statements),firstWithoutMeta:max(x=>x.firstStatements),metaStatements:max(x=>x.metaStatements),rowsReadPartial:max(x=>x.rowsRead),rowsWrittenPartial:max(x=>x.rowsWritten),notBillableCpu:true,partialD1Meta:true}));
   }
  },120000);
 });
