@@ -122,3 +122,6 @@ REQ-016/018: Android HTTPS Owner/passkey may use independently configured STEP/C
 
 ### REQ-018/019 daily-first D (approved candidate)
 Mandatory daily entry, correction, calendar, 30-day history, receipts and complete stored audit retrieval; long analysis separately available. No silent fallback, no change to full MVP completion. See daily release design.
+
+## REQ-020 — LC4 external-master local adoption candidate (#373 / #397)
+Closed JST month, explicit source coverage and source-as-of, stable opaque event identity, reconciled master projection, immutable owner-scoped receipts and cancellation/correction history. Local candidate only; household and attendance first. Unknown is not zero, no automatic omission/cancellation, no duplicated outflow or work time, no real import or remote authorization. NFR-001/002/003/005/006 remain; actual performance and official UI are separate acceptance gates.
