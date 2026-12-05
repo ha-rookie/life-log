@@ -377,4 +377,29 @@ footer{color:#7a8c8f;font-size:.74rem;margin:36px 0 0}
 }
 @media(max-width:340px){.hypothesis-kpis{grid-template-columns:minmax(0,1fr)}}
 
-.record-calendar .calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;text-align:center}.record-calendar .calendar-grid button{min-width:0;min-height:50px;padding:4px 1px;display:flex;flex-direction:column;align-items:center;gap:2px;white-space:normal;overflow-wrap:anywhere;font-size:.82rem}.record-calendar .calendar-grid small{font-size:.58rem}.record-calendar .calendar-grid button[aria-pressed=true]{outline:2px solid #246c79;background:#d9eef1;color:#173e46}.calendar-nav{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:10px 0;flex-wrap:wrap}.calendar-nav button{min-height:40px}
+.calendar-nav{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:10px 0;flex-wrap:wrap}.calendar-nav button{min-height:40px}
+
+/* #379: mobile daily UI — isolated from shared panel button padding and nav wrapping. */
+.panel.record-calendar .calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center;align-items:stretch}
+.panel.record-calendar .calendar-grid>span{font-size:.82rem;line-height:1.4}
+.panel.record-calendar .calendar-grid button:not(.trend-granularity button):not(.trend-period-nav button):not(.manual-entry button):not(.mvp-buttons button){position:relative;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;min-width:0;width:100%;height:56px;min-height:56px;max-height:56px;padding:2px 1px;border-radius:9px;font-size:.9rem;line-height:1.2;white-space:nowrap;overflow-wrap:normal}
+.panel.record-calendar .calendar-grid button strong{font-variant-numeric:tabular-nums}
+.panel.record-calendar .calendar-grid .calendar-status{display:block;max-width:100%;white-space:nowrap;overflow-wrap:normal;font-size:10px;line-height:1.2;letter-spacing:-.02em}
+.panel.record-calendar .calendar-grid button[aria-pressed=true]{outline:2px solid #246c79;outline-offset:0;background:#d9eef1;color:#173e46}
+.panel.record-calendar .calendar-grid button:disabled{background:transparent;opacity:.48}
+.calendar-record-dot,.calendar-legend-dot{display:inline-block;width:5px;height:5px;border-radius:50%;background:#176c65;flex:none}
+.calendar-record-dot{position:absolute;right:3px;top:4px}
+.calendar-legend{margin:8px 0 4px;color:var(--muted);font-size:.7rem;line-height:1.5}
+.panel.drink-day-batch .drink-batch-grid{display:grid;gap:0;margin:12px 0 4px;min-width:0}
+.panel.drink-day-batch .drink-batch-row{display:grid;grid-template-columns:minmax(0,1fr) 44px 48px 44px 44px;gap:4px;align-items:center;min-width:0;min-height:52px;border-bottom:1px solid var(--line);padding:3px 0}
+.panel.drink-day-batch .drink-batch-row>strong{font-size:.84rem;line-height:1.35;min-width:0;overflow-wrap:anywhere;font-weight:650}
+.panel.drink-day-batch .drink-batch-heading{min-height:26px;font-size:.72rem;text-align:center;color:var(--muted);padding:0 0 4px}
+.drink-batch-heading>span:first-child{text-align:left}
+.drink-batch-count-heading{grid-column:2/5}
+.panel.drink-day-batch .drink-batch-row button:not(.trend-granularity button):not(.trend-period-nav button):not(.manual-entry button):not(.mvp-buttons button){width:44px;min-width:0;height:44px;min-height:44px;padding:0;font-size:1.1rem;line-height:1}
+.panel.drink-day-batch .drink-batch-row input:not([type=file]):not([type=checkbox]){width:100%;min-width:0;height:44px;min-height:44px;padding:4px 2px;text-align:center;font-size:16px;font-variant-numeric:tabular-nums}
+.panel.drink-day-batch .drink-batch-unknown{display:grid;place-items:center;width:44px;min-height:44px;cursor:pointer}
+.panel.drink-day-batch .drink-batch-unknown input{width:20px;height:20px;margin:0;accent-color:var(--brand)}
+.drink-batch-legend{margin:6px 0 12px}
+@media(max-width:480px){.panel.record-calendar,.panel.drink-day-batch{padding:14px 12px}.panel.record-calendar .calendar-grid{gap:3px}.panel.record-calendar h2{margin-bottom:8px}.panel.record-calendar .calendar-nav{margin:7px 0}}
+@media(max-width:340px){.panel.drink-day-batch .drink-batch-row{grid-template-columns:minmax(0,1fr) 40px 42px 40px 40px;gap:3px}.panel.drink-day-batch .drink-batch-row button:not(.trend-granularity button):not(.trend-period-nav button):not(.manual-entry button):not(.mvp-buttons button),.panel.drink-day-batch .drink-batch-unknown{width:40px}}
