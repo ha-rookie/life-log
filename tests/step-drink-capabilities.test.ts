@@ -19,8 +19,7 @@ interface S extends Statement{bind(...v:unknown[]):S;run():Promise<unknown>}
 interface DB extends ImportDb{prepare(s:string):S}
 type Meter={calls:number;statements:number;rowsRead:number;rowsWritten:number;metaStatements:number;firstStatements:number};
 const newMeter=():Meter=>({calls:0,statements:0,rowsRead:0,rowsWritten:0,metaStatements:0,firstStatements:0});
-// Instrument actual synthetic D1 calls without re-running statements or altering
-// first()/batch() semantics. first() exposes no metadata; report coverage explicitly.
+// Local measurement adapter, first() replaced by singleton all() to expose meta; never production or billed totals. No query executed twice.
 function meteredDb(db:DB,m:Meter):DB{
  const originals=new WeakMap<object,S>();
  function observe(v:unknown){
@@ -32,7 +31,14 @@ function meteredDb(db:DB,m:Meter):DB{
  function wrap(s:S):S{
   const p=new Proxy(s,{get(target,key){
    if(key==="bind")return (...args:unknown[])=>wrap(target.bind(...args));
-   if(key==="first")return async (...args:[])=>{m.calls++;m.statements++;m.firstStatements++;return target.first(...args);};
+   if(key==="first")return async (...args:[])=>{m.calls++;m.statements++;m.firstStatements++;
+    // Explicit measurement-only adapter: every measured first() is a singleton
+    // SELECT. One all() (no rerun) gives metadata and equivalent first/null.
+    // Reject multirow shape rather than silently overcount or truncate.
+    if(args.length)throw Error("UNSUPPORTED_FIRST_COLUMN");
+    const v=await target.all();if(v.results.length>1)throw Error("NON_SINGLETON_FIRST");
+    observe(v);return v.results[0]??null;
+   };
    if(key==="all"||key==="run")return async()=>{m.calls++;m.statements++;const v=await target[key]();observe(v);return v;};
    const v=Reflect.get(target,key);return typeof v==="function"?v.bind(target):v;
   }});originals.set(p,s);return p;
@@ -124,9 +130,39 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
   // Synthetic local proxy wall time only, never claim actual Worker CPU or billed D1 rows.
   const end=new Date(Date.now()+9*3600000-86400000).toISOString().slice(0,10);
   for(let i=0;i<366;i+=30){const statements:S[]=[];for(let j=i;j<Math.min(i+30,366);j++){const date=new Date(Date.parse(end+"T00:00:00Z")-j*86400000).toISOString().slice(0,10);statements.push(db.prepare("INSERT INTO lifestyle_days(owner_id,local_day,drinking_presence,drink_cups,source_id,source_row_key) VALUES('owner',?,1,2,'csv:synthetic',?)").bind(date,date));}await db.batch(statements);}
+  // Seed valid original records plus three immutable events/day on the same
+  // 366-day fixture. Digests use the exact canonical payload; no runtime bypass.
+  const hash=async(s:string)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s))),x=>x.toString(16).padStart(2,"0")).join("");
+  const at=(n:number)=>new Date(Date.parse(end+"T00:00:00Z")-n*86400000).toISOString().slice(0,10);
+  const idAt=(n:number,j:number)=>"d3720000-0000-4000-8000-"+String(n*4+j).padStart(12,"0");
+  const rows=[{kind:"beer",cups:2,volumeMl:null,abvPct:null},{kind:"highball",cups:null,volumeMl:null,abvPct:null}];
+  for(let i=0;i<366;i+=10){
+   const statements:S[]=[];
+   for(let n=i;n<Math.min(i+10,366);n++){
+    const date=at(n),op=idAt(n,0),recorded=date+"T21:00:00+09:00",raw=JSON.stringify({version:1,day:date,state:"drank",additional:true,rows});
+    const fingerprint=await hash(JSON.stringify(["[]",JSON.stringify([["csv:synthetic",date,1,2]])]));
+    statements.push(db.prepare("INSERT INTO drink_day_batches VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind("owner",op,date,1,"drank","manual:drink-day",recorded,await hash(raw),await hash("synthetic review fixture"),raw,2));
+    for(const row of rows)statements.push(db.prepare("INSERT INTO drink_day_batch_rows VALUES(?,?,?,?,?,?)").bind("owner",op,row.kind,row.cups,row.volumeMl,row.abvPct));
+    let before:{state:string;rows:typeof rows;active:boolean;coverage:string;sourceDigest:string|null}={state:"drank",rows,active:true,coverage:"unresolved",sourceDigest:null};
+    for(let rev=1;rev<=3;rev++){
+     const action=rev===1?"replace":"coverage",coverage=rev===1?null:rev===2?"included":"additional",replacement=rev===1?{state:"drank",rows:[{...rows[0],cups:3},rows[1]]}:null;
+     const reason="synthetic dense correction "+rev,request=JSON.stringify({targetId:op,day:date,expectedRevision:rev-1,action,reason,replacement,coverage});
+     const after=replacement?{...replacement,active:true,coverage:"unresolved",sourceDigest:null}:{...before,coverage:coverage!,sourceDigest:fingerprint};
+     const fields=[idAt(n,rev),op,date,rev,action,reason,request,await hash(request),JSON.stringify(before),JSON.stringify(after),fingerprint,recorded];
+     statements.push(db.prepare("INSERT INTO drink_day_amendments VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind("owner",...fields,await hash(JSON.stringify(fields))));before=after;
+    }
+   }
+   await db.batch(statements);
+  }
+  const ex="d372ffff-0000-4000-8000-000000000001";
+  await db.batch([db.prepare("INSERT INTO behavior_hypotheses VALUES(?,?,?,?,?,?,?,?)").bind("h:"+ex,"owner","synthetic evidence",null,null,null,"active",end+"T21:00:00+09:00"),db.prepare("INSERT INTO behavior_experiments VALUES(?,?,?,?,?,?,?,?,?)").bind(ex,"owner","h:"+ex,at(89),end,"synthetic only",null,null,null)]);
+  const dense=await json(await req("/api/mvp/drinks?from="+at(29)+"&to="+end,undefined,stopped,{},origin,raw,"dense-30d"));
+  expect(dense.dateOnly).toHaveLength(30);
+  expect(dense.dateOnly.every((b:{projection:{events:unknown[];coverage:string};rows:{cups:number|null}[]})=>b.projection.events.length===3&&b.projection.coverage==="additional"&&b.rows.some(x=>x.cups===null))).toBe(true);
+  for(let i=0;i<5;i++){const ev=await json(await req("/api/mvp/experiments/evidence?id="+ex,undefined,stopped,{},origin,raw,"dense-90+90d"));expect(ev.status).toBe("finished");expect(ev.before).toBeTruthy();expect(ev.during).toBeTruthy();}
   for(const n of [30,90,366]){
-   const from=new Date(Date.parse(end+"T00:00:00Z")-(n-1)*86400000).toISOString().slice(0,10),samples:number[]=[];
-   for(let i=0;i<5;i++){const start=performance.now(),res=await req("/api/mvp/export?from="+from+"&to="+end,undefined,stopped,{},origin,raw,"export-"+n+"d");expect(res.status).toBe(200);await res.text();samples.push(performance.now()-start);}
+   const from=at(n-1),samples:number[]=[];
+   for(let i=0;i<5;i++){const start=performance.now(),res=await req("/api/mvp/export?from="+from+"&to="+end,undefined,stopped,{},origin,raw,"export-"+n+"d");expect(res.status).toBe(200);const text=await res.text();expect(text.split("\n").filter(x=>x.startsWith('"drink_day_amendment",'))).toHaveLength(n*3);samples.push(performance.now()-start);}
    samples.sort((a,b)=>a-b);console.log("STEP_C2_SYNTHETIC_WALL_MS",JSON.stringify({days:n,p50:samples[2],p95:samples[4],max:samples[4],samples:5,notWorkerCpu:true}));
   }
   // Local-only additional route coverage; no mutation by these reads/receipts.
@@ -147,7 +183,7 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
    const stat=(values:number[])=>{const a=[...values].sort((x,y)=>x-y);return {p50:a[Math.ceil(a.length/2)-1],max:a.at(-1)};};
    const max=(f:(s:Sample)=>number)=>Math.max(...group.map(f));
    expect(group.every(x=>x.calls>0&&x.statements>=x.calls)).toBe(true);
-   console.log("STEP_C2_ROUTE_LOAD",JSON.stringify({name,n:group.length,wallMs:stat(group.map(x=>x.wallMs)),nodeProcessCpuMs:stat(group.map(x=>x.nodeCpuMs)),calls:max(x=>x.calls),statements:max(x=>x.statements),firstWithoutMeta:max(x=>x.firstStatements),metaStatements:max(x=>x.metaStatements),rowsReadPartial:max(x=>x.rowsRead),rowsWrittenPartial:max(x=>x.rowsWritten),notBillableCpu:true,partialD1Meta:true}));
+   console.log("STEP_C2_ROUTE_LOAD",JSON.stringify({name,n:group.length,wallMs:stat(group.map(x=>x.wallMs)),nodeProcessCpuMs:stat(group.map(x=>x.nodeCpuMs)),calls:max(x=>x.calls),statements:max(x=>x.statements),firstViaAll:max(x=>x.firstStatements),metaStatements:max(x=>x.metaStatements),missingMetaStatements:max(x=>x.statements-x.metaStatements),rowsRead:max(x=>x.rowsRead),rowsWritten:max(x=>x.rowsWritten),notBillableCpu:true,measurementAdapter:"singleton-all"}));
   }
- },120000);
+ },240000);
 });

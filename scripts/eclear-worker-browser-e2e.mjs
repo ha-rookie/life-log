@@ -102,12 +102,14 @@ async function profileRoutes(routes,invoke){
  let inspector;
  try{
   inspector=await workerProfiler();
-  const output=[],requestsPerProfile=15;
+  const output=[];
   for(const route of routes){
+   const requestsPerProfile=route.requestsPerProfile??15;
    const cpu=[],wall=[],counts=[];
    for(let pass=0;pass<3;pass++){
+    const prepared=route.prepare?await route.prepare(pass,requestsPerProfile):null;
     await inspector.send("Profiler.start");const start=performance.now();
-    try{for(let k=0;k<requestsPerProfile;k++)await invoke(route);}catch(e){await inspector.send("Profiler.stop").catch(()=>{});throw e;}
+    try{for(let k=0;k<requestsPerProfile;k++)await invoke(route,prepared?.[k]);}catch(e){await inspector.send("Profiler.stop").catch(()=>{});throw e;}
     const elapsed=performance.now()-start,p=sampleProfile((await inspector.send("Profiler.stop")).profile);
     counts.push(p.activeSamples);if(p.activeMs!==null)cpu.push(p.activeMs/requestsPerProfile);wall.push(elapsed/requestsPerProfile);
    }
@@ -115,10 +117,10 @@ async function profileRoutes(routes,invoke){
    const record={name:route.name,cpuEstimateMs:stats(cpu),wallMs:stats(wall),activeSamples:counts,profiles:3,requestsPerProfile,requestedIntervalUs:inspector.intervalUs,validProfiles:cpu.length,notBillableCpu:true};
    output.push(record);console.log("STEP_C2_WORKERD_CPU",JSON.stringify(record));
   }
-  console.log("STEP_C2_WORKERD_PROFILE_STATUS",output.every(x=>x.validProfiles===3)?"complete":"incomplete-sample-coverage");
+  console.log("STEP_C2_WORKERD_PROFILE_STATUS",output.length===routes.length&&output.every(x=>x.validProfiles===3)?"complete":"incomplete-sample-coverage");
  }catch(e){
-  // Existing functional E2E is separate. Do not present missing CPU evidence as a pass.
   console.log("STEP_C2_WORKERD_PROFILE_STATUS incomplete",String(e?.message??"UNKNOWN").slice(0,140));
+  if(routes.some(r=>r.prepare))throw e; // fresh write fixtures must not silently be skipped
  }finally{inspector?.close();}
 }
 function countRequests(path){
@@ -436,10 +438,41 @@ try{
   if(firstBatch?.operationId)routeList.push({name:"/api/drink-day-amend/preview",path:"/api/drink-day-amend/preview",data:{candidate:{targetId:firstBatch.operationId,day:c2day,expectedRevision:0,action:"replace",reason:"synthetic profiling only",replacement:{state:firstBatch.state,rows:firstBatch.rows},coverage:null}},intent:"drink-day-amend-v1"});
   routeList.push({name:"/api/drink-day-amend/inspect",path:"/api/drink-day-amend/inspect",data:{day:recent},intent:"drink-day-amend-v1"});
   for(const path of ["/api/step-drink-capabilities","/api/mvp/record-month?month=2025-01","/api/mvp/drinks?from=2025-01-01&to=2025-01-02","/api/mvp/metrics?asOf="+recent,"/api/mvp/lag?asOf="+recent,"/api/mvp/compare?aFrom=2025-01-01&aTo=2025-01-02&bFrom=2025-01-03&bTo=2025-01-04"]){routeList.push({name:path.split("?")[0],path});}
-  for(const n of [30,90,366]){const from=new Date(Date.parse(recent+"T00:00:00Z")-(n-1)*86400000).toISOString().slice(0,10);routeList.push({name:"/api/mvp/export "+n+"d sparse",path:"/api/mvp/export?from="+from+"&to="+recent});}
-  await profileRoutes(routeList,async route=>{
-   const status=await js("(async()=>{const r=await fetch("+JSON.stringify(route.path)+","+JSON.stringify(route.data?{method:"POST",headers:{"Content-Type":"application/json","X-Life-Log-Intent":route.intent},body:JSON.stringify(route.data),cache:"no-store"}:{cache:"no-store"})+");await r.text();return r.status})()");
-   assert.equal(status,200,"synthetic profile route "+route.name);
+  for(const n of [30,90,366]){const from=new Date(Date.parse(recent+"T00:00:00Z")-(n-1)*86400000).toISOString().slice(0,10);routeList.push({name:"/api/mvp/export "+n+"d recent mixed",path:"/api/mvp/export?from="+from+"&to="+recent});}
+  const denseEnd=new Date(Date.parse(recent+"T00:00:00Z")-7*86400000).toISOString().slice(0,10);
+  const fromDense=n=>new Date(Date.parse(denseEnd+"T00:00:00Z")-(n-1)*86400000).toISOString().slice(0,10);
+  const denseHistory=await get("/api/mvp/drinks?from="+fromDense(30)+"&to="+denseEnd);
+  assert.equal(denseHistory.dateOnly.length,30);
+  assert(denseHistory.dateOnly.every(b=>b.projection?.events.length===3&&b.projection.coverage==="additional"&&b.rows.some(x=>x.cups===null)),"dense audit/unknown/coverage");
+  const exp="/api/mvp/experiments/evidence?id=d372ffff-0000-4000-8000-000000000001";
+  const evidence=await get(exp);assert.equal(evidence.status,"finished");assert(evidence.before&&evidence.during);
+  const denseCsv=await js("fetch('/api/mvp/export?from="+fromDense(366)+"&to="+denseEnd+"').then(r=>r.text())");
+  assert.equal(denseCsv.split("\n").filter(x=>x.startsWith('"drink_day_amendment",')).length,1098,"complete 366-day audit export");
+  for(const n of [30,90,366]){
+   routeList.push({name:"/api/mvp/export "+n+"d dense",path:"/api/mvp/export?from="+fromDense(n)+"&to="+denseEnd});
+  }
+  routeList.push({name:"/api/mvp/experiments/evidence dense 90+90d",path:exp});
+  const oldDay=(offset,base)=>new Date(Date.parse(base+"T00:00:00Z")+offset*86400000).toISOString().slice(0,10);
+  const freshKinds=["beer","green_tea_high","highball","lemon_sour","non_alcohol","other_alcohol","sake","shochu","tequila_shot","wine"];
+  for(const feature of ["step","drink"]){
+   const prefix=feature==="step"?"/api/steps-image":"/api/drink-day",intent=feature==="step"?"step-image-v1":"drink-day-v1";
+   routeList.push({name:prefix+"/confirm-fresh-max",path:prefix+"/confirm",intent,requestsPerProfile:5,prepare:async(pass,count)=>{
+    const payloads=[];
+    for(let k=0;k<count;k++){
+     const i=pass*count+k;
+     const candidate=feature==="step"?{version:1,source:"screenshot_transcription",confirmedDate:true,confirmedSource:true,rows:Array.from({length:7},(_,j)=>({date:oldDay(i*7+j,"2023-01-01"),steps:j===0?0:8765}))}:{version:1,day:oldDay(i,"2023-06-01"),state:"drank",additional:true,rows:freshKinds.map(kind=>({kind,cups:kind==="highball"?null:2,volumeMl:null,abvPct:null}))};
+     const pre=await call(prefix+"/preview",{candidate},intent);
+     payloads.push({candidate,operationId:pre.operationId,reviewToken:pre.reviewToken,confirmed:true});
+    }
+    return payloads;
+   }});
+  }
+  await profileRoutes(routeList,async (route,prepared)=>{
+   const data=prepared??route.data;
+   const result=await js("(async()=>{const r=await fetch("+JSON.stringify(route.path)+","+JSON.stringify(data?{method:"POST",headers:{"Content-Type":"application/json","X-Life-Log-Intent":route.intent},body:JSON.stringify(data),cache:"no-store"}:{cache:"no-store"})+");const text=await r.text();return {status:r.status,body:"+JSON.stringify(!!prepared)+"?JSON.parse(text):null}})()");
+   assert.equal(result.status,200,"synthetic profile route "+route.name);
+   if(prepared){assert.equal(result.body.status,"confirmed");assert.equal(result.body.operationId,prepared.operationId);if(route.path.includes("steps-image"))assert.equal(result.body.inserted,7);else assert.equal(result.body.rows.length,10);}
+
   });
   console.log(JSON.stringify({
     result:"PASS",realBrowser:true,realLocalWorker:true,realLocalD1:true,
