@@ -795,6 +795,25 @@ try{
  await wait(()=>contains("SYNTHETIC LOGIN ENTRY"),"403 dashboard routes to same-origin login",22000);
  assert.equal(await js("location.pathname"),"/login","403 directs to local passkey login entry");
  assert.equal(await js("!!document.querySelector('#step-image-title')"),false,"no A0 panel after denial");
+ // LC4: isolated synthetic dashboard, same real 390px Chromium and existing analysis CSS.
+ const lcCalls=calls.length;
+ await cmd("Page.navigate",{url:"http://127.0.0.1:5187/tests/fixtures/life-capital-dashboard.html"});
+ await wait(()=>contains("人生資本ポートフォリオ"),"LC4 synthetic dashboard");
+ assert.equal(await js("window.innerWidth"),390);
+ assert(await contains("0件 · 確定"),"explicit zero visible");
+ assert(await contains("1,000円 · 部分計"),"partial amount visible");
+ assert(await contains("— · 欠測"),"unknown distinct");
+ assert(await contains("時間配分"),"reconciled allocation visible");
+ assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false,"LC4 month overflow");
+ await click("年次");await wait(()=>contains("対象 11 か月"),"LC4 closed months denominator");
+ assert(await contains("対象期間外"),"future month distinct");
+ assert(await contains("分類根拠不足・配分算出不可"),"no unsupported annual allocation");
+ assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false,"LC4 year overflow");
+ await click("前へ");await wait(()=>contains("2025年"),"LC4 prior year");
+ assert(await contains("対象 12 か月"),"previous full year denominator");
+ await click("最新");await click("月次");await wait(()=>contains("2026-11"),"LC4 return latest month");
+ assert.equal(calls.length,lcCalls,"LC4 fixture must not request app APIs");
+ console.log("PASS LC4_SYNTHETIC_390: month/year, coverage, explicit zero, allocation, navigation and no API");
  assert.deepEqual([...blockedRemoteOrigins],[],"Chrome tried to request a non-local host");
  console.log(JSON.stringify({result:"PASS",browser:"Chromium",viewport:390,
   verified:["React UI","file picker","normal import isolation","preview","conflict",
