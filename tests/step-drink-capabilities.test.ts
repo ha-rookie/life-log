@@ -122,7 +122,7 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
   expect(await db.prepare("SELECT count(*) n FROM drink_day_amendments").first()).toEqual({n:1});
   expect(await db.prepare("SELECT count(*) n FROM step_image_receipts").first()).toEqual({n:1});
   // Synthetic local proxy wall time only, never claim actual Worker CPU or billed D1 rows.
-  const end="2025-12-31";
+  const end=new Date(Date.now()+9*3600000-86400000).toISOString().slice(0,10);
   for(let i=0;i<366;i+=30){const statements:S[]=[];for(let j=i;j<Math.min(i+30,366);j++){const date=new Date(Date.parse(end+"T00:00:00Z")-j*86400000).toISOString().slice(0,10);statements.push(db.prepare("INSERT INTO lifestyle_days(owner_id,local_day,drinking_presence,drink_cups,source_id,source_row_key) VALUES('owner',?,1,2,'csv:synthetic',?)").bind(date,date));}await db.batch(statements);}
   for(const n of [30,90,366]){
    const from=new Date(Date.parse(end+"T00:00:00Z")-(n-1)*86400000).toISOString().slice(0,10),samples:number[]=[];
@@ -132,14 +132,14 @@ describe("#372 remote-ready synthetic HTTPS and isolated D1",()=>{
   // Local-only additional route coverage; no mutation by these reads/receipts.
   for(const [route,payload] of [
    [caps,undefined],[month,undefined],[history,undefined],
-   ["/api/mvp/metrics?asOf="+day,undefined],["/api/mvp/lag?asOf="+day,undefined],
+   ["/api/mvp/metrics?asOf="+end,undefined],["/api/mvp/lag?asOf="+end,undefined],
    ["/api/mvp/compare?aFrom=2025-01-01&aTo=2025-01-02&bFrom=2025-01-03&bTo=2025-01-04",undefined],
    ["/api/drink-day-amend/inspect",{day}],
    ["/api/steps-image/receipt",{operationId:a.p.operationId}],
    ["/api/drink-day/receipt",{operationId:b.p.operationId}],
    ["/api/drink-day-amend/receipt",{operationId:c.p.operationId}]
   ] as const){
-   for(let k=0;k<5;k++)await json(await req(route,payload,stopped,{},origin,raw,"read-repeat"));
+   for(let k=0;k<5;k++){const res=await req(route,payload,stopped,{},origin,raw,"read-repeat");expect(res.status,"synthetic profile "+route).toBe(200);await res.json();}
   }
   const groups=new Map<string,Sample[]>();
   for(const x of samples){if(x.status!==200||x.caseName==="regression")continue;const k=x.route+" "+x.caseName;groups.set(k,[...(groups.get(k)??[]),x]);}

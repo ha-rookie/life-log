@@ -89,7 +89,8 @@ async function workerProfiler(){
  conn.on("message",raw=>{const msg=JSON.parse(String(raw)),p=waiting.get(msg.id);if(!p)return;waiting.delete(msg.id);clearTimeout(p.timer);msg.error?p.reject(Error("LOCAL_INSPECTOR_COMMAND_FAILED")):p.resolve(msg.result);});
  const send=(method,params={})=>new Promise((resolve,reject)=>{const id=++seq;const timer=setTimeout(()=>{waiting.delete(id);reject(Error("LOCAL_INSPECTOR_COMMAND_TIMEOUT"));},12000);waiting.set(id,{resolve,reject,timer});conn.send(JSON.stringify({id,method,params}));});
  try{await send("Profiler.enable");}catch(e){conn.terminate();throw e;}
- return {send,close:()=>conn.close()};
+ let intervalUs=null;try{await send("Profiler.setSamplingInterval",{interval:1000});intervalUs=1000;}catch{/* local runtime may not support it; sample count remains explicit */}
+ return {send,intervalUs,close:()=>conn.close()};
 }
 function sampleProfile(profile){
  assert(Array.isArray(profile?.nodes)&&Array.isArray(profile.samples)&&Array.isArray(profile.timeDeltas)&&profile.samples.length===profile.timeDeltas.length&&profile.samples.length>0,"invalid Workerd CPU sample");
@@ -101,17 +102,17 @@ async function profileRoutes(routes,invoke){
  let inspector;
  try{
   inspector=await workerProfiler();
-  const output=[];
+  const output=[],requestsPerProfile=15;
   for(const route of routes){
    const cpu=[],wall=[],counts=[];
    for(let pass=0;pass<3;pass++){
     await inspector.send("Profiler.start");const start=performance.now();
-    try{for(let k=0;k<5;k++)await invoke(route);}catch(e){await inspector.send("Profiler.stop").catch(()=>{});throw e;}
+    try{for(let k=0;k<requestsPerProfile;k++)await invoke(route);}catch(e){await inspector.send("Profiler.stop").catch(()=>{});throw e;}
     const elapsed=performance.now()-start,p=sampleProfile((await inspector.send("Profiler.stop")).profile);
-    counts.push(p.activeSamples);if(p.activeMs!==null)cpu.push(p.activeMs/5);wall.push(elapsed/5);
+    counts.push(p.activeSamples);if(p.activeMs!==null)cpu.push(p.activeMs/requestsPerProfile);wall.push(elapsed/requestsPerProfile);
    }
    const stats=a=>{const x=[...a].sort((x,y)=>x-y);return x.length?{p50:x[Math.ceil(x.length/2)-1],max:x.at(-1)}:null;};
-   const record={name:route.name,cpuEstimateMs:stats(cpu),wallMs:stats(wall),activeSamples:counts,profiles:3,requestsPerProfile:5,validProfiles:cpu.length,notBillableCpu:true};
+   const record={name:route.name,cpuEstimateMs:stats(cpu),wallMs:stats(wall),activeSamples:counts,profiles:3,requestsPerProfile,requestedIntervalUs:inspector.intervalUs,validProfiles:cpu.length,notBillableCpu:true};
    output.push(record);console.log("STEP_C2_WORKERD_CPU",JSON.stringify(record));
   }
   console.log("STEP_C2_WORKERD_PROFILE_STATUS",output.every(x=>x.validProfiles===3)?"complete":"incomplete-sample-coverage");
