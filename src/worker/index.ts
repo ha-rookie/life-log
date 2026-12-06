@@ -18,6 +18,7 @@ import {handleDrinkDayBatch} from "./drink-day-batch";
 import {handleDrinkDayAmend} from "./drink-day-amend";
 import {featureRead,featureWrite,c2Consumers,analyticsAvailable,type FeatureConfig} from "./step-drink-capabilities";
 import {handleStepDrinkAudit} from "./step-drink-audit";
+import {handleOptionalDetails,type OptionalDetailsDb} from "./drink-day-optional-details";
 
 export interface Env extends AccessEnv {
   DB: Database;
@@ -125,6 +126,7 @@ export function createHandler(authorize: Authorizer = verifyOwner) {
         }
         if (path === "/api/weight/trend") return handleWeightTrend(request, env.DB as unknown as TrendDb, ownerId);
         if (path === "/api/steps/trend") return handleStepsTrend(request,env.DB as unknown as StepsTrendDb,ownerId);
+        if(path==="/api/drink-day-optional"||path==="/api/drink-day-optional/receipt")return handleOptionalDetails(request,env.DB as unknown as OptionalDetailsDb,ownerId,env.MANUAL_ENTRY_LOCAL_ONLY);
         if (path === "/api/mvp/record-month") return handleRecordMonth(request,env.DB as unknown as MonthDb,ownerId,Date.now(),c2);
         if(path.startsWith("/api/drink-day-amend/")){if(!ownerSession)return Response.json({error:"PASSKEY_REQUIRED"},{status:403,headers:privateHeaders});return handleDrinkDayAmend(request,env.DB as unknown as ImportDb,ownerId,drink);}
         if(path.startsWith("/api/drink-day/")){if(!ownerSession)return Response.json({error:"PASSKEY_REQUIRED"},{status:403,headers:privateHeaders});return handleDrinkDayBatch(request,env.DB as unknown as ImportDb,ownerId,drink);}
