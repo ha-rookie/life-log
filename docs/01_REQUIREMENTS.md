@@ -150,3 +150,7 @@ Select a closed month from explicit paged source data. Complete requires contigu
 
 ### REQ-020 / #414 — closed-month multi-source preparation
 A single local source-side request must enumerate all nine sources, with unavailable/blocked sources explicit. Reuse prior private source packages across monthly requests rather than reinitializing identities or supplying a second map. Keep prior packages for later retries; export only a successfully prepared bundle for the current source/month, never a retained older bundle. No implicit confirmation, real data change or live transport.
+
+
+### REQ-020 / #416 — native range capture
+Convert explicitly completed native spreadsheet range responses into reviewed handoff table pages without fabricating row offsets. Require contiguous physical ranges, full grid width for blank-row evidence, consistent source snapshot and explicit terminal grid coverage. Nonempty rows with invalid/missing dates block; partial coverage remains partial. Physical row coordinates locate reviews only, never define event identity.
