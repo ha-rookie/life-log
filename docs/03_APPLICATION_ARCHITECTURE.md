@@ -398,3 +398,6 @@ Trusted internal read session pins owner/period/manifest SHA-256 and immutable r
 
 ### APP-031 / #406
 Monthly import session is private process-local canonical command closure, not a serialized capability or cross-request authorization. Aggregate preview, exact confirmation, CAS and receipt/readback. Accepted registration uses one owner-scoped target/latest snapshot before insert and one after. Known successful insert compares exact persisted canonical bytes, compact bytes and numeric binding; independent verification for replay/superseded/uncertain paths. Full audit retained, no schema or route change.
+
+### APP-031 / #408
+Source-side extractor creates canonical version-1 bundle from validated source arrays. Worker-side decode revalidates projection and aggregate summary, digest and size. Confirmation binds stable prior receipt digest and preview diff (exclude mutable current/superseded indicator); registration rechecks basis/CAS, receipt lookup remains read-only. Local CLI uses unique isolated synthetic D1 state and existing migrations, no existing app DB or remote config. Hash is integrity, not signature or authorization.
