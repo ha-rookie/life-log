@@ -140,3 +140,6 @@ Trusted local caller selects one source and closed JST month, uses existing exac
 
 ### REQ-020 / #408 — reconstructible monthly import
 Export one source/closed JST month as bounded canonical JSON containing normalized evidence, schema/header version, reconciliation summary and mutation. No original workbook rows or private identifiers in the bundle. Explicit confirmation binds owner, bundle digest, exact command and prior receipt basis. Reconstruct preview and exact retry independently after process exit. Local synthetic CLI only; no production route or external authorization implied.
+
+### REQ-020 / #410 — master value normalization
+Accept bounded, explicitly rendered one-month source values, preserve exact header and opaque identity mapping, normalize dates/months/durations/integer values without guessing epochs or units. Explicit status review and coverage evidence, no silent promotion, omission or truncation. Reuse reconciliation and versioned bundle; no real data ingestion or live authorization.
