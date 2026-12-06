@@ -25,7 +25,7 @@ function scoped(rows:readonly (readonly unknown[])[],index:number,month:string,d
 export async function beginMonthlyImport(db:LedgerDb,owner:string,asOf:string,now:string,input:MonthlyImportInput){
  try{
   validateProvenanceContext(owner,asOf,now);
-  const a=JSON.parse(JSON.stringify(input)) as MonthlyImportInput,c=a.context;
+  const a=structuredClone(input),c=a.context;
   if(!c||typeof c.month!=="string"||c.month>=asOf)throw Error("INVALID_PERIOD");
   let p:SourceProjection,inputRows=0,groupedOrDuplicateRows=0,referenceRows=0,reconciliation:unknown=null;
   if(a.source==="household"){
