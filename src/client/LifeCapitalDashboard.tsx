@@ -1,4 +1,5 @@
 import {useState} from "react";
+import {verifiedSeries,verifiedDefinition,verifiedAllocation,type VerifiedPanelState} from "../shared/life-capital-verified-model";
 import {aggregateLifeCapital,allocateLifeCapital,compareLifeCapital,type MonthSlot,type Series,type Definition} from "../shared/life-capital-analysis";
 type Allocation=ReturnType<typeof allocateLifeCapital>;
 type Props={asOf:string;years:Readonly<Record<number,readonly MonthSlot[]>>;definitions?:Readonly<Record<string,Definition>>;allocation?:Readonly<Record<string,readonly Allocation[]>>};
@@ -35,4 +36,26 @@ export function LifeCapitalDashboard({asOf,years,definitions={},allocation={}}:P
   <h3>資源配分</h3><p className="hint">仕事／家庭・生活／趣味・交友／基盤／未分類。時間と円は別軸。</p>
   {!alloc.some(Boolean)?<p>分類根拠不足・配分算出不可</p>:alloc.filter((x):x is NonNullable<Allocation>=>x!==null).map(x=><div key={x.unit}><strong>{x.unit==="yen"?"資金配分":"時間配分"}</strong><dl>{Object.entries(x.totals).map(([k,v],i)=><div key={k}><dt>{["仕事","家庭・生活","趣味・交友","基盤","未分類"][i]}</dt><dd>{formatted(v,x.unit)}</dd></div>)}</dl></div>)}
  </section>
+}
+
+/** Official insights slot. No network, authority, or synthetic production fallback. */
+export function VerifiedLifeCapitalPanel({state}:{state:VerifiedPanelState}){
+ const messages={unavailable:"人生資本分析は現在利用できません。連携と性能の確認後に有効化します。",loading:"人生資本分析を読み込み中です。",error:"人生資本分析を取得できません。欠測とは区別して表示しています。",stale:"分析データが更新されたため、再取得が必要です。"};
+ if(state.kind!=="ready")return <section className="panel" aria-labelledby="lc-verified-title" style={{minWidth:0,overflowWrap:"anywhere"}}><h2 id="lc-verified-title">人生資本分析</h2><p role={state.kind==="error"?"alert":"status"}>{messages[state.kind]}</p></section>;
+ const m=state.model,series=verifiedSeries(m).filter(s=>!m.source||s.source===m.source),legacy=m.slots.filter(s=>s.state==="legacy_numeric_only").length;
+ const alloc=[verifiedAllocation(m,"household",m.month),verifiedAllocation(m,"attendance",m.month)].filter((x):x is NonNullable<Allocation>=>x!==null);
+ return <section className="panel" aria-labelledby="lc-verified-title" style={{minWidth:0,overflowWrap:"anywhere"}}>
+  <h2 id="lc-verified-title">人生資本分析</h2>
+  <p role="status">{m.month??m.year+"年"}・検証済み {m.slots.length-legacy} 枠・旧数値のみ {legacy} 枠</p>
+  <p className="hint">確定・部分計・欠測・未記録を区別します。旧数値のみの記録は根拠未確認のため集計に含めません。</p>
+  {!m.slots.length&&<p>対象期間に記録がありません。</p>}
+  <div style={{display:"grid",gap:8}}>{series.map(s=>{
+   const verified=m.slots.filter(x=>x.state==="verified"&&x.source===s.source);
+   const dates=verified.map(x=>x.state==="verified"?x.sourceAsOf:"").sort();
+   const def=verifiedDefinition(m,s.source,s.metric,m.month);
+   return <div key={s.source+":"+s.metric} style={{minWidth:0,borderBottom:"1px solid #dce4e6",padding:"8px 0"}}><strong>{name(s)}</strong><p>{formatted(s.value,s.unit)} · {states[s.state]}</p><small>観測 {s.complete+s.partial}/{s.eligible} か月・未記録/根拠未確認 {s.absent} か月</small><p className="hint">定義 {def?.id??"比較不可"}{def?.regime?"・"+def.regime:""} / 最古の確認時点 {dates[0]?.slice(0,10)??"—"}</p></div>
+  })}</div>
+  <p className="hint">前年比は同じ期間・定義・根拠が確認できるまで非表示。</p>
+  <h3>資源配分</h3>{alloc.length===0?<p>分類根拠不足・配分算出不可</p>:alloc.map(a=><div key={a.unit}><strong>{a.unit==="yen"?"資金配分":"時間配分"}</strong><dl>{Object.entries(a.totals).map(([k,v],i)=><div key={k}><dt>{["仕事","家庭・生活","趣味・交友","基盤","未分類"][i]}</dt><dd>{formatted(v,a.unit)}</dd></div>)}</dl></div>)}
+ </section>;
 }

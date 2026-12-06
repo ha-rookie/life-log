@@ -129,3 +129,7 @@ export async function applyProvenance(db:LedgerDb,owner:string,asOf:string,now:s
  if(result.meta?.changes===0)return confirmed;
  throw Error("WRITE_OUTCOME_UNKNOWN");
 }
+
+// Shared exact persisted-row verifier for bounded read snapshots; no authority or route grant.
+export {decode as decodeProvenanceRow,boundary as validateProvenanceContext};
+export type ProvenanceRow=Row;

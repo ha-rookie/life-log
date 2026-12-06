@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { WeightTrendPanel } from "./WeightTrend";
 import { ProgressCharts } from "./ProgressCharts";
+import {VerifiedLifeCapitalPanel} from "./LifeCapitalDashboard";
 
 import { previewCsv, MAX_BYTES, type CsvSource, type Preview } from "../shared/csv-import";
 import { normalizeOfficialCsv, decodeOfficialCsv, detectOfficialCsvSource, partitionOfficialEclearComposition, originalUtf8Proof } from "../shared/source-adapter";
@@ -388,6 +389,7 @@ export function App() {
         </>}
         {page==="insights"&&<>
           <ProgressCharts view="analysis" refreshEpoch={refreshEpoch}/>
+          {state.kind==="ok"&&<VerifiedLifeCapitalPanel state={{kind:"unavailable"}}/>}
           <MvpFeatures mode="analysis" analyticsAvailable={caps.analyticsAvailable} onSaved={()=>setRefreshEpoch(n=>n+1)}/>
           <details className="advanced-group">
             <summary>体重グラフの詳細・目標設定</summary>

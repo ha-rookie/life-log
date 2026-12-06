@@ -125,3 +125,6 @@ Mandatory daily entry, correction, calendar, 30-day history, receipts and comple
 
 ## REQ-020 — LC4 external-master local adoption candidate (#373 / #397)
 Closed JST month, explicit source coverage and source-as-of, stable opaque event identity, reconciled master projection, immutable owner-scoped receipts and cancellation/correction history. Local candidate only; household and attendance first. Unknown is not zero, no automatic omission/cancellation, no duplicated outflow or work time, no real import or remote authorization. NFR-001/002/003/005/006 remain; actual performance and official UI are separate acceptance gates.
+
+### REQ-020 / #400 — remaining master counts and verified analysis
+Nine source contracts: remaining count sources require exact header arrays, explicit trusted per-row decisions, source precedence, stable opaque event identity and reconciled complete count; actual coverage and value formats remain unverified. A selected closed period must have a bounded verified read; legacy numeric-only evidence, absent, partial, zero, budget/error and stale states are distinct. The insights slot is disabled by default; no live read/API or synthetic production values. Local measured latency/row/byte evidence does not attest Worker CPU or Free feasibility.
