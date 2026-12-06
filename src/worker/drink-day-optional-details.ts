@@ -50,7 +50,6 @@ export async function handleOptionalDetails(req:Request,db:OptionalDetailsDb,own
   const prior=await receipt(db,owner,op);if(prior)return replay(prior);
   const current=await read(db,owner,day);if((current?.revision??0)!==rev)return fail("STALE_REVISION",409);
   const at=new Date().toISOString(),next=applyPatch(details(current),patch,at),salt=crypto.randomUUID(),hash=await digest(JSON.stringify([salt,canonical]));
-  const result:Receipt={operation_id:op,local_day:day,revision:rev+1,recorded_at:at,salt,request_digest:hash};
   // CHECK(revision>0) fails inside the atomic batch if another operation moved the revision.
   // A conflicting operation UUID also aborts the entire batch; no raw payload in receipt.
   try{await db.batch([
