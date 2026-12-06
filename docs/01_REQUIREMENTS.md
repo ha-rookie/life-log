@@ -162,3 +162,7 @@ Persist reviewed monthly sessions in an isolated synthetic local journal, preser
 
 ### REQ-020 / #420 — historical correction and delta planning
 Explicit historical correction of an already prepared closed source/month must retain the latest global stable map, immutable request history and unrelated later packages. Require target revision and explicit confirmation through the existing ledger. Generate private delta candidates from supplied reviewed source revisions/as-of; stale or ambiguous evidence is not an automatic change or zero. Do not treat prepared history as registration evidence or enable actual source watching/transport.
+
+
+### REQ-020 / #422 — master observation and unified tool operation
+Compare explicit prior/current source metadata without assuming data equality or month scope. Reviewed affected-month evidence is bound to exact source and before/after stamps. One local tool operation interface reuses private journal and ledger plan/prepare/correct/status/preview/confirm/receipt; confirm requires explicit approval. Actual source watching and live transport separately gated.

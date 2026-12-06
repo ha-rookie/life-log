@@ -423,3 +423,7 @@ Local CLI private journal uses append-only generation files inside verified synt
 
 ### APP-031 / #420
 Synthetic journal owns the historical high-water month and generation CAS. Explicit correction targets an earlier previously prepared source/month, requires a higher source revision and nonzero expected ledger revision, and carries forward the latest global map; journal-mode session validates carried packages against closed as-of rather than target month. Only target prepared bundle exports. Ordinary standalone session remains strict. Local read-only delta planner compares supplied reviewed source context with latest prepared target history, builds private candidate-only request and returns aggregate statuses; no automatic confirmation, no live watcher. Ledger remains authoritative for accepted revision/receipt, not the journal.
+
+
+### APP-031 / #422
+Private read-only observation adapter validates nine source slots, opaque source file references, canonical modified stamps, exact reviewed impact scope and closed-month bounds. Report only source/status/month candidates, never file refs/raw records. Unified synthetic JSON tool command dispatches existing journal and canonical bundle APIs; candidate plan output is exclusive private leaf under verified isolated synthetic state, no new storage or ledger. Explicit confirm uses same basis/digest and ledger CAS; no automatic retry or approval. No live source watch, endpoint, auth or deployment.
