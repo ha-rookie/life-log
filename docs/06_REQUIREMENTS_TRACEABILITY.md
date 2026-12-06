@@ -267,3 +267,5 @@ Independent review is prohibited and not applicable. No reviewer request, Copilo
 | REQ-020 / #408 | APP-031 / DATA-008 / ADR-0017 | import-bundle, monthly-import, local import CLI | life-capital-monthly-import.test.ts | Local synthetic; live connector authority and Free runtime gated |
 
 | REQ-020 / #410 | APP-031 / DATA-008 / ADR-0018 | master-values, bundle, prepare-values CLI | life-capital-master-values.test.ts | Local synthetic; actual full coverage and live transport gated |
+
+| REQ-020 / #412 | APP-031 / DATA-008 / ADR-0019 | source-handoff, prepare-handoff/export-handoff local CLI | life-capital-source-handoff.test.ts, CLI smoke | Local synthetic; actual source-wide evidence/transport/Free runtime gated |

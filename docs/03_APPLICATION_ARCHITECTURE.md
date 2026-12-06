@@ -404,3 +404,6 @@ Source-side extractor creates canonical version-1 bundle from validated source a
 
 ### APP-031 / #410
 Source-side value envelope v1 identifies display_text/sheets_serial/excel_1900 mode, exact scoped MonthlyImportInput, explicit scope basis and row review. Normalize only required cells, preserve IDs and existing decisions, pad omitted trailing blank cells, fail ambiguous dates/IDs/status. Use same nine extractors and canonical bundle/CLI. No schema, configuration or route changes.
+
+### APP-031 / #412
+Source handoff v1 privately carries exact page payloads, snapshot and extent claims, per-row status/identity reviews, independent metric targets and persistent owner/source map. Explicit scoped extraction and references, immutable random opaque keys. Existing value normalization and nine extractors produce the same canonical bundle; compare projection metrics to independent targets, only allow complete with authoritative scope evidence. Local synthetic CLI saves one private map+bundle+review package before export; export only canonical bundle, then existing preview/confirm/receipt. No network route/schema/credential changes. Claims are trusted caller evidence, not source attestation or auth.

@@ -128,3 +128,6 @@ export async function executeImportBundle(db:LedgerDb,owner:string,asOf:string,n
 export async function createImportBundleFromValuesJson(raw:string,asOf:string,now:string){
  return createImportBundle(normalizeMasterValues(parseBounded(raw,IMPORT_SOURCE_MAX_BYTES)),asOf,now);
 }
+
+/** Existing canonical decoder, exposed only for local bundle export validation. */
+export async function validateImportBundle(raw:string,asOf:string,now:string){await decode(raw,asOf,now)}
