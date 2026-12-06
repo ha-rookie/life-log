@@ -134,3 +134,6 @@ For closed-period analysis exceeding a single bounded read, verify all selected 
 
 ### REQ-020 / #404 — acceptance-time compact analysis
 Store verified monthly compact values atomically with the canonical receipt at acceptance. Distinguish acceptance-time verification from full re-audit, missing compact from legacy numeric-only, and absent from zero. One bounded current snapshot; no implicit backfill or older-revision fallback. Keep runtime capability disabled until actual read/write budget and transport approval.
+
+### REQ-020 / #406 — monthly import and registration
+Trusted local caller selects one source and closed JST month, uses existing exact-header reconciliation, previews changes without writes, explicitly confirms owner/command/source/month/revision, then receives exact receipt status. Missing confirmed rows require reconciliation rather than implicit cancellation. No live transport or real master ingestion. Optimize duplicate canonical validation on known successful accepted writes without weakening independent audit or uncertain-result recovery.
