@@ -63,7 +63,7 @@ function coverage(p:Package):Coverage{
  return batch.metrics.some(m=>m.coverage!=="unknown")?"partial":"unknown";
 }
 /** Prepare independent source bundles without registering data. Carry-forward is private and is not a receipt. */
-export async function prepareMonthSessionFromJson(raw:string,priorRaw:string|null,asOf:string,now:string){
+export async function prepareMonthSessionFromJson(raw:string,priorRaw:string|null,asOf:string,now:string,journalMode=false){
  const v=parse(raw);
  if(!exact(v,["version","ownerScope","month","sources"])||v.version!==1||!safe(v.ownerScope)||!monthOK(v.month)||v.month>=asOf||!Array.isArray(v.sources)||v.sources.length!==sources.length)fail("INVALID_MONTH_SESSION");
  const owner=v.ownerScope,month=v.month,requests=new Map<Source,unknown>();
@@ -71,7 +71,7 @@ export async function prepareMonthSessionFromJson(raw:string,priorRaw:string|nul
   if(!exact(s,["source","request"])||!sourceOK(s.source)||requests.has(s.source))fail("INVALID_MONTH_SOURCE");
   requests.set(s.source,s.request);
  }
- const packages=await carryFrom(priorRaw===null?null:parse(priorRaw),owner,month,asOf,now);
+ const packages=await carryFrom(priorRaw===null?null:parse(priorRaw),owner,journalMode?asOf:month,asOf,now);
  const report:Result[]=[];
  for(const source of sources){
   const request=requests.get(source),previous=packages.get(source);
@@ -93,7 +93,7 @@ export async function prepareMonthSessionFromJson(raw:string,priorRaw:string|nul
  return result;
 }
 /** Export only a current, prepared command; retained prior packages are never implicitly exported. */
-export async function exportMonthSessionBundle(raw:string,source:string,asOf:string,now:string){
+export async function exportMonthSessionBundle(raw:string,source:string,asOf:string,now:string,journalMode=false){
  const s=parse(raw);
  if(!sourceOK(source)||!exact(s,["version","ownerScope","month","report","carryForward"])||s.version!==1||!safe(s.ownerScope)||!monthOK(s.month)||s.month>=asOf||!Array.isArray(s.report)||s.report.length!==sources.length)fail("INVALID_MONTH_SESSION");
  const report=new Map<Source,Record<string,unknown>>();
@@ -104,7 +104,7 @@ export async function exportMonthSessionBundle(raw:string,source:string,asOf:str
  }
  const entry=report.get(source);
  if(!entry||entry.status!=="prepared")fail("MONTH_SOURCE_NOT_PREPARED");
- const packages=await carryFrom(s.carryForward,s.ownerScope,s.month,asOf,now),p=packages.get(source);
+ const packages=await carryFrom(s.carryForward,s.ownerScope,journalMode?asOf:s.month,asOf,now),p=packages.get(source);
  if(!p||p.report.month!==s.month||p.report.commandId!==entry.commandId||coverage(p)!==entry.coverage)fail("MONTH_COMMAND_MISMATCH");
  return exportHandoffBundle(JSON.stringify(p),asOf,now);
 }
