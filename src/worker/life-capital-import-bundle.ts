@@ -2,6 +2,7 @@ import {HOUSEHOLD_HEADERS,HOUSEHOLD_MONTH_HEADERS,ATTENDANCE_HEADERS} from "../s
 import {COUNT_HEADERS} from "../shared/life-capital-count-extractor";
 import {verifySourceProjection,type SourceProjection} from "../shared/life-capital-source-adapters";
 import type {Source} from "../shared/life-capital-projection";
+import {normalizeMasterValues} from "../shared/life-capital-master-values";
 import {prepareMonthlyImport,type MonthlyImportInput} from "./life-capital-monthly-import";
 import {inspectAcceptedProjection,validateProvenanceContext,type ProvenanceOperation} from "./life-capital-provenance-ledger";
 import {processAcceptedCommand,reconcileAcceptedCommand,type EnrichedResult} from "./life-capital-enriched-commands";
@@ -121,4 +122,9 @@ export async function executeImportBundle(db:LedgerDb,owner:string,asOf:string,n
   if(json(s.basis)!==json(supplied))throw Error("CONFIRMATION_MISMATCH");
   return operation==="confirm"?await processAcceptedCommand(db,owner,asOf,now,s.command):await reconcileAcceptedCommand(db,owner,asOf,now,s.command);
  }catch(e){const code=safeCode(e);return Object.freeze({status:code==="STALE_REVISION"||code==="STALE_SOURCE"||code==="BATCH_CONFLICT"?"conflict" as const:"rejected" as const,code})}
+}
+
+/** Bounded explicit source-side values; no DB or connector write. */
+export async function createImportBundleFromValuesJson(raw:string,asOf:string,now:string){
+ return createImportBundle(normalizeMasterValues(parseBounded(raw,IMPORT_SOURCE_MAX_BYTES)),asOf,now);
 }
