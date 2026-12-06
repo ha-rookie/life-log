@@ -9,7 +9,7 @@ import {COUNT_HEADERS} from "../src/shared/life-capital-count-extractor";
 import {beginMonthlyImport,type MonthlyImportInput,type ImportConfirmation} from "../src/worker/life-capital-monthly-import";
 import {readAcceptedLifeCapitalPeriod} from "../src/worker/life-capital-accepted-read";
 import {readVerifiedLifeCapitalPeriod} from "../src/worker/life-capital-verified-read";
-import {readProvenanceReceipt} from "../src/worker/life-capital-provenance-ledger";
+import {readProvenanceReceipt,lookupAcceptedReceipt} from "../src/worker/life-capital-provenance-ledger";
 import type {LedgerDb} from "../src/worker/life-capital-ledger";
 const owner="owner",other="other",asOf="2026-12",now="2026-12-03T00:00:00.000Z",month="2026-11",date="2026-11-05";
 const context={month,sourceRevision:1,expectedRevision:0,sourceAsOf:now,coverage:"complete" as const,definitionVersion:"v1"};
@@ -191,6 +191,31 @@ describe("LC4 nine-source monthly import and accepted registration",()=>{
   expect(await executeImportBundle(faulty,owner,asOf,now,raw,basis,p.basis.digest,"confirm")).toMatchObject({status:"duplicate",evidence:{batchId:p.preview.commandId}});
   expect(await executeImportBundle(db,owner,asOf,now,raw,basis,p.basis.digest,"receipt")).toMatchObject({status:"duplicate"});
   expect(await count()).toBe(1);
+ });
+
+ it("checks a portable expected receipt without reloading a source bundle or writing",async()=>{
+  const raw=await createImportBundle(golf(),asOf,now),p=await previewImportBundle(db,owner,asOf,now,raw);
+  if(p.status==="blocked")throw Error(p.code);
+  const locator=JSON.parse(JSON.stringify(p.receiptLocator));
+  expect(Object.keys(locator)).toEqual(["version","source","month","batchId","receiptDigest"]);
+  expect(await lookupAcceptedReceipt(db,owner,asOf,now,locator)).toMatchObject({status:"not_found"});
+  expect(await count()).toBe(0);
+  const result=await executeImportBundle(db,owner,asOf,now,raw,JSON.stringify(p.basis),p.basis.digest,"confirm");
+  expect(result).toMatchObject({status:"applied",evidence:{digest:locator.receiptDigest}});
+  let reads=0;const readOnly:LedgerDb={prepare(sql){reads++;expect(sql).toMatch(/^WITH current_row AS /);return db.prepare(sql)}};
+  expect(await lookupAcceptedReceipt(readOnly,owner,asOf,now,locator)).toMatchObject({status:"verified",revision:1,currentRevision:1,visibility:"current"});
+  expect(reads).toBe(1);
+  expect(await lookupAcceptedReceipt(db,other,asOf,now,locator)).toMatchObject({status:"not_found"});
+  expect(await lookupAcceptedReceipt(db,owner,asOf,now,{...locator,receiptDigest:"0".repeat(64)})).toMatchObject({status:"mismatch"});
+  expect(await lookupAcceptedReceipt(db,owner,asOf,now,{...locator,source:"uber"})).toMatchObject({status:"unavailable"});
+  expect(await lookupAcceptedReceipt(db,owner,asOf,now,{...locator,month:asOf})).toMatchObject({status:"rejected"});
+  expect(await lookupAcceptedReceipt(db,owner,asOf,now,{...locator,owner})).toMatchObject({status:"rejected"});
+  const later=await createImportBundle(golf("opaque_aa",2),asOf,now),pl=await previewImportBundle(db,owner,asOf,now,later);
+  if(pl.status==="blocked")throw Error(pl.code);
+  expect(await executeImportBundle(db,owner,asOf,now,later,JSON.stringify(pl.basis),pl.basis.digest,"confirm")).toMatchObject({status:"applied",evidence:{digest:pl.receiptLocator.receiptDigest}});
+  expect(await lookupAcceptedReceipt(db,owner,asOf,now,locator)).toMatchObject({status:"verified",revision:1,currentRevision:2,visibility:"superseded"});
+  expect(await lookupAcceptedReceipt({prepare(){throw Error("DB unavailable")}},owner,asOf,now,locator)).toMatchObject({status:"unavailable"});
+  expect(await count()).toBe(2);
  });
 
 });
