@@ -57,7 +57,7 @@ try{
    const raw=await readBounded(args[0],handoff.HANDOFF_MAX_BYTES);
    if(mode==="prepare-handoff"){
     const result=await handoff.prepareSourceHandoffFromJson(raw,asOf,now);await save(args[1],JSON.stringify(result));out({status:"prepared",report:result.report});
-   }else{const bundle=handoff.exportHandoffBundle(raw);await save(args[1],bundle);out({status:"exported",bytes:Buffer.byteLength(bundle)})}
+   }else{const bundle=await handoff.exportHandoffBundle(raw,asOf,now);await save(args[1],bundle);out({status:"exported",bytes:Buffer.byteLength(bundle)})}
   }else if(mode==="prepare"||mode==="prepare-values"){
    const raw=await readBounded(args[0],api.IMPORT_SOURCE_MAX_BYTES);
    const bundle=await (mode==="prepare-values"?api.createImportBundleFromValuesJson(raw,asOf,now):api.createImportBundleFromJson(raw,asOf,now));await save(args[1],bundle);
