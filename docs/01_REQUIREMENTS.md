@@ -154,3 +154,7 @@ A single local source-side request must enumerate all nine sources, with unavail
 
 ### REQ-020 / #416 — native range capture
 Convert explicitly completed native spreadsheet range responses into reviewed handoff table pages without fabricating row offsets. Require contiguous physical ranges, full grid width for blank-row evidence, consistent source snapshot and explicit terminal grid coverage. Nonempty rows with invalid/missing dates block; partial coverage remains partial. Physical row coordinates locate reviews only, never define event identity.
+
+
+### REQ-020 / #418 — durable local request and identity continuity
+Persist reviewed monthly sessions in an isolated synthetic local journal, preserving private stable identity mappings across process restarts. Exact request replay must return the original generation; stale or conflicting requests fail. Read-only request status and receipt recovery must not register data. Preview and explicit confirm reuse existing canonical bundle/ledger CAS. Existing master updates and real activation remain separate.
