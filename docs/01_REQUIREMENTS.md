@@ -172,3 +172,6 @@ A successful caller-attested master update with opaque operation UUID and explic
 
 ### REQ-020 / #426 — selected-source registration and results
 A caller may preview, explicitly confirm or read receipts for 1–9 unique prepared sources of an existing request in one bounded phase. Preview is never registration; confirmation requires individual saved bases and explicit true flags. Each result uses existing canonical ledger evidence; selected-source partial outcomes and unselected sources are explicit. Retry only Life-log, not the master; no cross-source atomicity or live transport claim.
+
+### REQ-020 / #428 — 確定Receiptの独立照会
+登録前の検証済みpreviewはsource/month/batch IDと予定の確定Receipt digestを含む短いversioned locatorを返す。応答喪失時は元Bundle・マスターの再取得や登録再実行なしで、信頼済みowner contextから既存D1の確定Receiptと最新revisionを読み取り照合する。一致したcurrent/supersededのみverified、未存在・不一致・取得不能は成功としない。locatorは認可証明・署名ではない。実接続・有効化は別gate。
