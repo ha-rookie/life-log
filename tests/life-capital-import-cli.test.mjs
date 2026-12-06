@@ -78,9 +78,14 @@ it("synthetic CLI performs prepare/preview/confirm/receipt in separate processes
    const conflict=structuredClone(handoffOp);conflict.request.sources.find(s=>s.source==="golf").request.context.sourceRevision=3;
    await expect(tool(conflict)).rejects.toMatchObject({code:2,stdout:expect.stringContaining("JOURNAL_REQUEST_CONFLICT")});
    expect(await tool({action:"status",requestId:rid})).toMatchObject({status:"found",generation:2});
-   const tp=await tool({action:"preview",requestId:rid,source:"golf"});expect(tp.status).toBe("ready");
-   expect(await tool({action:"confirm",requestId:rid,source:"golf",basis:tp.basis,basisDigest:tp.basis.digest,confirmed:true})).toMatchObject({status:"applied",evidence:{revision:2}});
-   expect(await tool({action:"receipt",requestId:rid,source:"golf",basis:tp.basis,basisDigest:tp.basis.digest})).toMatchObject({status:"duplicate",evidence:{revision:2}});
+   const selected=await tool({action:"transfer-batch",requestId:rid,phase:"preview",entries:[{source:"golf"}]});
+   expect(selected).toMatchObject({status:"all_ready",results:[{source:"golf",result:{status:"ready"}}]});
+   const tp=selected.results[0].result;
+   const entry={source:"golf",basis:tp.basis,basisDigest:tp.basis.digest};
+   const confirmation=await tool({action:"transfer-batch",requestId:rid,phase:"confirm",entries:[{...entry,confirmed:true}]});
+   expect(confirmation).toMatchObject({status:"all_receipts",results:[{source:"golf",result:{status:"applied",evidence:{revision:2}}}]});
+   const receipts=await tool({action:"transfer-batch",requestId:rid,phase:"receipt",entries:[entry]});
+   expect(receipts).toMatchObject({status:"all_receipts",results:[{source:"golf",result:{status:"duplicate",evidence:{revision:2}}}]});
 
 
   }finally{await rm(folder,{recursive:true,force:true});if(state)await rm(state,{recursive:true,force:true})}

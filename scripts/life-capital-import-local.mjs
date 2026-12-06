@@ -6,7 +6,7 @@ import {fileURLToPath} from "node:url";
 import {createServer} from "vite";
 import {getPlatformProxy} from "wrangler";
 import {prepareJournal,journalRequest,planJournal} from "./life-capital-private-journal.mjs";
-import {decodeToolOperation,executeMasterUpdate} from "./life-capital-tool-operation.mjs";
+import {decodeToolOperation,executeMasterUpdate,executeTransferBatch} from "./life-capital-tool-operation.mjs";
 const root=fileURLToPath(new URL("../",import.meta.url));
 const owner="synthetic_import_owner",prefix="lc4-import-synthetic-";
 const config=JSON.stringify({name:"lc4-local-import-synthetic",compatibility_date:"2026-11-04",d1_databases:[{binding:"DB",database_name:"lc4-import-synthetic",database_id:"00000000-0000-4000-8000-000000000408",remote:false}]});
@@ -64,6 +64,16 @@ try{
      prepare:(id,generation,raw,correction)=>prepareJournal(state,id,generation,raw,(input,prior)=>session.prepareMonthSessionFromJson(input,prior,asOf,now,true),correction)
     });
     out(result);if(result.transferStatus==="blocked")process.exitCode=2;
+   }else if(op.action==="transfer-batch"){
+    const result=await executeTransferBatch(op,{
+     find:(id,latest)=>journalRequest(state,id,latest),
+     invoke:async(raw,entry,phase)=>{
+      const bundle=await session.exportMonthSessionBundle(raw,entry.source,asOf,now,true);
+      platform??=await connect(state);const db=platform.env.DB;
+      return phase==="preview"?api.previewImportBundle(db,owner,asOf,now,bundle):api.executeImportBundle(db,owner,asOf,now,bundle,JSON.stringify(entry.basis),entry.basisDigest,phase);
+     }
+    });
+    out(result);if(result.status==="partial"||result.status==="blocked")process.exitCode=2;
    }else if(op.action==="plan"){
     const {request,...report}=await planJournal(state,JSON.stringify(op.request),asOf);
     if(request!==null)await save(join(state,op.candidateName),request);

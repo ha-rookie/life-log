@@ -9,6 +9,7 @@ const hex=v=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
 const candidate=v=>typeof v==="string"&&/^candidate-[A-Za-z0-9_-]{8,80}\.json$/.test(v);
 const shapes={
  "master-updated":["receipt","request","expectedGeneration","correction"],
+ "transfer-batch":["requestId","phase","entries"],
  plan:["request","candidateName"],
  prepare:["requestId","expectedGeneration","candidateName"],
  correct:["requestId","expectedGeneration","candidateName"],
@@ -22,6 +23,7 @@ export function decodeToolOperation(raw){
  let v;try{v=JSON.parse(raw)}catch{fail("INVALID_TOOL_OPERATION")}
  if(!rec(v)||v.version!==1||typeof v.action!=="string"||!Object.prototype.hasOwnProperty.call(shapes,v.action)||!exact(v,["version","action",...shapes[v.action]]))fail("INVALID_TOOL_OPERATION");
  if(v.action==="master-updated"){validateMasterUpdate(v);return v;}
+ if(v.action==="transfer-batch"){validateTransferBatch(v);return v;}
  if("requestId" in v&&!requestId(v.requestId)||"source" in v&&!SOURCES.includes(v.source)||"candidateName" in v&&!candidate(v.candidateName)||"expectedGeneration" in v&&(!Number.isSafeInteger(v.expectedGeneration)||v.expectedGeneration<0)||"request" in v&&!rec(v.request)||"basis" in v&&(!rec(v.basis)||Buffer.byteLength(JSON.stringify(v.basis))>8192)||"basisDigest" in v&&!hex(v.basisDigest)||v.action==="confirm"&&v.confirmed!==true)fail("INVALID_TOOL_OPERATION");
  return v;
 }
@@ -85,4 +87,46 @@ export async function executeMasterUpdate(op,asOf,{find,plan,prepare}){
   const code=e instanceof Error&&/^[A-Z][A-Z0-9_]{1,79}$/.test(e.message)?e.message:"MASTER_TRANSFER_FAILED";
   return {...result,requestId,transferStatus:"blocked",code};
  }
+}
+
+function validateTransferBatch(op){
+ if(!requestId(op.requestId)||!["preview","confirm","receipt"].includes(op.phase)||!Array.isArray(op.entries)||op.entries.length<1||op.entries.length>SOURCES.length)fail("INVALID_TRANSFER_BATCH");
+ const seen=new Set();
+ for(const e of op.entries){
+  const keys=op.phase==="preview"?["source"]:op.phase==="confirm"?["source","basis","basisDigest","confirmed"]:["source","basis","basisDigest"];
+  if(!exact(e,keys)||!SOURCES.includes(e.source)||seen.has(e.source))fail("INVALID_TRANSFER_BATCH");
+  seen.add(e.source);
+  if(op.phase!=="preview"&&(!rec(e.basis)||Buffer.byteLength(JSON.stringify(e.basis))>8192||!hex(e.basisDigest)||e.basis.digest!==e.basisDigest||!rec(e.basis.body)||e.basis.body.source!==e.source||op.phase==="confirm"&&e.confirmed!==true))fail("INVALID_TRANSFER_BATCH");
+ }
+}
+const transferError=e=>e instanceof Error&&/^[A-Z][A-Z0-9_]{1,79}$/.test(e.message)?e.message:"TRANSFER_SOURCE_FAILED";
+/** One explicitly selected, bounded phase. Source outcomes are independent, never a cross-source transaction. */
+export async function executeTransferBatch(op,{find,invoke}){
+ validateTransferBatch(op);
+ const {requestId,phase,entries}=op;
+ const request=await find(requestId,phase!=="receipt");
+ const report=request.status.report,month=request.status.month;
+ const prepared=new Map(report.filter(r=>r.status==="prepared").map(r=>[r.source,r]));
+ const selected=new Set(entries.map(e=>e.source));
+ // Validate every selected slot and saved basis scope before invoking even the first source.
+ for(const e of entries){
+  const slot=prepared.get(e.source);
+  if(!slot)fail("TRANSFER_SOURCE_NOT_PREPARED");
+  if(phase!=="preview"&&(e.basis.body.month!==month||e.basis.body.commandId!==slot.commandId))fail("TRANSFER_BASIS_SCOPE_MISMATCH");
+ }
+ const results=[];
+ for(const e of entries){
+  let result;
+  try{
+   result=await invoke(request.session,e,phase);
+   if(!rec(result)||typeof result.status!=="string")fail("TRANSFER_INVALID_RESULT");
+   if(phase!=="preview"&&["applied","duplicate"].includes(result.status)){
+    const v=result.evidence;
+    if(!rec(v)||v.batchId!==prepared.get(e.source).commandId||!Number.isSafeInteger(v.revision)||v.revision<1||!Number.isSafeInteger(v.currentRevision)||v.currentRevision<v.revision||v.visibility!==(v.currentRevision===v.revision?"current":"superseded"))fail("TRANSFER_RECEIPT_INVALID");
+   }
+  }catch(e){result={status:"blocked",code:transferError(e)}}
+  results.push({source:e.source,result});
+ }
+ const good=results.filter(r=>phase==="preview"?["ready","duplicate"].includes(r.result.status):["applied","duplicate"].includes(r.result.status)).length;
+ return {requestId,month,phase,status:good===entries.length?(phase==="preview"?"all_ready":"all_receipts"):good?"partial":"blocked",results,unselectedPrepared:[...prepared.keys()].filter(s=>!selected.has(s))};
 }

@@ -1,5 +1,5 @@
 import {it,expect} from "vitest";
-import {decodeToolOperation,executeMasterUpdate} from "../scripts/life-capital-tool-operation.mjs";
+import {decodeToolOperation,executeMasterUpdate,executeTransferBatch} from "../scripts/life-capital-tool-operation.mjs";
 const decode=v=>decodeToolOperation(JSON.stringify({version:1,...v}));
 it("unified operation accepts strict plan and explicit confirmation only",()=>{
  expect(decode({action:"plan",request:{},candidateName:"candidate-synthetic-001.json"}).action).toBe("plan");
@@ -56,4 +56,40 @@ it("preserves master success when affected source preparation is blocked",async(
   prepare:async()=>({status:"prepared",report:[{source:"golf",status:"blocked"}]})
  });
  expect(result).toMatchObject({masterStatus:"succeeded",transferStatus:"blocked",code:"MASTER_SOURCE_PREPARATION_BLOCKED"});
+});
+
+const batchId="synthetic-batch-001",batchMonth="2026-10",digest="a".repeat(64);
+const batchEntry=(source,confirmed=false)=>({source,basis:{body:{source,month:batchMonth,commandId:batchId+"-"+source},digest},basisDigest:digest,...(confirmed?{confirmed:true}:{})});
+const batch=(phase,entries)=>decode({action:"transfer-batch",requestId:"synthetic-request",phase,entries});
+const found={session:"private-session",status:{month:batchMonth,report:["golf","kobo","uber"].map(source=>({source,status:source==="uber"?"unavailable":"prepared",commandId:batchId+"-"+source}))}};
+const ledgerReceipt=source=>({status:"duplicate",evidence:{batchId:batchId+"-"+source,revision:1,currentRevision:1,visibility:"current"}});
+it("batch decoder rejects duplicate, unknown, missing confirmation and cross-source basis",()=>{
+ expect(batch("preview",[{source:"golf"}]).phase).toBe("preview");
+ for(const entries of [[],[{source:"golf"},{source:"golf"}],[{source:"bad"}]])expect(()=>batch("preview",entries)).toThrow("INVALID_TRANSFER_BATCH");
+ expect(()=>batch("confirm",[batchEntry("golf")])).toThrow("INVALID_TRANSFER_BATCH");
+ expect(()=>batch("receipt",[batchEntry("golf",true)])).toThrow("INVALID_TRANSFER_BATCH");
+ expect(()=>batch("receipt",[{...batchEntry("golf"),source:"kobo"}])).toThrow("INVALID_TRANSFER_BATCH");
+});
+it("preflights all slots and basis scope before any source call",async()=>{
+ const deps={find:async()=>found,invoke:()=>{throw Error("UNEXPECTED_CALL")}};
+ await expect(executeTransferBatch(batch("preview",[{source:"golf"},{source:"uber"}]),deps)).rejects.toThrow("TRANSFER_SOURCE_NOT_PREPARED");
+ const bad=batchEntry("kobo",true);bad.basis.body.commandId="other-command";
+ await expect(executeTransferBatch(batch("confirm",[batchEntry("golf",true),bad]),deps)).rejects.toThrow("TRANSFER_BASIS_SCOPE_MISMATCH");
+});
+it("preview is not registration, confirmation reports partial evidence, receipt is historical read-only",async()=>{
+ const calls=[];
+ const deps={find:async(id,latest)=>{calls.push(["find",latest]);return found},invoke:async(raw,e,phase)=>{
+  calls.push([raw,e.source,phase]);
+  if(phase==="preview")return {status:"ready"};
+  if(e.source==="kobo")throw Error("READBACK_UNAVAILABLE");
+  return ledgerReceipt(e.source);
+ }};
+ expect(await executeTransferBatch(batch("preview",[{source:"golf"}]),deps)).toMatchObject({status:"all_ready",unselectedPrepared:["kobo"]});
+ const confirmed=await executeTransferBatch(batch("confirm",[batchEntry("golf",true),batchEntry("kobo",true)]),deps);
+ expect(confirmed).toMatchObject({status:"partial",results:[{source:"golf",result:{status:"duplicate"}},{source:"kobo",result:{status:"blocked",code:"READBACK_UNAVAILABLE"}}]});
+ expect(await executeTransferBatch(batch("receipt",[batchEntry("golf")]),deps)).toMatchObject({status:"all_receipts",unselectedPrepared:["kobo"]});
+ expect(calls.filter(c=>c[0]==="find")).toEqual([["find",true],["find",true],["find",false]]);
+ expect(calls.at(-1)).toEqual(["private-session","golf","receipt"]);
+ const invalid=await executeTransferBatch(batch("receipt",[batchEntry("golf")]),{find:deps.find,invoke:async()=>({status:"duplicate"})});
+ expect(invalid).toMatchObject({status:"blocked",results:[{result:{code:"TRANSFER_RECEIPT_INVALID"}}]});
 });
