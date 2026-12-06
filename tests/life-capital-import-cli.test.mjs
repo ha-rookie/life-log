@@ -69,9 +69,14 @@ it("synthetic CLI performs prepare/preview/confirm/receipt in separate processes
    const gr=updated.sources.find(x=>x.source==="golf").request;
    gr.context.sourceRevision=2;gr.context.expectedRevision=1;
    gr.allowNewIdentities=false;gr.tables.rounds.pages[0].rows[0].review.allowNew=false;
-   const candidateName="candidate-synthetic-update.json",rid="synthetic-tool-request-2";
-   expect(await tool({action:"plan",request:updated,candidateName})).toMatchObject({status:"planned",currentGeneration:1,operation:"prepare",candidateWritten:true});
-   expect(await tool({action:"prepare",requestId:rid,expectedGeneration:1,candidateName})).toMatchObject({status:"prepared",generation:2});
+   const receipt={status:"succeeded",operationId:"12345678-1234-4234-8234-123456789abc",changes:[{source:"golf",beforeMonth:earlier,afterMonth:earlier}]};
+   const handoffOp={action:"master-updated",receipt,request:updated,expectedGeneration:1,correction:false};
+   const transfer=await tool(handoffOp);
+   expect(transfer).toMatchObject({masterStatus:"succeeded",transferStatus:"prepared",journal:{generation:2}});
+   const rid=transfer.requestId;
+   expect(await tool(handoffOp)).toMatchObject({requestId:rid,transferStatus:"replayed",journal:{generation:2}});
+   const conflict=structuredClone(handoffOp);conflict.request.sources.find(s=>s.source==="golf").request.context.sourceRevision=3;
+   await expect(tool(conflict)).rejects.toMatchObject({code:2,stdout:expect.stringContaining("JOURNAL_REQUEST_CONFLICT")});
    expect(await tool({action:"status",requestId:rid})).toMatchObject({status:"found",generation:2});
    const tp=await tool({action:"preview",requestId:rid,source:"golf"});expect(tp.status).toBe("ready");
    expect(await tool({action:"confirm",requestId:rid,source:"golf",basis:tp.basis,basisDigest:tp.basis.digest,confirmed:true})).toMatchObject({status:"applied",evidence:{revision:2}});
