@@ -47,14 +47,14 @@ try{
  if(synthetic!=="--synthetic")fail("EXPLICIT_SYNTHETIC_MODE_REQUIRED");
  if(mode==="init"){if(args.length)fail("INVALID_ARGUMENTS");await initialize()}
  else{
-  const arity={prepare:2,preview:3,confirm:4,receipt:4}[mode];
+  const arity={prepare:2,"prepare-values":2,preview:3,confirm:4,receipt:4}[mode];
   if(!arity||args.length!==arity)fail("INVALID_ARGUMENTS");
   const now=new Date().toISOString(),asOf=new Date(Date.parse(now)+9*3600000).toISOString().slice(0,7);
   server=await createServer({root,configFile:false,server:{middlewareMode:true,hmr:false,watch:null},appType:"custom"});
   const api=await server.ssrLoadModule("/src/worker/life-capital-import-bundle.ts");
-  if(mode==="prepare"){
+  if(mode==="prepare"||mode==="prepare-values"){
    const raw=await readBounded(args[0],api.IMPORT_SOURCE_MAX_BYTES);
-   const bundle=await api.createImportBundleFromJson(raw,asOf,now);await save(args[1],bundle);
+   const bundle=await (mode==="prepare-values"?api.createImportBundleFromValuesJson(raw,asOf,now):api.createImportBundleFromJson(raw,asOf,now));await save(args[1],bundle);
    out({status:"prepared",bytes:Buffer.byteLength(bundle)});
   }else{
    platform=await connect(await statePath(args[0]));
