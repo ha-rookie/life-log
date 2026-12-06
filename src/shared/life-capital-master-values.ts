@@ -9,7 +9,7 @@ const rec=(x:unknown):x is Record<string,unknown>=>typeof x==="object"&&x!==null
 const exact=(x:unknown,k:readonly string[])=>rec(x)&&Object.keys(x).length===k.length&&k.every(y=>Object.prototype.hasOwnProperty.call(x,y));
 const blank=(v:unknown)=>v===null||v===undefined||v==="";
 const modes=["display_text","sheets_serial","excel_1900"];
-const fail=(code:string):never=>{throw Error(code)};
+function fail(code:string):never{throw Error(code)}
 const pad=(n:number)=>String(n).padStart(2,"0");
 function validDay(y:number,m:number,d:number){
  if(y<2000||y>2099||m<1||m>12||d<1||d>31)fail("INVALID_VALUE_DATE");
