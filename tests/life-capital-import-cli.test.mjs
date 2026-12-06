@@ -21,7 +21,7 @@ it("synthetic CLI performs prepare/preview/confirm/receipt in separate processes
    const inputPath=join(folder,"input.json"),bundlePath=join(folder,"bundle.json"),basisPath=join(folder,"basis.json");
    const clock=new Date(),jst=new Date(clock.getTime()+9*3600000);
    const previous=new Date(Date.UTC(jst.getUTCFullYear(),jst.getUTCMonth()-1,1)).toISOString().slice(0,7);
-   const input={source:"golf",context:{...countContext,month:previous,sourceAsOf:clock.toISOString()},tables:{rounds:table(COUNT_HEADERS.golf.rounds,[{0:previous+"-05",1:"synthetic-course",2:90}])},decisions:[d("rounds",0,"opaque_aa","played")]};
+   const input={source:"golf",context:{...countContext,month:previous,sourceAsOf:clock.toISOString()},tables:{rounds:table(COUNT_HEADERS.golf.rounds,[{0:previous+"-05",1:"synthetic-course",2:90}])},decisions:[d("rounds",0,"id_"+"1".repeat(32),"played")]};
    await writeFile(inputPath,JSON.stringify(input),{mode:0o600});
    expect((await run("prepare","--synthetic",inputPath,bundlePath)).status).toBe("prepared");
    const valuePath=join(folder,"values.json"),valueBundle=join(folder,"values-bundle.json");
@@ -29,8 +29,19 @@ it("synthetic CLI performs prepare/preview/confirm/receipt in separate processes
    await writeFile(valuePath,JSON.stringify({version:1,mode:"sheets_serial",scope:"independently_reconciled",input:raw,reviews:[{table:"rounds",row:0,kind:"played",statuses:[],basis:"source_evidence"}]}),{mode:0o600});
    expect((await run("prepare-values","--synthetic",valuePath,valueBundle)).status).toBe("prepared");
    expect(await readFile(valueBundle,"utf8")).toBe(await readFile(bundlePath,"utf8"));
-   const preview=await run("preview","--synthetic",state,valueBundle,basisPath);expect(preview.status).toBe("ready");if(!preview.basis)throw Error("CLI_BASIS_MISSING");
-   expect(await run("confirm","--synthetic",state,valueBundle,basisPath,preview.basis.digest)).toMatchObject({status:"applied",evidence:{revision:1}});
-   expect(await run("receipt","--synthetic",state,valueBundle,basisPath,preview.basis.digest)).toMatchObject({status:"duplicate",evidence:{revision:1}});
+   const handoffPath=join(folder,"handoff-input.json"),privatePackage=join(folder,"handoff-private.json"),exported=join(folder,"handoff-bundle.json");
+   const snapshot=clock.toISOString(),anchor="synthetic-reviewed-round",key=input.decisions[0].key;
+   const context={...input.context};delete context.expectedCount;
+   const handoff={version:1,ownerScope:"synthetic_scope",source:"golf",mode:"sheets_serial",snapshot,context,
+    tables:{rounds:{header:COUNT_HEADERS.golf.rounds,scope:"whole_table",snapshotBefore:snapshot,snapshotAfter:snapshot,extent:1,end:"source_end",pages:[{offset:0,snapshot,rows:[{cells:raw.tables.rounds.rows[0],review:{kind:"played",statuses:[],basis:"source_evidence",identity:{basis:"reviewed_reference",anchor,occurrence:"event"},allowNew:false,classification:null}}]}]}},
+    identityMap:{version:1,ownerScope:"synthetic_scope",source:"golf",entries:[{basis:"reviewed_reference",anchor,occurrence:"event",key}]},allowNewIdentities:false,independent:{basis:"independent_source_total",metrics:[{metric:"rounds",value:1}]},attendance:null,mutation:null};
+   await writeFile(handoffPath,JSON.stringify(handoff),{mode:0o600});
+   expect((await run("prepare-handoff","--synthetic",handoffPath,privatePackage)).status).toBe("prepared");
+   expect((await run("export-handoff","--synthetic",privatePackage,exported)).status).toBe("exported");
+   expect(await readFile(exported,"utf8")).toBe(await readFile(valueBundle,"utf8"));
+   expect(await readFile(exported,"utf8")).not.toContain(anchor);
+   const preview=await run("preview","--synthetic",state,exported,basisPath);expect(preview.status).toBe("ready");if(!preview.basis)throw Error("CLI_BASIS_MISSING");
+   expect(await run("confirm","--synthetic",state,exported,basisPath,preview.basis.digest)).toMatchObject({status:"applied",evidence:{revision:1}});
+   expect(await run("receipt","--synthetic",state,exported,basisPath,preview.basis.digest)).toMatchObject({status:"duplicate",evidence:{revision:1}});
   }finally{await rm(folder,{recursive:true,force:true});if(state)await rm(state,{recursive:true,force:true})}
  },120000);
