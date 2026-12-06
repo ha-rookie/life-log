@@ -263,3 +263,5 @@ Independent review is prohibited and not applicable. No reviewer request, Copilo
 | REQ-020 / #404 | APP-031 / DATA-008 / ADR-0015 | 0011, accepted-compact/read, provenance/enriched command | life-capital-accepted-compact.test.ts, local schema and targeted CPU | Local candidate; actual activation/CPU/transport remains gated |
 
 | REQ-020 / #406 | APP-031 / DATA-008 / ADR-0016 | monthly-import, enriched-commands, provenance-ledger | life-capital-monthly-import.test.ts, existing regression and targeted registration CPU | Local candidate; live transport and Free runtime separate |
+
+| REQ-020 / #408 | APP-031 / DATA-008 / ADR-0017 | import-bundle, monthly-import, local import CLI | life-capital-monthly-import.test.ts | Local synthetic; live connector authority and Free runtime gated |

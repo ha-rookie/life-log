@@ -24,3 +24,17 @@ All tables must be present with exact known header/shape (even if empty); bounde
 
 ## #406 local monthly import
 Select exact source/month and canonical source revision, coverage/definition and independently reconciled evidence. All nine existing extractors are called on supplied synthetic scoped arrays. Preview summarizes input rows, grouped/duplicate/reference rows, confirmed/excluded/pending, metric before/after and comparable delta, added/changed/removed/unchanged counts; no raw IDs or write. Explicit confirmation is bound to owner, source, month, command ID and expected revision. No silently dropping an existing confirmed event or guessing source vocabulary. Stale/invalid/required correction blocks registration, same command replay on uncertainty. Existing separate explicit correction lifecycle remains; supported mutation only when candidate matches. No actual Drive access, write or live UI/API.
+
+## #408 master handoff
+Existing Drive connector read-only metadata accessible for seven native sheets (eight sources) and one XLSX attendance file. Thirteen native header ranges match v1 extractor arrays; attendance file content/header currently relies on prior evidence, metadata only rechecked. Actual row status vocabulary, scope/coverage, identity and reconciliation not certified. Source side uses existing exact-header adapters, exports normalized JSON version 1, header version `lc4-master-v1`, no raw source arrays/workbook IDs/URLs. Bundle binds requested coverage, counts, reconciled totals, source revision/as-of, normalized projection and mutation; maximum 256KiB serialized, no truncation. Opaque keys supplied by trusted source-side mapping; digest is not proof of origin. Confirmation is exact owner/bundle/command/expected revision and stable prior receipt+preview basis; restored after restart, not authorization. Reconcile same ID read-only. Local CLI uses only newly created synthetic isolated state. Existing master updates remain untouched; no live route/credentials or actual data writes. No new CPU profiling.
+
+### Local synthetic CLI (not production)
+Run from repository root after dependencies are installed. Supply a synthetic `MonthlyImportInput` JSON matching the existing test examples (no actual personal data). The output files must not already exist. Each command is a separate process:
+```sh
+node scripts/life-capital-import-local.mjs init --synthetic
+node scripts/life-capital-import-local.mjs prepare --synthetic input.json bundle.json
+node scripts/life-capital-import-local.mjs preview --synthetic <state-from-init> bundle.json basis.json
+node scripts/life-capital-import-local.mjs confirm --synthetic <state-from-init> bundle.json basis.json <preview-basis-digest>
+node scripts/life-capital-import-local.mjs receipt --synthetic <state-from-init> bundle.json basis.json <preview-basis-digest>
+```
+Preview prints aggregate differences and confirmation digest; explicit confirm requires that digest. Receipt command reads only. Repeat confirm with the same files/digest for uncertain outcomes. Stale preview requires new source revision/expected revision and a newly confirmed bundle. The isolated temporary state uses a dummy database ID and remoteBindings=false; never pass existing app state. Keep bundles and basis files private even though raw workbook rows are absent (normalized metrics can still be sensitive). No live connector, route or access grant. Actual source status mapping and authority remain unverified.

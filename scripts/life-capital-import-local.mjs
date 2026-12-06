@@ -1,0 +1,76 @@
+/** Explicit synthetic-only CLI; never loads project Wrangler configuration or deployed routes. */
+import {mkdtemp,realpath,readFile,writeFile,stat,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join,dirname,basename,resolve} from "node:path";
+import {fileURLToPath} from "node:url";
+import {createServer} from "vite";
+import {getPlatformProxy} from "wrangler";
+const root=fileURLToPath(new URL("../",import.meta.url));
+const owner="synthetic_import_owner",prefix="lc4-import-synthetic-";
+const config=JSON.stringify({name:"lc4-local-import-synthetic",compatibility_date:"2026-11-04",d1_databases:[{binding:"DB",database_name:"lc4-import-synthetic",database_id:"00000000-0000-4000-8000-000000000408",remote:false}]});
+const args=process.argv.slice(2),mode=args.shift(),synthetic=args.shift();
+const fail=code=>{throw Error(code)};
+const out=v=>console.log(JSON.stringify(v));
+async function readBounded(path,limit){
+ if(!path)fail("FILE_REQUIRED");
+ if((await stat(path)).size>limit)fail("IMPORT_TOO_LARGE");
+ const raw=await readFile(path,"utf8");if(Buffer.byteLength(raw)>limit)fail("IMPORT_TOO_LARGE");return raw;
+}
+async function save(path,text){if(!path)fail("OUTPUT_REQUIRED");await writeFile(path,text,{flag:"wx",mode:0o600})}
+const tmp=await realpath(tmpdir());
+async function statePath(path){
+ if(!path)fail("STATE_REQUIRED");
+ const p=await realpath(resolve(path));
+ if(dirname(p)!==tmp||!basename(p).startsWith(prefix)||await readBounded(join(p,"wrangler.json"),4096)!==config||await readBounded(join(p,"synthetic.marker"),128)!=="LC4_SYNTHETIC_ONLY_V1")fail("INVALID_SYNTHETIC_STATE");
+ return p;
+}
+async function connect(p){return getPlatformProxy({configPath:join(p,"wrangler.json"),remoteBindings:false,persist:{path:join(p,"d1")}})}
+async function initialize(){
+ const p=await mkdtemp(join(tmp,prefix));let platform;
+ try{
+  await save(join(p,"wrangler.json"),config);
+  platform=await connect(p);const db=platform.env.DB;
+  const clean=s=>s.split("\n").filter(l=>!l.trimStart().startsWith("--")).join("\n");
+  for(const file of ["0001_initial.sql","0010_life_capital_ledger.sql","0011_life_capital_accepted_compact.sql"]){
+   const [head,...triggers]=(await readFile(join(root,"migrations",file),"utf8")).split("-- next-statement");
+   for(const q of clean(head).split(";").map(s=>s.trim()).filter(Boolean))await db.prepare(q).run();
+   for(const q of triggers)await db.prepare(clean(q).trim()).run();
+  }
+  await db.prepare("INSERT INTO owners(id,created_at) VALUES (?,?)").bind(owner,new Date().toISOString()).run();
+  await platform.dispose();platform=undefined;
+  await save(join(p,"synthetic.marker"),"LC4_SYNTHETIC_ONLY_V1");
+  out({status:"initialized",state:p});
+ }catch(e){await platform?.dispose();await rm(p,{recursive:true,force:true});throw e}
+}
+let server,platform;
+try{
+ if(synthetic!=="--synthetic")fail("EXPLICIT_SYNTHETIC_MODE_REQUIRED");
+ if(mode==="init"){if(args.length)fail("INVALID_ARGUMENTS");await initialize()}
+ else{
+  const arity={prepare:2,preview:3,confirm:4,receipt:4}[mode];
+  if(!arity||args.length!==arity)fail("INVALID_ARGUMENTS");
+  const now=new Date().toISOString(),asOf=new Date(Date.parse(now)+9*3600000).toISOString().slice(0,7);
+  server=await createServer({root,configFile:false,server:{middlewareMode:true,hmr:false,watch:null},appType:"custom"});
+  const api=await server.ssrLoadModule("/src/worker/life-capital-import-bundle.ts");
+  if(mode==="prepare"){
+   const raw=await readBounded(args[0],api.IMPORT_SOURCE_MAX_BYTES);
+   const bundle=await api.createImportBundleFromJson(raw,asOf,now);await save(args[1],bundle);
+   out({status:"prepared",bytes:Buffer.byteLength(bundle)});
+  }else{
+   platform=await connect(await statePath(args[0]));
+   const db=platform.env.DB,bundle=await readBounded(args[1],api.IMPORT_BUNDLE_MAX_BYTES);
+   if(mode==="preview"){
+    const result=await api.previewImportBundle(db,owner,asOf,now,bundle);
+    if(result.status!=="blocked")await save(args[2],JSON.stringify(result.basis));
+    out(result);if(result.status==="blocked")process.exitCode=2;
+   }else{
+    const basis=await readBounded(args[2],8192);
+    const result=await api.executeImportBundle(db,owner,asOf,now,bundle,basis,args[3],mode);
+    out(result);if(result.status!=="applied"&&result.status!=="duplicate")process.exitCode=2;
+   }
+  }
+ }
+}catch(e){
+ const code=e instanceof Error&&/^[A-Z][A-Z0-9_]{1,79}$/.test(e.message)?e.message:"LOCAL_IMPORT_FAILED";
+ out({status:"blocked",code});process.exitCode=1;
+}finally{try{await platform?.dispose()}finally{await server?.close()}}
