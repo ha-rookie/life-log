@@ -279,3 +279,4 @@ Independent review is prohibited and not applicable. No reviewer request, Copilo
 | REQ-020 / #420 | APP-031 / DATA-008 / ADR-0019 | historical journal-correct, journal-plan, journal-mode carry | life-capital-private-journal.test.mjs | Local candidate; real source watching/transport/actual map gated |
 
 | REQ-020 / #422 | APP-031 / DATA-008 / ADR-0019 | ChatGPT master-update handoff policy, unified local tool operation | life-capital-tool-operation.test.mjs, life-capital-import-cli.test.mjs | Synthetic candidate; live transport gated, monitoring excluded |
+| REQ-020 / #424 | APP-031 / DATA-008 / ADR-0019 | caller-triggered master-updated tool action, existing journal | life-capital-tool-operation.test.mjs, life-capital-import-cli.test.mjs | Synthetic local candidate; live caller/transport and real identity activation gated |

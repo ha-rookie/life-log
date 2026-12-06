@@ -166,3 +166,6 @@ Explicit historical correction of an already prepared closed source/month must r
 
 ### REQ-020 / #422 — ChatGPT master-update handoff and unified tool operation
 User requests ChatGPT to update the existing authoritative master as needed. Only after confirmed master update success, initiate Life-log transfer for affected source/month from the actual operation; do not detect updates through polling or metadata comparison. One local tool operation interface reuses private journal and ledger plan/prepare/correct/status/preview/confirm/receipt; explicit confirmation remains. Failed or ambiguous update blocks transfer, and failed Life-log transfer does not repeat the master update. Live transport separately gated.
+
+### REQ-020 / #424 — caller-triggered local transfer
+A successful caller-attested master update with opaque operation UUID and explicit old/new affected months initiates existing journal preparation only for a reviewed closed month and exactly its affected sources. Failed/unknown update, unknown scope or open month never prepares. Same operation UUID/month yields the same request ID; existing generation and byte-exact replay guards apply. Report master and transfer separately; confirmation and verified receipt remain separate. Synthetic only; no live authority claim.
