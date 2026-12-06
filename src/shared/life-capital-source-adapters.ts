@@ -4,7 +4,9 @@ type Domain=typeof DOMAINS[number];
 type Coverage=Metric["coverage"];
 type Status="confirmed"|"excluded"|"pending";
 type Classification=Readonly<{revision:number;primary:Domain;tags:readonly string[];ruleVersion:string;evidence:"source_rule"|"owner_confirmed";reasonCode:string}>;
-export type NormalizedRow=Readonly<{key:string;metric:string;status:Status;value:number|null;classification?:Classification}>;
+type Tombstone=Readonly<{classificationRevision:number;reasonCode:string;authority:"owner_confirmed"}>;
+export type NormalizedRow=Readonly<{key:string;metric:string;status:Status;value:number|null;classification?:Classification;cancellation?:Tombstone}>;
+export type CancellationRequest=Readonly<{operation:"cancel";source:Source;month:string;key:string;metric:string;expectedProjectionRevision:number;expectedRevision:number;reasonCode:string;authority:"owner_confirmed"}>;
 type MetricEvidence=Readonly<{metric:string;coverage:Coverage;definitionVersion:string;regime?:string}>;
 export type MasterObservation=Readonly<{source:Source;month:string;sourceRevision:number;expectedRevision:number;sourceAsOf:string;metrics:readonly MetricEvidence[];rows:readonly NormalizedRow[]}>;
 export type SourceProjection=Readonly<{batch:Batch;projectionDigest:string;evidenceDigest:string;sourceAsOf:string;definitions:readonly MetricEvidence[];rows:readonly NormalizedRow[]}>;
@@ -29,11 +31,13 @@ export function stageClassificationCorrection(current:Classification,request:Rea
  return Object.freeze({before,after});
 }
 function normalizeRow(r:NormalizedRow,registry:Readonly<Record<string,Metric["unit"]>>):NormalizedRow{
- if(!r||typeof r!=="object"||!exact(r,["key","metric","status","value"],["classification"])||!code(r.key)||!Object.prototype.hasOwnProperty.call(registry,r.metric)||
+ if(!r||typeof r!=="object"||!exact(r,["key","metric","status","value"],["classification","cancellation"])||!code(r.key)||!Object.prototype.hasOwnProperty.call(registry,r.metric)||
  !["confirmed","excluded","pending"].includes(r.status)||(r.status==="confirmed"?!integer(r.value):r.value!==null))throw Error("INVALID_SOURCE_ROW");
  if(r.status==="confirmed"&&registry[r.metric]==="count"&&r.value!==1)throw Error("COUNT_NOT_EVENT");
  if(r.classification!==undefined&&(r.status!=="confirmed"||registry[r.metric]==="count"||r.metric==="overtime_minutes"))throw Error("INVALID_CLASSIFICATION_SCOPE");
- return Object.freeze({key:r.key,metric:r.metric,status:r.status,value:r.value,...(r.classification===undefined?{}:{classification:classify(r.classification)})});
+ const t=r.cancellation;
+ if(t!==undefined&&(r.status!=="excluded"||r.classification!==undefined||registry[r.metric]==="count"||r.metric==="overtime_minutes"||!t||!exact(t,["classificationRevision","reasonCode","authority"])||!integer(t.classificationRevision)||t.classificationRevision<1||!code(t.reasonCode)||t.authority!=="owner_confirmed"))throw Error("INVALID_CANCELLATION");
+ return Object.freeze({key:r.key,metric:r.metric,status:r.status,value:r.value,...(r.classification===undefined?{}:{classification:classify(r.classification)}),...(t===undefined?{}:{cancellation:Object.freeze({classificationRevision:t.classificationRevision,reasonCode:t.reasonCode,authority:t.authority})})});
 }
 /** Explicit event identity and immutable before/after; no raw amount or key changes. */
 export function stageRowClassificationCorrection(row:NormalizedRow,request:Readonly<{key:string;metric:string;expectedRevision:number;primary:Domain;tags:readonly string[];ruleVersion:string;reasonCode:string}>){
@@ -43,6 +47,13 @@ export function stageRowClassificationCorrection(row:NormalizedRow,request:Reado
  const before=Object.freeze({key:row.key,metric:row.metric,status:row.status,value:row.value,classification:change.before});
  const after=Object.freeze({...before,classification:change.after});
  return Object.freeze({before,after});
+}
+/** Pure explicit cancellation; caller must establish trusted owner authority and source/month CAS. */
+export function stageRowCancellation(row:NormalizedRow,request:CancellationRequest){
+ if(!request||!exact(request,["operation","source","month","key","metric","expectedProjectionRevision","expectedRevision","reasonCode","authority"])||request.operation!=="cancel"||!SOURCES.includes(request.source)||!isMonth(request.month)||!integer(request.expectedProjectionRevision)||request.expectedProjectionRevision<1||request.authority!=="owner_confirmed"||!code(request.reasonCode)||!row.classification||row.status!=="confirmed"||row.key!==request.key||row.metric!==request.metric||row.classification.revision!==request.expectedRevision)throw Error("INVALID_CANCELLATION_TARGET");
+ const before=normalizeRow(row,LC_REGISTRY[request.source]);
+ const after=normalizeRow({key:before.key,metric:before.metric,status:"excluded",value:null,cancellation:{classificationRevision:request.expectedRevision,reasonCode:request.reasonCode,authority:request.authority}},LC_REGISTRY[request.source]);
+ return Object.freeze({operation:"cancel" as const,before,after});
 }
 function definition(d:MetricEvidence,source:Source,registry:Readonly<Record<string,Metric["unit"]>>):MetricEvidence{
  if(!d||typeof d!=="object"||!exact(d,["metric","coverage","definitionVersion"],["regime"])||!Object.prototype.hasOwnProperty.call(registry,d.metric)||

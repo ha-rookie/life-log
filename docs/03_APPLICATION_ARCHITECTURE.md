@@ -383,3 +383,6 @@ Decode originals and project independent days in bounded groups of eight; preser
 
 ### APP-029 D
 Audit index/operation JSON, 30-day/20-operation page bounds, complete immutable fields and digest validation. Analytics deferred 503, UI explicit unavailable, no stale data. Legacy availability endpoint exposes only analytics policy under existing owner auth; new audit still passkey-only. See daily release design.
+
+## APP-031 — LC4 local adoption candidate (#397)
+REQ-020; exact header extractors accept bounded, already-read value arrays and trusted reconciliation decisions, never fetch or modify masters. 0010 creates owner-scoped immutable projection/receipt ledger (DATA-008), index and downgrade guard. Enriched command contract v2 uses canonical source projection, explicit mutation operation, immutable receipt and exact current provenance verification; no HTTP route or authorization change. See design/life-capital-master-column-mapping.md, design/life-capital-provenance-ledger.md and ADR-0013. Production integration disabled/not registered; real migration and remote delivery separately approved.
