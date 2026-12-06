@@ -3,7 +3,7 @@ import {getPlatformProxy} from "wrangler";
 import initial from "../migrations/0001_initial.sql?raw";
 import adoption from "../migrations/0010_life_capital_ledger.sql?raw";
 import {LC_REGISTRY,type Source} from "../src/shared/life-capital-projection";
-import {projectMasterObservation,type MasterObservation,type NormalizedRow} from "../src/shared/life-capital-source-adapters";
+import {projectMasterObservation,allocationFromEvidence,type MasterObservation,type NormalizedRow} from "../src/shared/life-capital-source-adapters";
 import {stageAmountCorrection,type AmountCorrectionRequest} from "../src/shared/life-capital-amount-correction";
 import {verifiedSeries,verifiedAllocation} from "../src/shared/life-capital-verified-model";
 import {applyProvenance,readProvenanceReceipt} from "../src/worker/life-capital-provenance-ledger";
@@ -81,6 +81,9 @@ describe("LC4 dense generation and immutable amount correction",()=>{
   await pinned.readNext(0);await expect(pinned.finalize()).rejects.toThrow("STALE_GENERATION");
   const verified=await readVerifiedLifeCapitalPeriod(db,owner,asOf,now,{year:2026,month});
   expect(verifiedAllocation(verified,"household",month)?.total).toBe(1500);
+  const expected=await allocationFromEvidence(q,asOf,now);
+  expect(verifiedAllocation(verified,"household",month)).toEqual(expected);
+  expect((await readProvenanceReceipt(db,owner,asOf,now,q.batch.batchId))?.numeric.metrics[0].value).toBe(1500);
   expect(await readProvenanceReceipt(db,other,asOf,now,q.batch.batchId)).toBeNull();
  });
  it("lost ACK on amount correction recovered by exact replay",async()=>{
