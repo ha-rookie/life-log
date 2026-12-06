@@ -4,7 +4,7 @@ import {verifySourceProjection,type SourceProjection} from "../shared/life-capit
 import type {Source} from "../shared/life-capital-projection";
 import {normalizeMasterValues} from "../shared/life-capital-master-values";
 import {prepareMonthlyImport,type MonthlyImportInput} from "./life-capital-monthly-import";
-import {inspectAcceptedProjection,validateProvenanceContext,type ProvenanceOperation} from "./life-capital-provenance-ledger";
+import {inspectAcceptedProjection,validateProvenanceContext,type ProvenanceOperation,type AcceptedReceiptLocator} from "./life-capital-provenance-ledger";
 import {processAcceptedCommand,reconcileAcceptedCommand,type EnrichedResult} from "./life-capital-enriched-commands";
 import type {LedgerDb} from "./life-capital-ledger";
 export const IMPORT_BUNDLE_MAX_BYTES=262144;
@@ -105,10 +105,11 @@ async function open(db:LedgerDb,owner:string,asOf:string,now:string,raw:string){
  const body:Basis={version:1,owner,source:p.batch.source,month:p.batch.month,bundleDigest:bundle.digest,commandId:p.batch.batchId,expectedRevision:p.batch.expectedRevision,priorReceiptDigest:diff.priorReceiptDigest,previewDigest:await digest([bundle.digest,stable])};
  const basis=Object.freeze({body:Object.freeze(body),digest:await digest(body)});
  const command=Object.freeze({contract_version:2,command_id:p.batch.batchId,operation:"project_enriched_month",payload:p,mutation:bundle.body.mutation});
- return {basis,preview,command};
+ const receiptLocator:AcceptedReceiptLocator=Object.freeze({version:1,source:p.batch.source,month:p.batch.month,batchId:p.batch.batchId,receiptDigest:diff.expectedReceiptDigest});
+ return {basis,preview,command,receiptLocator};
 }
 export async function previewImportBundle(db:LedgerDb,owner:string,asOf:string,now:string,raw:string){
- try{const s=await open(db,owner,asOf,now,raw);return Object.freeze({status:s.preview.diff.duplicate?"duplicate" as const:"ready" as const,preview:s.preview,basis:s.basis})}
+ try{const s=await open(db,owner,asOf,now,raw);return Object.freeze({status:s.preview.diff.duplicate?"duplicate" as const:"ready" as const,preview:s.preview,basis:s.basis,receiptLocator:s.receiptLocator})}
  catch(e){return Object.freeze({status:"blocked" as const,code:safeCode(e)})}
 }
 /** Explicit trusted local action. A saved basis is not an authorization token. */

@@ -164,8 +164,7 @@ async function writeProvenanceRow(db:LedgerDb,owner:string,p:SourceProjection,bo
  owner,b.source,b.month,b.expectedRevision,owner,b.source,b.month,b.sourceRevision,owner,b.source,b.month,body.previousBatch,priorDigest,owner,b.source,b.month,priorDigest).run() as {success?:boolean;meta?:{changes?:number}};
 }
 type AcceptedRow=Row&{accepted_receipt_digest:string|null;compact_json:string|null;is_latest:number};
-async function acceptedSnapshot(db:LedgerDb,owner:string,p:SourceProjection){
- const b=p.batch;
+async function acceptedSnapshot(db:LedgerDb,owner:string,b:Pick<SourceProjection["batch"],"source"|"month"|"batchId">){
  const sql="WITH current_row AS (SELECT batch_id FROM life_capital_ledger WHERE owner_id=? AND source=? AND local_month=? ORDER BY revision DESC LIMIT 1) SELECT "+columns+",accepted_receipt_digest,compact_json,CASE WHEN batch_id=(SELECT batch_id FROM current_row) THEN 1 ELSE 0 END AS is_latest FROM life_capital_ledger WHERE owner_id=? AND (batch_id=? OR batch_id=(SELECT batch_id FROM current_row)) LIMIT 3";
  const result=await db.prepare(sql).bind(owner,b.source,b.month,owner,b.batchId).all<AcceptedRow>();
  if(result.results.length>2)throw Error("READBACK_MISMATCH");
@@ -203,10 +202,10 @@ async function independentReplay(s:Awaited<ReturnType<typeof acceptedSnapshot>>,
 /** Read-only preview validates the same transition and exposes only aggregate differences. */
 export async function inspectAcceptedProjection(db:LedgerDb,owner:string,asOf:string,now:string,input:SourceProjection,correction?:Correction){
  boundary(owner,asOf,now);
- const p=await verifySourceProjection(input,asOf,now),s=await acceptedSnapshot(db,owner,p);
- let prior:ProvenanceReceipt|null=null,duplicate=false,revision=0;
+ const p=await verifySourceProjection(input,asOf,now),s=await acceptedSnapshot(db,owner,p.batch);
+ let prior:ProvenanceReceipt|null=null,duplicate=false,revision=0,expectedReceiptDigest:string;
  if(s.target){
-  const r=await independentReplay(s,p,owner,asOf,now,correction);duplicate=true;revision=r.currentRevision;
+  const r=await independentReplay(s,p,owner,asOf,now,correction);duplicate=true;revision=r.currentRevision;expectedReceiptDigest=r.receipt.digest;
   if(r.receipt.body.previousBatch){
    prior=await readProvenanceReceipt(db,owner,asOf,now,r.receipt.body.previousBatch);
    if(!prior||prior.numeric.source!==p.batch.source||prior.numeric.month!==p.batch.month||prior.numeric.revision!==p.batch.expectedRevision)throw Error("READBACK_MISMATCH");
@@ -214,7 +213,8 @@ export async function inspectAcceptedProjection(db:LedgerDb,owner:string,asOf:st
  }else{
   prior=s.latest?await decodeAccepted(s.latest,owner,asOf,now,false):null;
   revision=prior?.numeric.revision??0;
-  transition(p,prior,correction);
+  const change=transition(p,prior,correction);
+  expectedReceiptDigest=await sha({version:1,previousBatch:prior?.numeric.batchId??null,projection:p,change});
  }
  const previous=prior?.body.projection,old=new Map((previous?.rows??[]).map(r=>[rowKey(r),r])),next=new Map(p.rows.map(r=>[rowKey(r),r]));
  let added=0,changed=0,unchanged=0,removed=0;
@@ -225,14 +225,14 @@ export async function inspectAcceptedProjection(db:LedgerDb,owner:string,asOf:st
   return Object.freeze({metric:m.metric,unit:m.unit,before:before?.value??null,beforeCoverage:before?.coverage??"absent",after:m.value,coverage:m.coverage,
    delta:before?.coverage==="complete"&&m.coverage==="complete"&&before.value!==null&&m.value!==null&&equal(oldDefinition,definition)?m.value-before.value:null});
  });
- return Object.freeze({duplicate,currentRevision:revision,priorReceiptDigest:prior?.digest??null,expectedRevision:p.batch.expectedRevision,sourceRevision:p.batch.sourceRevision,added,changed,removed,unchanged,metrics:Object.freeze(metrics)});
+ return Object.freeze({duplicate,currentRevision:revision,expectedReceiptDigest,priorReceiptDigest:prior?.digest??null,expectedRevision:p.batch.expectedRevision,sourceRevision:p.batch.sourceRevision,added,changed,removed,unchanged,metrics:Object.freeze(metrics)});
 }
 /** Single-invocation acceptance. Input is verified here; no public prepared flag. */
 export async function registerAcceptedProjection(db:LedgerDb,owner:string,asOf:string,now:string,input:SourceProjection,correction?:Correction){
  boundary(owner,asOf,now);
  let p:SourceProjection;
  try{p=await verifySourceProjection(input,asOf,now)}catch{throw Error("INVALID_REQUEST")}
- const b=p.batch,s=await acceptedSnapshot(db,owner,p);
+ const b=p.batch,s=await acceptedSnapshot(db,owner,p.batch);
  if(s.target)return independentReplay(s,p,owner,asOf,now,correction);
  const prior=s.latest?await decodeAccepted(s.latest,owner,asOf,now,false):null;
  const change=transition(p,prior,correction);
@@ -242,7 +242,7 @@ export async function registerAcceptedProjection(db:LedgerDb,owner:string,asOf:s
  const compact=await encodeAcceptedCompact(owner,p,receiptDigest),priorDigest=isAmountCorrection(correction)?correction.expectedReceiptDigest:null;
  const result=await writeProvenanceRow(db,owner,p,body,receiptDigest,stored,compact,priorDigest,true);
  if(result.success===false)throw Error("WRITE_FAILED");
- const post=await acceptedSnapshot(db,owner,p);
+ const post=await acceptedSnapshot(db,owner,p.batch);
  if(!post.target||!post.latest)throw Error("STALE_REVISION");
  if(result.meta?.changes===0)return independentReplay(post,p,owner,asOf,now,correction);
  if(result.meta?.changes!==1)throw Error("WRITE_OUTCOME_UNKNOWN");
@@ -253,4 +253,30 @@ export async function registerAcceptedProjection(db:LedgerDb,owner:string,asOf:s
  const receipt:ProvenanceReceipt=Object.freeze({body,digest:receiptDigest,numeric});
  const latestReceipt=post.latest===row?receipt:await decodeAccepted(post.latest,owner,asOf,now);
  return Object.freeze({status:"applied" as const,receipt,currentRevision:currentRevision(receipt,latestReceipt)});
+}
+
+/** Portable read-only locator; trusted owner and clock are supplied separately. */
+export type AcceptedReceiptLocator=Readonly<{version:1;source:Source;month:string;batchId:string;receiptDigest:string}>;
+export type AcceptedReceiptLookup=Readonly<{status:"verified";source:Source;month:string;batchId:string;receiptDigest:string;revision:number;currentRevision:number;visibility:"current"|"superseded"}>|Readonly<{status:"not_found"|"mismatch"|"unavailable"|"rejected";code:string}>;
+export async function lookupAcceptedReceipt(db:LedgerDb,owner:string,asOf:string,now:string,input:unknown):Promise<AcceptedReceiptLookup>{
+ let locator:AcceptedReceiptLocator;
+ try{
+  boundary(owner,asOf,now);
+  if(typeof input!=="object"||input===null||Array.isArray(input))throw Error("INVALID_RECEIPT_LOCATOR");
+  const v=input as Record<string,unknown>,keys=["version","source","month","batchId","receiptDigest"];
+  if(Object.keys(v).length!==keys.length||!keys.every(k=>Object.prototype.hasOwnProperty.call(v,k))||
+   v.version!==1||typeof v.source!=="string"||!SOURCES.includes(v.source as Source)||!isMonth(v.month)||v.month>=asOf||
+   typeof v.batchId!=="string"||!/^lc4_[a-f0-9]{64}$/.test(v.batchId)||!digestOK(v.receiptDigest))throw Error("INVALID_RECEIPT_LOCATOR");
+  locator=Object.freeze({version:1,source:v.source as Source,month:v.month,batchId:v.batchId,receiptDigest:v.receiptDigest});
+ }catch{return Object.freeze({status:"rejected",code:"INVALID_RECEIPT_LOCATOR"})}
+ try{
+  const s=await acceptedSnapshot(db,owner,locator);
+  if(!s.target)return Object.freeze({status:"not_found",code:"RECEIPT_NOT_FOUND"});
+  if(!s.latest)throw Error("READBACK_MISMATCH");
+  const receipt=await decodeAccepted(s.target,owner,asOf,now);
+  if(receipt.digest!==locator.receiptDigest)return Object.freeze({status:"mismatch",code:"RECEIPT_DIGEST_MISMATCH"});
+  const latest=s.latest===s.target?receipt:await decodeAccepted(s.latest,owner,asOf,now);
+  const current=currentRevision(receipt,latest);
+  return Object.freeze({status:"verified",source:locator.source,month:locator.month,batchId:locator.batchId,receiptDigest:receipt.digest,revision:receipt.numeric.revision,currentRevision:current,visibility:current===receipt.numeric.revision?"current":"superseded"});
+ }catch{return Object.freeze({status:"unavailable",code:"RECEIPT_READBACK_UNAVAILABLE"})}
 }
