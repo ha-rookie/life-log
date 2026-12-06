@@ -225,7 +225,7 @@ export async function inspectAcceptedProjection(db:LedgerDb,owner:string,asOf:st
   return Object.freeze({metric:m.metric,unit:m.unit,before:before?.value??null,beforeCoverage:before?.coverage??"absent",after:m.value,coverage:m.coverage,
    delta:before?.coverage==="complete"&&m.coverage==="complete"&&before.value!==null&&m.value!==null&&equal(oldDefinition,definition)?m.value-before.value:null});
  });
- return Object.freeze({duplicate,currentRevision:revision,expectedRevision:p.batch.expectedRevision,sourceRevision:p.batch.sourceRevision,added,changed,removed,unchanged,metrics:Object.freeze(metrics)});
+ return Object.freeze({duplicate,currentRevision:revision,priorReceiptDigest:prior?.digest??null,expectedRevision:p.batch.expectedRevision,sourceRevision:p.batch.sourceRevision,added,changed,removed,unchanged,metrics:Object.freeze(metrics)});
 }
 /** Single-invocation acceptance. Input is verified here; no public prepared flag. */
 export async function registerAcceptedProjection(db:LedgerDb,owner:string,asOf:string,now:string,input:SourceProjection,correction?:Correction){
