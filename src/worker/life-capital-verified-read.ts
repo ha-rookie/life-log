@@ -55,5 +55,5 @@ export async function readVerifiedLifeCapitalPeriod(db:LedgerDb,owner:string,asO
   }
   if(size!==total)throw Error("INVALID_PROVENANCE_SIZE");
  }
- return Object.freeze({asOf,year:selection.year,...(selection.month?{month:selection.month}:{}),...(selection.source?{source:selection.source}:{}),slots:Object.freeze(slots),evidence:Object.freeze({queryCount:1 as const,selectedRows:rows,provenanceBytes:size})});
+ return Object.freeze({asOf,year:selection.year,...(selection.month?{month:selection.month}:{}),...(selection.source?{source:selection.source}:{}),slots:Object.freeze(slots),evidence:Object.freeze({queryCount:months.length?1 as const:0 as const,selectedRows:rows,provenanceBytes:size})});
 }
