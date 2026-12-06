@@ -128,3 +128,6 @@ Closed JST month, explicit source coverage and source-as-of, stable opaque event
 
 ### REQ-020 / #400 — remaining master counts and verified analysis
 Nine source contracts: remaining count sources require exact header arrays, explicit trusted per-row decisions, source precedence, stable opaque event identity and reconciled complete count; actual coverage and value formats remain unverified. A selected closed period must have a bounded verified read; legacy numeric-only evidence, absent, partial, zero, budget/error and stale states are distinct. The insights slot is disabled by default; no live read/API or synthetic production values. Local measured latency/row/byte evidence does not attest Worker CPU or Free feasibility.
+
+### REQ-020 / #402 — dense generation and amount correction
+For closed-period analysis exceeding a single bounded read, verify all selected immutable receipts under one manifest generation, include absent/legacy slots, reject stale or incomplete generation; no partial result. Explicit household same-month confirmed amount correction requires prior receipt/revision, V/M reconciliation, reason, authority and immutable old/new evidence. No implicit amount mutation or live source write. Measure synthetic storage growth and actual local Worker CPU without equating either with production limits.
