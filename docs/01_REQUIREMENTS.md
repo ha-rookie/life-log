@@ -137,3 +137,6 @@ Store verified monthly compact values atomically with the canonical receipt at a
 
 ### REQ-020 / #406 — monthly import and registration
 Trusted local caller selects one source and closed JST month, uses existing exact-header reconciliation, previews changes without writes, explicitly confirms owner/command/source/month/revision, then receives exact receipt status. Missing confirmed rows require reconciliation rather than implicit cancellation. No live transport or real master ingestion. Optimize duplicate canonical validation on known successful accepted writes without weakening independent audit or uncertain-result recovery.
+
+### REQ-020 / #408 — reconstructible monthly import
+Export one source/closed JST month as bounded canonical JSON containing normalized evidence, schema/header version, reconciliation summary and mutation. No original workbook rows or private identifiers in the bundle. Explicit confirmation binds owner, bundle digest, exact command and prior receipt basis. Reconstruct preview and exact retry independently after process exit. Local synthetic CLI only; no production route or external authorization implied.
