@@ -660,6 +660,8 @@ try{
  // and an honest empty-range state in the real 390px synthetic browser.
  await cmd("Page.navigate",{url:"http://127.0.0.1:5187/#insights"});
  await wait(()=>contains("2期間の体重・生活比較"),"analysis view mounted");
+ await wait(()=>contains("人生資本分析は現在利用できません"),"LC4 official slot disabled");
+ assert(!calls.some(x=>JSON.stringify(x).includes("/api/life-capital")),"disabled LC4 must not fetch");
  await wait(()=>contains("生活習慣の仮説検証"),"synthetic hypothesis dashboard mounted");
  await wait(()=>contains("1週後：支持傾向"),"support only with qualified pair evidence");
  assert(await contains("4週後：判定保留"),"insufficient observational weeks cannot infer a trend");
@@ -812,6 +814,16 @@ try{
  await click("前へ");await wait(()=>contains("2025年"),"LC4 prior year");
  assert(await contains("対象 12 か月"),"previous full year denominator");
  await click("最新");await click("月次");await wait(()=>contains("2026-11"),"LC4 return latest month");
+ for(const width of [360,390,430]){
+  await cmd("Emulation.setDeviceMetricsOverride",{width,height:844,deviceScaleFactor:2,mobile:true});
+  await wait(()=>js("window.innerWidth==="+width),"LC4 viewport "+width);
+  assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false,"LC4 verified panel overflow "+width);
+ }
+ await cmd("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:2,mobile:true});
+ for(const [kind,expected] of [["loading","読み込み中"],["error","取得できません"],["stale","再取得が必要"],["empty","対象期間に記録がありません"],["unavailable","現在利用できません"]]){
+  await js("(()=>{const x=document.querySelector('[aria-label=検証状態]');x.value="+JSON.stringify(kind)+";x.dispatchEvent(new Event('change',{bubbles:true}));})()");
+  await wait(()=>contains(expected),"LC4 verified state "+kind);
+ }
  assert.equal(calls.length,lcCalls,"LC4 fixture must not request app APIs");
  console.log("PASS LC4_SYNTHETIC_390: month/year, coverage, explicit zero, allocation, navigation and no API");
  assert.deepEqual([...blockedRemoteOrigins],[],"Chrome tried to request a non-local host");
