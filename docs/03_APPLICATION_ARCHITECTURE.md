@@ -401,3 +401,6 @@ Monthly import session is private process-local canonical command closure, not a
 
 ### APP-031 / #408
 Source-side extractor creates canonical version-1 bundle from validated source arrays. Worker-side decode revalidates projection and aggregate summary, digest and size. Confirmation binds stable prior receipt digest and preview diff (exclude mutable current/superseded indicator); registration rechecks basis/CAS, receipt lookup remains read-only. Local CLI uses unique isolated synthetic D1 state and existing migrations, no existing app DB or remote config. Hash is integrity, not signature or authorization.
+
+### APP-031 / #410
+Source-side value envelope v1 identifies display_text/sheets_serial/excel_1900 mode, exact scoped MonthlyImportInput, explicit scope basis and row review. Normalize only required cells, preserve IDs and existing decisions, pad omitted trailing blank cells, fail ambiguous dates/IDs/status. Use same nine extractors and canonical bundle/CLI. No schema, configuration or route changes.
