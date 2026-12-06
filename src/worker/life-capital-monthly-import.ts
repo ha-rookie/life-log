@@ -25,6 +25,29 @@ function scoped(rows:readonly (readonly unknown[])[],index:number,month:string,d
 export async function beginMonthlyImport(db:LedgerDb,owner:string,asOf:string,now:string,input:MonthlyImportInput){
  try{
   validateProvenanceContext(owner,asOf,now);
+  const {projection:p,mutation,summary}=await prepareMonthlyImport(input,asOf,now);
+  const diff=await inspectAcceptedProjection(db,owner,asOf,now,p,mutation??undefined);
+  const command=Object.freeze({contract_version:2,command_id:p.batch.batchId,operation:"project_enriched_month",payload:p,mutation});
+  const required=Object.freeze({owner,source:p.batch.source,month:p.batch.month,commandId:command.command_id,expectedRevision:p.batch.expectedRevision});
+  const preview=Object.freeze({source:p.batch.source,month:p.batch.month,commandId:command.command_id,sourceAsOf:p.sourceAsOf,...summary,diff});
+  let busy=false,lastClock=now,approved=false;
+  const run=async(approval:ImportConfirmation,at:string,write:boolean):Promise<EnrichedResult>=>{
+   if(!exact(approval,required))return invalid("CONFIRMATION_MISMATCH");
+   if(busy)return Object.freeze({status:"retryable_failure",code:"IMPORT_BUSY"});
+   try{validateProvenanceContext(owner,asOf,at);if(at<lastClock)return invalid("STALE_CLOCK")}catch{return invalid("INVALID_CONTEXT")}
+   if(!write&&!approved)return invalid("CONFIRMATION_REQUIRED");
+   busy=true;lastClock=at;if(write)approved=true;
+   try{return write?await processAcceptedCommand(db,owner,asOf,at,command):await reconcileAcceptedCommand(db,owner,asOf,at,command)}
+   finally{busy=false}
+  };
+  return Object.freeze({status:diff.duplicate?"duplicate" as const:"ready" as const,preview,
+   confirm:(approval:ImportConfirmation,at=now)=>run(approval,at,true),
+   reconcile:(approval:ImportConfirmation,at=now)=>run(approval,at,false)});
+ }catch(e){return Object.freeze({status:"blocked" as const,code:safeCode(e)})}
+}
+
+/** Trusted source-side extraction. Only normalized projection and aggregate summary leave this boundary. */
+export async function prepareMonthlyImport(input:MonthlyImportInput,asOf:string,now:string){
   const a=structuredClone(input),c=a.context;
   if(!c||typeof c.month!=="string"||c.month>=asOf)throw Error("INVALID_PERIOD");
   let p:SourceProjection,inputRows=0,groupedOrDuplicateRows=0,referenceRows=0,reconciliation:unknown=null;
@@ -45,23 +68,7 @@ export async function beginMonthlyImport(db:LedgerDb,owner:string,asOf:string,no
    groupedOrDuplicateRows=inputRows-referenceRows-p.rows.length;
   }
   const mutation=a.mutation??null;
-  const diff=await inspectAcceptedProjection(db,owner,asOf,now,p,mutation??undefined);
-  const command=Object.freeze({contract_version:2,command_id:p.batch.batchId,operation:"project_enriched_month",payload:p,mutation});
-  const required=Object.freeze({owner,source:p.batch.source,month:p.batch.month,commandId:command.command_id,expectedRevision:p.batch.expectedRevision});
-  const counts={confirmed:0,excluded:0,pending:0};for(const r of p.rows)counts[r.status]++;
-  const preview=Object.freeze({source:p.batch.source,month:p.batch.month,commandId:command.command_id,sourceAsOf:p.sourceAsOf,requestedCoverage:c.coverage,inputRows,groupedOrDuplicateRows,referenceRows,counts:Object.freeze(counts),reconciliation,diff});
-  let busy=false,lastClock=now,approved=false;
-  const run=async(approval:ImportConfirmation,at:string,write:boolean):Promise<EnrichedResult>=>{
-   if(!exact(approval,required))return invalid("CONFIRMATION_MISMATCH");
-   if(busy)return Object.freeze({status:"retryable_failure",code:"IMPORT_BUSY"});
-   try{validateProvenanceContext(owner,asOf,at);if(at<lastClock)return invalid("STALE_CLOCK")}catch{return invalid("INVALID_CONTEXT")}
-   if(!write&&!approved)return invalid("CONFIRMATION_REQUIRED");
-   busy=true;lastClock=at;if(write)approved=true;
-   try{return write?await processAcceptedCommand(db,owner,asOf,at,command):await reconcileAcceptedCommand(db,owner,asOf,at,command)}
-   finally{busy=false}
-  };
-  return Object.freeze({status:diff.duplicate?"duplicate" as const:"ready" as const,preview,
-   confirm:(approval:ImportConfirmation,at=now)=>run(approval,at,true),
-   reconcile:(approval:ImportConfirmation,at=now)=>run(approval,at,false)});
- }catch(e){return Object.freeze({status:"blocked" as const,code:safeCode(e)})}
+
+ const counts={confirmed:0,excluded:0,pending:0};for(const r of p.rows)counts[r.status]++;
+ return Object.freeze({projection:p,mutation,summary:Object.freeze({requestedCoverage:c.coverage,inputRows,groupedOrDuplicateRows,referenceRows,counts:Object.freeze(counts),reconciliation})});
 }
