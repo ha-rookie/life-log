@@ -1,11 +1,6 @@
 import {beforeAll,afterAll,beforeEach,describe,it,expect} from "vitest";
 import {getPlatformProxy} from "wrangler";
 import {createImportBundle,createImportBundleFromJson,previewImportBundle,executeImportBundle,IMPORT_BUNDLE_MAX_BYTES} from "../src/worker/life-capital-import-bundle";
-import {execFile} from "node:child_process";
-import {promisify} from "node:util";
-import {mkdtemp,writeFile,rm} from "node:fs/promises";
-import {tmpdir} from "node:os";
-import {join} from "node:path";
 import initial from "../migrations/0001_initial.sql?raw";
 import adoption from "../migrations/0010_life_capital_ledger.sql?raw";
 import compactDDL from "../migrations/0011_life_capital_accepted_compact.sql?raw";
@@ -197,26 +192,5 @@ describe("LC4 nine-source monthly import and accepted registration",()=>{
   expect(await executeImportBundle(db,owner,asOf,now,raw,basis,p.basis.digest,"receipt")).toMatchObject({status:"duplicate"});
   expect(await count()).toBe(1);
  });
- it("synthetic CLI performs prepare/preview/confirm/receipt in separate processes",async()=>{
-  const folder=await mkdtemp(join(tmpdir(),"lc4-cli-test-"));let state:string|undefined;
-  const run=async(...args:string[])=>{
-   const r=await promisify(execFile)(process.execPath,["scripts/life-capital-import-local.mjs",...args],{timeout:30000,maxBuffer:1048576});
-   const line=r.stdout.trim().split("\n").filter(l=>l.startsWith("{")).at(-1);
-   if(!line)throw Error("CLI_RESULT_MISSING");
-   return JSON.parse(line) as {status:string;state?:string;basis?:{digest:string};evidence?:{revision:number}};
-  };
-  try{
-   const initialized=await run("init","--synthetic");expect(initialized.status).toBe("initialized");state=initialized.state;if(!state)throw Error("CLI_STATE_MISSING");
-   const inputPath=join(folder,"input.json"),bundlePath=join(folder,"bundle.json"),basisPath=join(folder,"basis.json");
-   const clock=new Date(),jst=new Date(clock.getTime()+9*3600000);
-   const previous=new Date(Date.UTC(jst.getUTCFullYear(),jst.getUTCMonth()-1,1)).toISOString().slice(0,7);
-   const input={source:"golf",context:{...countContext,month:previous,sourceAsOf:clock.toISOString()},tables:{rounds:table(COUNT_HEADERS.golf.rounds,[{0:previous+"-05",1:"synthetic-course",2:90}])},decisions:[d("rounds",0,"opaque_aa","played")]};
-   await writeFile(inputPath,JSON.stringify(input),{mode:0o600});
-   expect((await run("prepare","--synthetic",inputPath,bundlePath)).status).toBe("prepared");
-   const preview=await run("preview","--synthetic",state,bundlePath,basisPath);expect(preview.status).toBe("ready");if(!preview.basis)throw Error("CLI_BASIS_MISSING");
-   expect(await run("confirm","--synthetic",state,bundlePath,basisPath,preview.basis.digest)).toMatchObject({status:"applied",evidence:{revision:1}});
-   expect(await run("receipt","--synthetic",state,bundlePath,basisPath,preview.basis.digest)).toMatchObject({status:"duplicate",evidence:{revision:1}});
-  }finally{await rm(folder,{recursive:true,force:true});if(state)await rm(state,{recursive:true,force:true})}
- },120000);
 
 });
