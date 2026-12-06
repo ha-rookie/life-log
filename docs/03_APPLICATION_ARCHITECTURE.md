@@ -395,3 +395,6 @@ Trusted internal read session pins owner/period/manifest SHA-256 and immutable r
 
 ### APP-031 / #404
 0011 adds nullable accepted_receipt_digest and compact_json to DATA-008, with paired insert/binding and immutable accepted-row guard. Compact-enabled trusted command uses the same CAS INSERT as canonical receipt; readback verifies exact pair. No separate cache transaction. Read selected current slots in one SQL statement, compact metadata only, canonical owner/receipt/numeric binding and hash. No full raw transfer, no implicit promotion. Existing full-audit readers remain. Official panel labels acceptance-time evidence; disabled default.
+
+### APP-031 / #406
+Monthly import session is private process-local canonical command closure, not a serialized capability or cross-request authorization. Aggregate preview, exact confirmation, CAS and receipt/readback. Accepted registration uses one owner-scoped target/latest snapshot before insert and one after. Known successful insert compares exact persisted canonical bytes, compact bytes and numeric binding; independent verification for replay/superseded/uncertain paths. Full audit retained, no schema or route change.
