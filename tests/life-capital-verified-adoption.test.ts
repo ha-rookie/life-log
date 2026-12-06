@@ -2,7 +2,7 @@ import {beforeAll,afterAll,beforeEach,describe,it,expect} from "vitest";
 import {getPlatformProxy} from "wrangler";
 import initial from "../migrations/0001_initial.sql?raw";
 import adoption from "../migrations/0010_life_capital_ledger.sql?raw";
-import {COUNT_HEADERS,extractCountMaster,type CountSource} from "../src/shared/life-capital-count-extractor";
+import {COUNT_HEADERS,extractCountMaster} from "../src/shared/life-capital-count-extractor";
 import {LC_REGISTRY,type Source} from "../src/shared/life-capital-projection";
 import {projectMasterObservation,type MasterObservation} from "../src/shared/life-capital-source-adapters";
 import {verifiedSeries,verifiedDefinition,verifiedAllocation} from "../src/shared/life-capital-verified-model";
