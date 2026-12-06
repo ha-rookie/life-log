@@ -411,3 +411,7 @@ Source handoff v1 privately carries exact page payloads, snapshot and extent cla
 
 ### APP-031 / #414
 The offline monthly session composes existing source handoff and strict bundle export, one request per closed month, nine explicit source slots. Private carry-forward holds latest successful prepared package per source (not an acceptance receipt); source unavailable or failed keeps its previous package without making it exportable. Owner/source/month match, explicit prior map and first-revision constraints, bounded input/output. `prepare-month` and `export-month` extend the synthetic-only CLI; existing independent preview/confirm/receipt remains per source. No master update, credential, endpoint, migration or live transport. Source evidence and private package authenticity remain trusted caller responsibilities.
+
+
+### APP-031 / #416
+Private native capture adapter validates existing exact mapped headers, grid bounds, requested/returned full-width range, response-completion assertion, stable modification snapshot, contiguous physical pages and explicit reviews keyed by physical row. Fully blank physical rows are omitted and counted; nonempty undated rows block. Repack logical offsets for existing #413 table contract, complete only when full grid capture claimed; bounded prefix has no authoritative extent. `capture-table` synthetic CLI writes private table+aggregate report; reuse #415 monthly session and per-source ledger gates. No connector credential, live network, actual writes, or source authority claim.

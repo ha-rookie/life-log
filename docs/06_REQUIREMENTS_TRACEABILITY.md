@@ -271,3 +271,5 @@ Independent review is prohibited and not applicable. No reviewer request, Copilo
 | REQ-020 / #412 | APP-031 / DATA-008 / ADR-0019 | source-handoff, prepare-handoff/export-handoff local CLI | life-capital-source-handoff.test.ts, CLI smoke | Local synthetic; actual source-wide evidence/transport/Free runtime gated |
 
 | REQ-020 / #414 | APP-031 / DATA-008 / ADR-0019 | monthly-session, prepare-month/export-month | life-capital-monthly-session.test.ts | Synthetic local; actual coverage/identity operation/live transport separately gated |
+
+| REQ-020 / #416 | APP-031 / DATA-008 / ADR-0019 | sheet-capture, capture-table local CLI | life-capital-sheet-capture.test.ts | Synthetic capture; external source/independent totals and live transport gated |
