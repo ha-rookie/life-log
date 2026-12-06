@@ -1,6 +1,5 @@
-import {isYear,isMonth,monthKeys,SOURCES} from "../shared/life-capital-analysis";
+import {isYear,isMonth,monthKeys,SOURCES,allocateLifeCapital} from "../shared/life-capital-analysis";
 import {stageLifeCapital,type Source,type Staged,type Metric} from "../shared/life-capital-projection";
-import {allocationFromEvidence} from "../shared/life-capital-source-adapters";
 import type {VerifiedPeriod,VerifiedSlot} from "../shared/life-capital-verified-model";
 import {decodeProvenanceRow,validateProvenanceContext,type ProvenanceRow} from "./life-capital-provenance-ledger";
 import type {LedgerDb} from "./life-capital-ledger";
@@ -59,6 +58,14 @@ export async function decodeVerifiedSlot(row:ProvenanceRow&{bytes:number},asOf:s
    if(new TextEncoder().encode(row.provenance_json).byteLength!==row.bytes)throw Error("INVALID_PROVENANCE_SIZE");
    const receipt=await decodeProvenanceRow(row,asOf,now),p=receipt.body.projection;
    const definitions=Object.freeze(Object.fromEntries(p.definitions.map(d=>[d.metric,Object.freeze({id:d.definitionVersion,...(d.regime?{regime:d.regime}:{})})])));
-   const allocation=await allocationFromEvidence(p,asOf,now);
+   // decodeProvenanceRow already verified the canonical envelope, source projection,
+   // numeric binding and change. Do not rebuild/hash that projection a second time.
+   const metric=p.batch.metrics.find(m=>m.metric==="outflow_yen"||m.metric==="work_minutes");
+   let allocation:ReturnType<typeof allocateLifeCapital>=null;
+   if(metric&&metric.coverage==="complete"&&metric.value!==null){
+    const confirmed=p.rows.filter(r=>r.metric===metric.metric&&r.status==="confirmed");
+    if(confirmed.every(r=>r.classification!==undefined))
+     allocation=allocateLifeCapital({unit:metric.unit==="yen"?"yen":"minutes",total:metric.value,complete:true,rows:confirmed.map(r=>({key:r.key,primary:r.classification!.primary,value:r.value!,tags:r.classification!.tags,ruleVersion:r.classification!.ruleVersion,evidence:"confirmed"}))});
+   }
    return Object.freeze({...identity,state:"verified",metrics:receipt.numeric.metrics,sourceAsOf:p.sourceAsOf,definitions,allocation});
 }
