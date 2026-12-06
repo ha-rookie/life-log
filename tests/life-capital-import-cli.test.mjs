@@ -1,0 +1,31 @@
+import {it,expect} from "vitest";
+import {execFile} from "node:child_process";
+import {promisify} from "node:util";
+import {mkdtemp,writeFile,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {COUNT_HEADERS} from "../src/shared/life-capital-count-extractor";
+const countContext={sourceRevision:1,expectedRevision:0,coverage:"complete",definitionVersion:"v1",expectedCount:1};
+const table=(header,data)=>({header,rows:data.map(v=>Array.from({length:header.length},(_,i)=>v[i]??null))});
+const d=(table,row,key,kind)=>({table,row,key,kind});
+it("synthetic CLI performs prepare/preview/confirm/receipt in separate processes",async()=>{
+  const folder=await mkdtemp(join(tmpdir(),"lc4-cli-test-"));let state;
+  const run=async(...args)=>{
+   const r=await promisify(execFile)(process.execPath,["scripts/life-capital-import-local.mjs",...args],{timeout:30000,maxBuffer:1048576});
+   const line=r.stdout.trim().split("\n").filter(l=>l.startsWith("{")).at(-1);
+   if(!line)throw Error("CLI_RESULT_MISSING");
+   return JSON.parse(line);
+  };
+  try{
+   const initialized=await run("init","--synthetic");expect(initialized.status).toBe("initialized");state=initialized.state;if(!state)throw Error("CLI_STATE_MISSING");
+   const inputPath=join(folder,"input.json"),bundlePath=join(folder,"bundle.json"),basisPath=join(folder,"basis.json");
+   const clock=new Date(),jst=new Date(clock.getTime()+9*3600000);
+   const previous=new Date(Date.UTC(jst.getUTCFullYear(),jst.getUTCMonth()-1,1)).toISOString().slice(0,7);
+   const input={source:"golf",context:{...countContext,month:previous,sourceAsOf:clock.toISOString()},tables:{rounds:table(COUNT_HEADERS.golf.rounds,[{0:previous+"-05",1:"synthetic-course",2:90}])},decisions:[d("rounds",0,"opaque_aa","played")]};
+   await writeFile(inputPath,JSON.stringify(input),{mode:0o600});
+   expect((await run("prepare","--synthetic",inputPath,bundlePath)).status).toBe("prepared");
+   const preview=await run("preview","--synthetic",state,bundlePath,basisPath);expect(preview.status).toBe("ready");if(!preview.basis)throw Error("CLI_BASIS_MISSING");
+   expect(await run("confirm","--synthetic",state,bundlePath,basisPath,preview.basis.digest)).toMatchObject({status:"applied",evidence:{revision:1}});
+   expect(await run("receipt","--synthetic",state,bundlePath,basisPath,preview.basis.digest)).toMatchObject({status:"duplicate",evidence:{revision:1}});
+  }finally{await rm(folder,{recursive:true,force:true});if(state)await rm(state,{recursive:true,force:true})}
+ },120000);
