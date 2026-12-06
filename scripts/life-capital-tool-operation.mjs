@@ -79,7 +79,8 @@ export async function executeMasterUpdate(op,asOf,{find,plan,prepare}){
    if(p.operation!==(correction?"correct":"prepare")||target.sources.some(source=>!p.report.some(r=>r.source===source&&r.status==="candidate")))fail("MASTER_PLAN_BLOCKED");
   }
   const prepared=await prepare(requestId,expectedGeneration,raw,correction);
-  return {...result,requestId,transferStatus:prepared.status==="replayed"?"replayed":"prepared",journal:prepared};
+  const allPrepared=target.sources.every(source=>prepared.report.some(r=>r.source===source&&r.status==="prepared"));
+  return {...result,requestId,transferStatus:allPrepared?(prepared.status==="replayed"?"replayed":"prepared"):"blocked",...(allPrepared?{}:{code:"MASTER_SOURCE_PREPARATION_BLOCKED"}),journal:prepared};
  }catch(e){
   const code=e instanceof Error&&/^[A-Z][A-Z0-9_]{1,79}$/.test(e.message)?e.message:"MASTER_TRANSFER_FAILED";
   return {...result,requestId,transferStatus:"blocked",code};

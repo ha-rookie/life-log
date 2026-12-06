@@ -38,7 +38,7 @@ it("includes both moved months, stable request ID, exact scoped preparation and 
  const calls=[];let exists=false;
  const deps={find:async id=>{calls.push(["find",id]);if(!exists)throw Error("JOURNAL_REQUEST_NOT_FOUND");},
  plan:async raw=>{calls.push(["plan",raw]);return {currentGeneration:0,operation:"prepare",report:[{source:"golf",status:"candidate"}]};},
- prepare:async(id,generation,raw,correction)=>{calls.push(["prepare",id,generation,raw,correction]);const status=exists?"replayed":"prepared";exists=true;return {status};}};
+ prepare:async(id,generation,raw,correction)=>{calls.push(["prepare",id,generation,raw,correction]);const status=exists?"replayed":"prepared";exists=true;return {status,report:[{source:"golf",status:"prepared"}]};}};
  const first=await executeMasterUpdate(o,"2026-11",deps);
  expect(first).toMatchObject({masterStatus:"succeeded",transferStatus:"prepared",scope:[{month:"2026-09",sources:["golf"],status:"closed"},{month:"2026-10",sources:["golf"],status:"closed"}]});
  expect(calls.at(-1)).toEqual(["prepare",first.requestId,0,JSON.stringify(q),false]);
@@ -46,4 +46,14 @@ it("includes both moved months, stable request ID, exact scoped preparation and 
  expect(calls.filter(c=>c[0]==="plan")).toHaveLength(1);
  const deleted=request("2026-09");deleted.sources.find(s=>s.source==="golf").request.context.expectedRevision=1;
  expect(await executeMasterUpdate(op(receipt("succeeded",[change]),deleted),"2026-11",noCalls)).toMatchObject({transferStatus:"blocked",code:"MASTER_MUTATION_EVIDENCE_REQUIRED"});
+});
+
+it("preserves master success when affected source preparation is blocked",async()=>{
+ const o=op(receipt("succeeded",[change]),request("2026-10"));
+ const result=await executeMasterUpdate(o,"2026-11",{
+  find:async()=>{throw Error("JOURNAL_REQUEST_NOT_FOUND")},
+  plan:async()=>({currentGeneration:0,operation:"prepare",report:[{source:"golf",status:"candidate"}]}),
+  prepare:async()=>({status:"prepared",report:[{source:"golf",status:"blocked"}]})
+ });
+ expect(result).toMatchObject({masterStatus:"succeeded",transferStatus:"blocked",code:"MASTER_SOURCE_PREPARATION_BLOCKED"});
 });
