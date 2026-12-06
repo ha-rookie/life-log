@@ -1,7 +1,7 @@
 import {it,expect} from "vitest";
 import {execFile} from "node:child_process";
 import {promisify} from "node:util";
-import {mkdtemp,writeFile,rm} from "node:fs/promises";
+import {mkdtemp,writeFile,readFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {COUNT_HEADERS} from "../src/shared/life-capital-count-extractor";
@@ -24,8 +24,13 @@ it("synthetic CLI performs prepare/preview/confirm/receipt in separate processes
    const input={source:"golf",context:{...countContext,month:previous,sourceAsOf:clock.toISOString()},tables:{rounds:table(COUNT_HEADERS.golf.rounds,[{0:previous+"-05",1:"synthetic-course",2:90}])},decisions:[d("rounds",0,"opaque_aa","played")]};
    await writeFile(inputPath,JSON.stringify(input),{mode:0o600});
    expect((await run("prepare","--synthetic",inputPath,bundlePath)).status).toBe("prepared");
-   const preview=await run("preview","--synthetic",state,bundlePath,basisPath);expect(preview.status).toBe("ready");if(!preview.basis)throw Error("CLI_BASIS_MISSING");
-   expect(await run("confirm","--synthetic",state,bundlePath,basisPath,preview.basis.digest)).toMatchObject({status:"applied",evidence:{revision:1}});
-   expect(await run("receipt","--synthetic",state,bundlePath,basisPath,preview.basis.digest)).toMatchObject({status:"duplicate",evidence:{revision:1}});
+   const valuePath=join(folder,"values.json"),valueBundle=join(folder,"values-bundle.json");
+   const raw=structuredClone(input);raw.tables.rounds.rows[0][0]=(Date.parse(previous+"-05T00:00:00Z")-Date.UTC(1899,11,30))/86400000;raw.tables.rounds.rows[0][2]="90";
+   await writeFile(valuePath,JSON.stringify({version:1,mode:"sheets_serial",scope:"independently_reconciled",input:raw,reviews:[{table:"rounds",row:0,kind:"played",statuses:[],basis:"source_evidence"}]}),{mode:0o600});
+   expect((await run("prepare-values","--synthetic",valuePath,valueBundle)).status).toBe("prepared");
+   expect(await readFile(valueBundle,"utf8")).toBe(await readFile(bundlePath,"utf8"));
+   const preview=await run("preview","--synthetic",state,valueBundle,basisPath);expect(preview.status).toBe("ready");if(!preview.basis)throw Error("CLI_BASIS_MISSING");
+   expect(await run("confirm","--synthetic",state,valueBundle,basisPath,preview.basis.digest)).toMatchObject({status:"applied",evidence:{revision:1}});
+   expect(await run("receipt","--synthetic",state,valueBundle,basisPath,preview.basis.digest)).toMatchObject({status:"duplicate",evidence:{revision:1}});
   }finally{await rm(folder,{recursive:true,force:true});if(state)await rm(state,{recursive:true,force:true})}
  },120000);
