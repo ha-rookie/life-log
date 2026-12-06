@@ -169,3 +169,6 @@ User requests ChatGPT to update the existing authoritative master as needed. Onl
 
 ### REQ-020 / #424 — caller-triggered local transfer
 A successful caller-attested master update with opaque operation UUID and explicit old/new affected months initiates existing journal preparation only for a reviewed closed month and exactly its affected sources. Failed/unknown update, unknown scope or open month never prepares. Same operation UUID/month yields the same request ID; existing generation and byte-exact replay guards apply. Report master and transfer separately; confirmation and verified receipt remain separate. Synthetic only; no live authority claim.
+
+### REQ-020 / #426 — selected-source registration and results
+A caller may preview, explicitly confirm or read receipts for 1–9 unique prepared sources of an existing request in one bounded phase. Preview is never registration; confirmation requires individual saved bases and explicit true flags. Each result uses existing canonical ledger evidence; selected-source partial outcomes and unselected sources are explicit. Retry only Life-log, not the master; no cross-source atomicity or live transport claim.
