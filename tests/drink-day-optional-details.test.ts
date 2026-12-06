@@ -5,7 +5,8 @@ import ddl from "../migrations/0012_drink_day_optional_details.sql?raw";
 import {handleOptionalDetails,type OptionalDetailsDb} from "../src/worker/drink-day-optional-details";
 import {jstDay} from "../src/shared/weight-trend";
 import {normalizePatch} from "../src/shared/drink-day-optional-details";
-type Db=OptionalDetailsDb&{prepare(sql:string):{bind(...args:unknown[]):ReturnType<OptionalDetailsDb["prepare"]> extends {bind(...args:unknown[]):infer B}?B:never;run():Promise<unknown>}};
+type Bound={first<T>():Promise<T|null>;run():Promise<unknown>};
+type Db={prepare(sql:string):{bind(...args:unknown[]):Bound;run():Promise<unknown>};batch(stmts:Bound[]):Promise<unknown[]>};
 const day="2026-01-01",site="http://127.0.0.1:8787",path="/api/drink-day-optional",op=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const data=(n:number,expectedRevision:number,patch:unknown)=>({operationId:op(n),day,expectedRevision,patch});
 describe("optional day details local D1",()=>{
@@ -46,7 +47,7 @@ describe("optional day details local D1",()=>{
   const results=await Promise.all([save(1,0,{hangover:0}),save(2,0,{hangover:1})]);
   expect(results.map(x=>x.status).sort()).toEqual([200,409]);
   const current=await (await get()).json();expect(current).toMatchObject({revision:1});
-  const broken:OptionalDetailsDb={prepare:db.prepare.bind(db),batch:async()=>{throw Error("synthetic")}};
+  const broken:OptionalDetailsDb={prepare:db.prepare.bind(db),batch:async(stmts)=>db.batch([...stmts,db.prepare("INSERT INTO drink_day_optional_details(owner_id,local_day,revision) VALUES(?,?,?)").bind("owner",day,0)])};
   expect((await call(path,data(3,1,{memo:"synthetic"}),"owner","true",site,site,"same-origin",broken)).status).toBe(503);
   expect((await call(path+"/receipt?operationId="+op(3))).status).toBe(404);
   expect(await (await get()).json()).toEqual(current);
