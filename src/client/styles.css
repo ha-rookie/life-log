@@ -410,7 +410,9 @@ footer{color:#7a8c8f;font-size:.74rem;margin:36px 0 0}
   border:var(--segment-border) solid transparent;border-radius:var(--segment-radius);
   padding:var(--segment-inset);min-width:0;max-width:100%
 }
-.trend-granularity>button,.progress-section .progress-period>button,.progress-section .progress-switch>button{
+.trend-granularity>button,
+.panel.progress-section .progress-period>button:not(.trend-granularity button):not(.trend-period-nav button):not(.manual-entry button):not(.mvp-buttons button),
+.panel.progress-section .progress-switch>button:not(.trend-granularity button):not(.trend-period-nav button):not(.manual-entry button):not(.mvp-buttons button){
   border-radius:max(0px,calc(var(--segment-radius) - var(--segment-inset) - var(--segment-border)));
   min-width:0;min-height:44px;white-space:normal;overflow-wrap:anywhere;line-height:1.35
 }
