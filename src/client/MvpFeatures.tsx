@@ -12,7 +12,7 @@ type Kind=DrinkKind;
 type Drink=DrinkRecord;
 type MealKind="home"|"restaurant"|"takeout"|null;
 type Meal={day:string;lunchKind:MealKind;dinnerKind:MealKind;lateMeal:0|1|null};
-type Outing={key:string;day:string;category:"work"|"bar"|"other"};
+type Outing={key:string;day:string;category:"work"|"bar"|"other";enjoyment?:number|null};
 const mealLabel:Record<Exclude<MealKind,null>,string>={home:"自炊",restaurant:"外食",takeout:"中食"};
 const venueLabel={work:"会社・接待",bar:"居酒屋・バー",other:"その他"};
 type Experiment={id:string;statement:string;supportText:string|null;counterText:string|null;unknownText:string|null;
@@ -104,6 +104,7 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
   const [outingEdit,setOutingEdit]=useState<Outing|null>(null);
   const [outingError,setOutingError]=useState("");
   const [outingBusy,setOutingBusy]=useState(false);
+  const [ratingEdit,setRatingEdit]=useState<{row:Outing;value:string}|null>(null);
   const pendingOuting=useRef<string|null>(null);
   const [experimentList,setExperimentList]=useState<Experiment[]>([]);
   const [experimentError,setExperimentError]=useState("");
@@ -199,7 +200,7 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
     setMealLate(row?.lateMeal===null||row?.lateMeal===undefined?"":String(row.lateMeal));
   },[meals,mealDay,mealLoaded]);
 
-  useEffect(()=>{const current=meals.find(x=>x.day===mealDay);if(guard)guard.current={blocked:drinksBusy||mealBusy||outingBusy||pending.current!==null||pendingOuting.current!==null,dirty:!!(editing||outingEdit||drinkClock||drinkCups!=="1"||drinkKind!=="highball"||drinkSize!=="custom"||drinkVolume||drinkAbv||mealLunch!==(current?.lunchKind??"")||mealDinner!==(current?.dinnerKind??"")||mealLate!==(current?.lateMeal==null?"":String(current.lateMeal))||outingKind!=="bar")};},[guard,drinksBusy,mealBusy,outingBusy,editing,outingEdit,drinkClock,drinkCups,drinkKind,drinkSize,drinkVolume,drinkAbv,mealLunch,mealDinner,mealLate,mealDay,meals,outingKind]);
+  useEffect(()=>{const current=meals.find(x=>x.day===mealDay);if(guard)guard.current={blocked:drinksBusy||mealBusy||outingBusy||pending.current!==null||pendingOuting.current!==null,dirty:!!(editing||outingEdit||ratingEdit||drinkClock||drinkCups!=="1"||drinkKind!=="highball"||drinkSize!=="custom"||drinkVolume||drinkAbv||mealLunch!==(current?.lunchKind??"")||mealDinner!==(current?.dinnerKind??"")||mealLate!==(current?.lateMeal==null?"":String(current.lateMeal))||outingKind!=="bar")};},[guard,drinksBusy,mealBusy,outingBusy,editing,outingEdit,ratingEdit,drinkClock,drinkCups,drinkKind,drinkSize,drinkVolume,drinkAbv,mealLunch,mealDinner,mealLate,mealDay,meals,outingKind]);
   useEffect(()=>()=>{if(guard)guard.current={dirty:false,blocked:false};},[guard]);
   const historyRange=drinkHistoryRange(historyTo,jstDay());
   // The default GET is bounded to recent days. An explicitly selected older
@@ -321,13 +322,27 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
     }catch(err){await loadOutings();setOutingError(err instanceof Error?err.message:"飲みの場を保存できません。");}
     finally{setOutingBusy(false);}
   }
+  async function saveRating(){
+    if(!ratingEdit||outingBusy||outingLoaded!==outingDay)return;
+    const {row,value}=ratingEdit;
+    setOutingBusy(true);setOutingError("");
+    try{
+      await mutate("/api/mvp/outings","PATCH",{
+        key:row.key,expectedDay:row.day,expectedCategory:row.category,
+        expectedEnjoyment:row.enjoyment??null,enjoyment:value===""?null:Number(value)});
+      setRatingEdit(null);await loadOutings();onSaved();
+    }catch(err){
+      setRatingEdit(null);await loadOutings();setOutingError(err instanceof Error?err.message:"満足度を確認できません。再取得してください。");
+    }finally{setOutingBusy(false);}
+  }
   async function cancelOuting(row:Outing){
     if(outingBusy||!window.confirm("この参加記録を取り消しますか？"))return;
     setOutingBusy(true);setOutingError("");
     try{
       await mutate("/api/mvp/outings","DELETE",{
-        key:row.key,expectedDay:row.day,expectedCategory:row.category});
+        key:row.key,expectedDay:row.day,expectedCategory:row.category,expectedEnjoyment:row.enjoyment??null});
       if(outingEdit?.key===row.key)setOutingEdit(null);
+      if(ratingEdit?.row.key===row.key)setRatingEdit(null);
       await loadOutings();onSaved();
     }catch(err){await loadOutings();setOutingError(err instanceof Error?err.message:"取り消せませんでした。");}
     finally{setOutingBusy(false);}
@@ -590,23 +605,33 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
       <p className="hint">前日までに確定した参加を入力しやすい日付にしています。参加回数は飲酒杯数とは別に記録し、飲酒しない会食も残せます。</p>
       <div className="mvp-grid">
         <label>日付（JST）<input id="outing-day" type="date" value={outingDay} max={jstDay()}
-          onChange={e=>setOutingDay(e.target.value)}/></label>
+          disabled={outingBusy||!!ratingEdit} onChange={e=>setOutingDay(e.target.value)}/></label>
         <label>場の種類<select value={outingKind} onChange={e=>setOutingKind(e.target.value as Outing["category"])}>
           {Object.entries(venueLabel).map(([k,v])=><option key={k} value={k}>{v}</option>)}
         </select></label>
       </div>
-      <button type="button" disabled={outingBusy} onClick={()=>void saveOuting()}>
+      <button type="button" disabled={outingBusy||!!ratingEdit} onClick={()=>void saveOuting()}>
         {outingEdit?"参加記録を訂正":"参加を記録"}</button>
       {outingEdit&&<button type="button" disabled={outingBusy} onClick={()=>{
         setOutingEdit(null);setOutingDay(defaultCompletedDay());setOutingKind("bar");
       }}>訂正をやめる</button>}
       {outingError&&<p role="alert">{outingError}</p>}
       <ul>{outings.map(row=><li className="mvp-entry" key={row.key}>
-        <span>{row.day} · {venueLabel[row.category]}</span>
-        <button type="button" disabled={outingBusy} onClick={()=>{
+        <span>{row.day} · {venueLabel[row.category]}{row.enjoyment!=null?" · 満足度 "+row.enjoyment+"/5":""}</span>
+        <button type="button" disabled={outingBusy||!!outingEdit||!!ratingEdit} aria-expanded={ratingEdit?.row.key===row.key}
+          onClick={()=>setRatingEdit({row,value:row.enjoyment==null?"":String(row.enjoyment)})}>追加情報（任意）</button>
+        {ratingEdit?.row.key===row.key&&<fieldset style={{width:"100%",minWidth:0}}><legend>交流満足度</legend>
+          <label>満足度（1〜5）<select aria-label="交流満足度" disabled={outingBusy} value={ratingEdit.value}
+            onChange={e=>setRatingEdit({...ratingEdit,value:e.target.value})}>
+            <option value="">未記録（解除）</option>{[1,2,3,4,5].map(n=><option key={n} value={n}>{n}</option>)}
+          </select></label>
+          <button type="button" disabled={outingBusy||outingLoaded!==outingDay} onClick={()=>void saveRating()}>満足度を保存</button>
+          <button type="button" disabled={outingBusy} onClick={()=>setRatingEdit(null)}>追加情報を閉じる</button>
+        </fieldset>}
+        <button type="button" disabled={outingBusy||!!ratingEdit} onClick={()=>{
           setOutingEdit(row);setOutingDay(row.day);setOutingKind(row.category);
         }}>訂正</button>
-        <button type="button" disabled={outingBusy} onClick={()=>void cancelOuting(row)}>取消</button>
+        <button type="button" disabled={outingBusy||!!ratingEdit} onClick={()=>void cancelOuting(row)}>取消</button>
       </li>)}</ul>
     </section>}
     {mode==="analysis"&&analyticsAvailable===true&&<section className="panel" aria-labelledby="compare-title">
