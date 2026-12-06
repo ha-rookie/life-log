@@ -60,6 +60,23 @@ it("synthetic CLI performs prepare/preview/confirm/receipt in separate processes
    const jp=await run("journal-preview","--synthetic",state,requestId,"golf",journalBasis);expect(jp.status).toBe("ready");
    expect(await run("journal-confirm","--synthetic",state,requestId,"golf",journalBasis,jp.basis.digest)).toMatchObject({status:"applied",evidence:{revision:1}});
    expect(await run("journal-receipt","--synthetic",state,requestId,"golf",journalBasis,jp.basis.digest)).toMatchObject({status:"duplicate",evidence:{revision:1}});
+   const operationPath=join(folder,"tool-operation.json");
+   const tool=async action=>{
+    await writeFile(operationPath,JSON.stringify({version:1,...action}),{mode:0o600});
+    return run("tool","--synthetic",state,operationPath);
+   };
+   const updated=JSON.parse(await readFile(journalInput,"utf8"));
+   const gr=updated.sources.find(x=>x.source==="golf").request;
+   gr.context.sourceRevision=2;gr.context.expectedRevision=1;
+   gr.allowNewIdentities=false;gr.tables.rounds.pages[0].rows[0].review.allowNew=false;
+   const candidateName="candidate-synthetic-update.json",rid="synthetic-tool-request-2";
+   expect(await tool({action:"plan",request:updated,candidateName})).toMatchObject({status:"planned",currentGeneration:1,operation:"prepare",candidateWritten:true});
+   expect(await tool({action:"prepare",requestId:rid,expectedGeneration:1,candidateName})).toMatchObject({status:"prepared",generation:2});
+   expect(await tool({action:"status",requestId:rid})).toMatchObject({status:"found",generation:2});
+   const tp=await tool({action:"preview",requestId:rid,source:"golf"});expect(tp.status).toBe("ready");
+   expect(await tool({action:"confirm",requestId:rid,source:"golf",basis:tp.basis,basisDigest:tp.basis.digest,confirmed:true})).toMatchObject({status:"applied",evidence:{revision:2}});
+   expect(await tool({action:"receipt",requestId:rid,source:"golf",basis:tp.basis,basisDigest:tp.basis.digest})).toMatchObject({status:"duplicate",evidence:{revision:2}});
+
 
   }finally{await rm(folder,{recursive:true,force:true});if(state)await rm(state,{recursive:true,force:true})}
- },180000);
+ },240000);

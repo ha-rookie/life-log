@@ -1,11 +1,12 @@
 /** Explicit synthetic-only CLI; never loads project Wrangler configuration or deployed routes. */
-import {mkdtemp,realpath,readFile,writeFile,stat,rm} from "node:fs/promises";
+import {mkdtemp,realpath,readFile,writeFile,stat,rm,lstat} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join,dirname,basename,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createServer} from "vite";
 import {getPlatformProxy} from "wrangler";
 import {prepareJournal,journalRequest,planJournal} from "./life-capital-private-journal.mjs";
+import {decodeToolOperation} from "./life-capital-tool-operation.mjs";
 const root=fileURLToPath(new URL("../",import.meta.url));
 const owner="synthetic_import_owner",prefix="lc4-import-synthetic-";
 const config=JSON.stringify({name:"lc4-local-import-synthetic",compatibility_date:"2026-11-04",d1_databases:[{binding:"DB",database_name:"lc4-import-synthetic",database_id:"00000000-0000-4000-8000-000000000408",remote:false}]});
@@ -48,12 +49,40 @@ try{
  if(synthetic!=="--synthetic")fail("EXPLICIT_SYNTHETIC_MODE_REQUIRED");
  if(mode==="init"){if(args.length)fail("INVALID_ARGUMENTS");await initialize()}
  else{
-  const arity={prepare:2,"prepare-values":2,"prepare-handoff":2,"export-handoff":2,"capture-table":2,"prepare-month":3,"export-month":3,"journal-prepare":4,"journal-correct":4,"journal-plan":3,"journal-status":2,"journal-preview":4,"journal-confirm":5,"journal-receipt":5,preview:3,confirm:4,receipt:4}[mode];
+  const arity={tool:2,prepare:2,"prepare-values":2,"prepare-handoff":2,"export-handoff":2,"capture-table":2,"prepare-month":3,"export-month":3,"journal-prepare":4,"journal-correct":4,"journal-plan":3,"journal-status":2,"journal-preview":4,"journal-confirm":5,"journal-receipt":5,preview:3,confirm:4,receipt:4}[mode];
   if(!arity||args.length!==arity)fail("INVALID_ARGUMENTS");
   const now=new Date().toISOString(),asOf=new Date(Date.parse(now)+9*3600000).toISOString().slice(0,7);
   server=await createServer({root,configFile:false,server:{middlewareMode:true,hmr:false,watch:null},appType:"custom"});
   const api=await server.ssrLoadModule("/src/worker/life-capital-import-bundle.ts");
-  if(mode.startsWith("journal-")){
+  if(mode==="tool"){
+   const state=await statePath(args[0]),op=decodeToolOperation(await readBounded(args[1],16*1024*1024));
+   const session=await server.ssrLoadModule("/src/worker/life-capital-monthly-session.ts");
+   if(op.action==="plan"){
+    const {request,...report}=await planJournal(state,JSON.stringify(op.request),asOf);
+    if(request!==null)await save(join(state,op.candidateName),request);
+    out({...report,candidateWritten:request!==null});
+   }else if(op.action==="prepare"||op.action==="correct"){
+    const path=join(state,op.candidateName),info=await lstat(path);
+    if(!info.isFile()||(info.mode&0o077)!==0)fail("INVALID_TOOL_CANDIDATE");
+    const raw=await readBounded(path,session.MONTH_SESSION_MAX_BYTES);
+    const result=await prepareJournal(state,op.requestId,op.expectedGeneration,raw,(input,prior)=>session.prepareMonthSessionFromJson(input,prior,asOf,now,true),op.action==="correct");
+    out(result);
+   }else{
+    const request=await journalRequest(state,op.requestId,op.action==="preview"||op.action==="confirm");
+    if(op.action==="status")out(request.status);
+    else{
+     const bundle=await session.exportMonthSessionBundle(request.session,op.source,asOf,now,true);
+     platform=await connect(state);const db=platform.env.DB;
+     if(op.action==="preview"){
+      const result=await api.previewImportBundle(db,owner,asOf,now,bundle);
+      out(result);if(result.status==="blocked")process.exitCode=2;
+     }else{
+      const result=await api.executeImportBundle(db,owner,asOf,now,bundle,JSON.stringify(op.basis),op.basisDigest,op.action);
+      out(result);if(result.status!=="applied"&&result.status!=="duplicate")process.exitCode=2;
+     }
+    }
+   }
+  }else if(mode.startsWith("journal-")){
    const state=await statePath(args[0]),id=args[1];
    const session=await server.ssrLoadModule("/src/worker/life-capital-monthly-session.ts");
    if(mode==="journal-plan"){

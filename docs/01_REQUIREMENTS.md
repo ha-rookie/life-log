@@ -162,3 +162,7 @@ Persist reviewed monthly sessions in an isolated synthetic local journal, preser
 
 ### REQ-020 / #420 — historical correction and delta planning
 Explicit historical correction of an already prepared closed source/month must retain the latest global stable map, immutable request history and unrelated later packages. Require target revision and explicit confirmation through the existing ledger. Generate private delta candidates from supplied reviewed source revisions/as-of; stale or ambiguous evidence is not an automatic change or zero. Do not treat prepared history as registration evidence or enable actual source watching/transport.
+
+
+### REQ-020 / #422 — ChatGPT master-update handoff and unified tool operation
+User requests ChatGPT to update the existing authoritative master as needed. Only after confirmed master update success, initiate Life-log transfer for affected source/month from the actual operation; do not detect updates through polling or metadata comparison. One local tool operation interface reuses private journal and ledger plan/prepare/correct/status/preview/confirm/receipt; explicit confirmation remains. Failed or ambiguous update blocks transfer, and failed Life-log transfer does not repeat the master update. Live transport separately gated.
