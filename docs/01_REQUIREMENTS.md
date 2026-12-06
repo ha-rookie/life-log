@@ -158,3 +158,7 @@ Convert explicitly completed native spreadsheet range responses into reviewed ha
 
 ### REQ-020 / #418 — durable local request and identity continuity
 Persist reviewed monthly sessions in an isolated synthetic local journal, preserving private stable identity mappings across process restarts. Exact request replay must return the original generation; stale or conflicting requests fail. Read-only request status and receipt recovery must not register data. Preview and explicit confirm reuse existing canonical bundle/ledger CAS. Existing master updates and real activation remain separate.
+
+
+### REQ-020 / #420 — historical correction and delta planning
+Explicit historical correction of an already prepared closed source/month must retain the latest global stable map, immutable request history and unrelated later packages. Require target revision and explicit confirmation through the existing ledger. Generate private delta candidates from supplied reviewed source revisions/as-of; stale or ambiguous evidence is not an automatic change or zero. Do not treat prepared history as registration evidence or enable actual source watching/transport.

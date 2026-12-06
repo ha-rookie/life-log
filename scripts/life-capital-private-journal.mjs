@@ -41,7 +41,7 @@ async function history(state){
  const dir=await directory(state,false);if(dir===null)return {entries:[],total:0};
  const names=(await readdir(dir)).filter(n=>!/^\.tmp-[a-f0-9-]{36}$/.test(n)).sort();
  if(names.length>MAX_GENERATIONS)fail("JOURNAL_LIMIT");
- const entries=[],ids=new Set();let total=0,previous=null,owner=null,priorMonth=null;
+ const entries=[],ids=new Set();let total=0,previous=null,owner=null;
  for(let i=0;i<names.length;i++){
   const name=names[i];if(name!==file(i+1))fail("JOURNAL_HISTORY_GAP");
   const path=join(dir,name),s=await lstat(path);
@@ -50,8 +50,8 @@ async function history(state){
   let v;try{v=JSON.parse(raw)}catch{fail("JOURNAL_CORRUPT")}
   if(!exact(v,["body","digest"])||!hex(v.digest)||!exact(v.body,["version","generation","previousDigest","requestId","requestDigest","session"])||v.body.version!==1||v.body.generation!==i+1||v.body.previousDigest!==previous||!idOK(v.body.requestId)||ids.has(v.body.requestId)||!hex(v.body.requestDigest)||hash(json(v.body))!==v.digest||json(v)!==raw)fail("JOURNAL_CORRUPT");
   const session=checkedSession(v.body.session);
-  if(owner!==null&&(session.ownerScope!==owner||session.month<priorMonth))fail("JOURNAL_SCOPE_CONFLICT");
-  owner=session.ownerScope;priorMonth=session.month;previous=v.digest;ids.add(v.body.requestId);entries.push(v);
+  if(owner!==null&&session.ownerScope!==owner)fail("JOURNAL_SCOPE_CONFLICT");
+  owner=session.ownerScope;previous=v.digest;ids.add(v.body.requestId);entries.push(v);
  }
  return {entries,total};
 }
@@ -71,15 +71,72 @@ async function publish(state,entry,raw){
   await syncDir(dir);return true;
  }finally{try{await fd?.close()}finally{await unlink(tmp).catch(e=>{if(e.code!=="ENOENT")throw e})}}
 }
+
+const highWater=h=>h.entries.reduce((m,e)=>e.body.session.month>m?e.body.session.month:m,"");
+const iso=v=>typeof v==="string"&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString()===v;
+function reviewedRequest(raw,asOf){
+ if(typeof raw!=="string"||Buffer.byteLength(raw)>MAX_SESSION)fail("JOURNAL_INVALID_REQUEST");
+ let v;try{v=JSON.parse(raw)}catch{fail("JOURNAL_INVALID_REQUEST")}
+ if(!exact(v,["version","ownerScope","month","sources"])||v.version!==1||!safe(v.ownerScope)||!month(v.month)||asOf!==undefined&&(!month(asOf)||v.month>=asOf)||!Array.isArray(v.sources)||v.sources.length!==SOURCES.length)fail("JOURNAL_INVALID_REQUEST");
+ const seen=new Set();
+ for(const s of v.sources){
+  if(!exact(s,["source","request"])||!SOURCES.includes(s.source)||seen.has(s.source))fail("JOURNAL_INVALID_REQUEST");
+  seen.add(s.source);
+  if(s.request===null)continue;
+  const r=s.request;
+  if(!exact(r,["version","mode","snapshot","context","tables","allowNewIdentities","independent","attendance","mutation"])||r.version!==1||!iso(r.snapshot)||!exact(r.context,["month","sourceRevision","expectedRevision","sourceAsOf","coverage","definitionVersion"])||r.context.month!==v.month||!Number.isSafeInteger(r.context.sourceRevision)||r.context.sourceRevision<=0||!Number.isSafeInteger(r.context.expectedRevision)||r.context.expectedRevision<0||!iso(r.context.sourceAsOf)||r.snapshot>r.context.sourceAsOf)fail("JOURNAL_INVALID_REQUEST");
+ }
+ return v;
+}
+function scope(h,v){
+ if(h.entries.length&&h.entries[0].body.session.ownerScope!==v.ownerScope)fail("JOURNAL_SCOPE_CONFLICT");
+}
+function latestTarget(h,source,target){
+ for(let i=h.entries.length-1;i>=0;i--){
+  const s=h.entries[i].body.session;
+  if(s.month!==target||!s.report.some(r=>r.source===source&&r.status==="prepared"))continue;
+  const p=s.carryForward.packages.find(p=>p.source===source)?.package;
+  if(!p||p.report?.month!==target||p.report?.source!==source)fail("JOURNAL_CORRUPT");
+  const projection=JSON.parse(p.bundle).body.projection,b=projection.batch;
+  if(b.source!==source||b.month!==target||!Number.isSafeInteger(b.sourceRevision)||!iso(projection.sourceAsOf))fail("JOURNAL_CORRUPT");
+  return {sourceRevision:b.sourceRevision,sourceAsOf:projection.sourceAsOf};
+ }
+ return null;
+}
+function classify(h,v,s,historical){
+ if(s.request===null)return "unavailable";
+ const c=s.request.context,p=latestTarget(h,s.source,v.month);
+ if(historical&&(!p||c.expectedRevision===0))return "historical_target_required";
+ if(!p)return c.expectedRevision===0?"candidate":"prior_target_required";
+ if(c.sourceRevision<p.sourceRevision||c.sourceAsOf<p.sourceAsOf)return "stale";
+ if(c.sourceRevision===p.sourceRevision)return "review_required";
+ return "candidate";
+}
+/** Read-only planning against prepared history, not accepted ledger state. Same revision never proves content equality. */
+export async function planJournal(state,raw,asOf){
+ const h=await history(state),v=reviewedRequest(raw,asOf);scope(h,v);
+ const historical=v.month<highWater(h);
+ const report=v.sources.map(s=>({source:s.source,status:classify(h,v,s,historical)}));
+ const request=report.some(r=>r.status==="candidate")?json({...v,sources:v.sources.map((s,i)=>({source:s.source,request:report[i].status==="candidate"?s.request:null}))}):null;
+ return {status:"planned",currentGeneration:h.entries.length,operation:historical?"correct":"prepare",month:v.month,report,request};
+}
+
 /** Byte-exact replay; previous committed session is the only source of the carry-forward map. */
-export async function prepareJournal(state,requestId,expectedGeneration,raw,prepare){
- if(!idOK(requestId)||!Number.isSafeInteger(expectedGeneration)||expectedGeneration<0||typeof raw!=="string"||Buffer.byteLength(raw)>MAX_SESSION||typeof prepare!=="function")fail("JOURNAL_INVALID_REQUEST");
- const digest=hash(raw),h=await history(state),old=replay(h,requestId,digest,expectedGeneration);
+export async function prepareJournal(state,requestId,expectedGeneration,raw,prepare,correction=false){
+ if(typeof correction!=="boolean"||!idOK(requestId)||!Number.isSafeInteger(expectedGeneration)||expectedGeneration<0||typeof raw!=="string"||Buffer.byteLength(raw)>MAX_SESSION||typeof prepare!=="function")fail("JOURNAL_INVALID_REQUEST");
+ const digest=hash(correction?"correction\0"+raw:raw),h=await history(state),old=replay(h,requestId,digest,expectedGeneration);
  if(old)return old;
  if(expectedGeneration!==h.entries.length)fail("JOURNAL_STALE_GENERATION");
  if(h.entries.length>=MAX_GENERATIONS)fail("JOURNAL_LIMIT");
+ const v=reviewedRequest(raw);scope(h,v);
+ const historical=v.month<highWater(h);
+ if(correction!==historical)fail(correction?"JOURNAL_NOT_HISTORICAL":"JOURNAL_HISTORICAL_REQUIRES_CORRECTION");
+ if(correction){
+  const selected=v.sources.filter(s=>s.request!==null);
+  if(!selected.length||selected.some(s=>classify(h,v,s,true)!=="candidate"))fail("JOURNAL_HISTORICAL_TARGET_CONFLICT");
+ }
  const previous=h.entries.at(-1),session=checkedSession(await prepare(raw,previous?json(previous.body.session):null));
- if(previous&&(session.ownerScope!==previous.body.session.ownerScope||session.month<previous.body.session.month))fail("JOURNAL_SCOPE_CONFLICT");
+ if(session.ownerScope!==v.ownerScope||session.month!==v.month)fail("JOURNAL_SCOPE_CONFLICT");
  const body={version:1,generation:expectedGeneration+1,previousDigest:previous?.digest??null,requestId,requestDigest:digest,session};
  const entry={body,digest:hash(json(body))},encoded=json(entry),size=Buffer.byteLength(encoded);
  if(size>MAX_ENTRY||h.total+size>MAX_TOTAL)fail("JOURNAL_LIMIT");
