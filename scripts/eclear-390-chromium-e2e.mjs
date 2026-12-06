@@ -593,8 +593,9 @@ try{
  optionalConflict=true;await click("任意情報を保存");
  await wait(()=>contains("競合しました"),"optional stale conflict");
  // Reload via the actual UI, accepting only the explicit discard prompt.
- await js("window.confirm=()=>true");
+ await js("window.__optionalOriginalConfirm=window.confirm;window.confirm=()=>true");
  await click("任意情報を再取得");
+ await js("window.confirm=window.__optionalOriginalConfirm;delete window.__optionalOriginalConfirm");
  await wait(()=>js("document.querySelector('select[aria-label=二日酔いの程度]')?.value==='0'"),"optional conflict readback");
  await js("(()=>{const e=document.querySelector('select[aria-label=二日酔いの程度]');e.value='';e.dispatchEvent(new Event('change',{bubbles:true}))})()");
  await click("任意情報を保存");
