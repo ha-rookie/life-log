@@ -82,7 +82,8 @@ function pageRows(v:unknown,header:readonly string[],snapshot:string,source:Sour
   for(const r of p.rows){
    if(!exact(r,["cells","review"])||!Array.isArray(r.cells)||r.cells.length>header.length||r.cells.length===0||r.cells.some(c=>c!==null&&!["string","number","boolean"].includes(typeof c)))fail("INVALID_SOURCE_ROW");
    if(++offset>10000)fail("SOURCE_SCOPE_TOO_LARGE");
-   const cells=Array.from({length:header.length},(_,i)=>r.cells[i]??null);
+   const rawCells=r.cells;
+   const cells=Array.from({length:header.length},(_,i)=>rawCells[i]??null);
    rows.push({cells,review:r.review,month:rowMonth(source,t,cells,mode)});
   }
  }
