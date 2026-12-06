@@ -509,6 +509,7 @@ try{
  assert(auditRequestLog.some(x=>x.cursor==="synthetic-row-next"),"row cursor used in memory");
  // Android Chrome-like 390px touch viewport: both cup fields must permit clearing
  // the current value without immediately replacing it with "0".
+ syntheticRatingOuting={key:"00000000-0000-4000-8000-000000000436",day:new Date(Date.now()+9*3600000-86400000).toISOString().slice(0,10),category:"bar",enjoyment:null};
  await cmd("Page.navigate",{url:"http://127.0.0.1:5187/#record"});
  await wait(()=>js("Boolean(document.querySelector('#drink-cups-new'))"),"drink form mounted");
  await wait(()=>js("Boolean(document.querySelector('#steps-day'))"),"daily manual fields mounted");
@@ -538,19 +539,17 @@ try{
    "without an actual drink time a day-only selection may not save fabricated time");
 
  // #436: actual UI with synthetic existing event, no change to normal participation save.
- syntheticRatingOuting={key:"00000000-0000-4000-8000-000000000436",day:jstYesterday,category:"bar",enjoyment:null};
- await cmd("Page.navigate",{url:"http://127.0.0.1:5187/#record"});
  await wait(()=>js("!!document.querySelector('[aria-labelledby=outings-title] button[aria-expanded]')"),"optional outing details");
  assert.equal(await js("!!document.querySelector('select[aria-label=交流満足度]')"),false);
  await click("追加情報（任意）");
  await wait(()=>js("!!document.querySelector('select[aria-label=交流満足度]')"),"rating opened");
  await js("(()=>{const e=document.querySelector('select[aria-label=交流満足度]');e.value='4';e.dispatchEvent(new Event('change',{bubbles:true}))})()");
  await click("満足度を保存");
- await wait(()=>contains("満足度 4/5"),"rating readback");
+ await wait(()=>js("document.body.innerText.includes('満足度 4/5')&&!!document.querySelector('[aria-labelledby=outings-title] button[aria-expanded]:not(:disabled)')"),"rating readback");
  await click("追加情報（任意）");
  await js("(()=>{const e=document.querySelector('select[aria-label=交流満足度]');e.value='';e.dispatchEvent(new Event('change',{bubbles:true}))})()");
  await click("満足度を保存");
- await wait(()=>js("!document.querySelector('select[aria-label=交流満足度]')&&!document.body.innerText.includes('満足度 4/5')"),"rating cleared");
+ await wait(()=>js("!document.querySelector('select[aria-label=交流満足度]')&&!document.body.innerText.includes('満足度 4/5')&&!!document.querySelector('[aria-labelledby=outings-title] button[aria-expanded]:not(:disabled)')"),"rating cleared");
  assert.equal(syntheticRatingOuting.enjoyment,null);
  console.log("PASS #436 OPTIONAL_OUTING_RATING: existing event, hidden by default, save, clear");
  syntheticRatingOuting=null;
