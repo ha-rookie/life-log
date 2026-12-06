@@ -415,3 +415,7 @@ The offline monthly session composes existing source handoff and strict bundle e
 
 ### APP-031 / #416
 Private native capture adapter validates existing exact mapped headers, grid bounds, requested/returned full-width range, response-completion assertion, stable modification snapshot, contiguous physical pages and explicit reviews keyed by physical row. Fully blank physical rows are omitted and counted; nonempty undated rows block. Repack logical offsets for existing #413 table contract, complete only when full grid capture claimed; bounded prefix has no authoritative extent. `capture-table` synthetic CLI writes private table+aggregate report; reuse #415 monthly session and per-source ledger gates. No connector credential, live network, actual writes, or source authority claim.
+
+
+### APP-031 / #418
+Local CLI private journal uses append-only generation files inside verified synthetic state, bounded history and bytes, hash-chain verification, exclusive atomic file publication after fsync and expected-generation CAS. No mutable pointer; recover latest contiguous verified generation and ignore unpublished temp files. Reuse previous private monthly session via #415; exact request byte hash and opaque caller request ID give replay identity. Existing bundle decoder, preview/confirm/receipt handle ledger data and difference checks; read current generation before preview/confirm, historical receipt remains read-only. No cross-filesystem/ledger atomic transaction or authentication claim; actual map/data activation excluded.

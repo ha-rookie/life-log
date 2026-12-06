@@ -273,3 +273,5 @@ Independent review is prohibited and not applicable. No reviewer request, Copilo
 | REQ-020 / #414 | APP-031 / DATA-008 / ADR-0019 | monthly-session, prepare-month/export-month | life-capital-monthly-session.test.ts | Synthetic local; actual coverage/identity operation/live transport separately gated |
 
 | REQ-020 / #416 | APP-031 / DATA-008 / ADR-0019 | sheet-capture, capture-table local CLI | life-capital-sheet-capture.test.ts | Synthetic capture; external source/independent totals and live transport gated |
+
+| REQ-020 / #418 | APP-031 / DATA-008 / ADR-0019 | private journal, journal-prepare/status/preview/confirm/receipt CLI | life-capital-private-journal.test.mjs, life-capital-import-cli.test.mjs | Local synthetic only; live transport and actual authority separately gated |
