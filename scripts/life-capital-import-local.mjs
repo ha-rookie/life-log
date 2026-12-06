@@ -6,7 +6,7 @@ import {fileURLToPath} from "node:url";
 import {createServer} from "vite";
 import {getPlatformProxy} from "wrangler";
 import {prepareJournal,journalRequest,planJournal} from "./life-capital-private-journal.mjs";
-import {observeMasterChanges,decodeToolOperation} from "./life-capital-tool-operation.mjs";
+import {decodeToolOperation} from "./life-capital-tool-operation.mjs";
 const root=fileURLToPath(new URL("../",import.meta.url));
 const owner="synthetic_import_owner",prefix="lc4-import-synthetic-";
 const config=JSON.stringify({name:"lc4-local-import-synthetic",compatibility_date:"2026-11-04",d1_databases:[{binding:"DB",database_name:"lc4-import-synthetic",database_id:"00000000-0000-4000-8000-000000000408",remote:false}]});
@@ -57,8 +57,7 @@ try{
   if(mode==="tool"){
    const state=await statePath(args[0]),op=decodeToolOperation(await readBounded(args[1],16*1024*1024));
    const session=await server.ssrLoadModule("/src/worker/life-capital-monthly-session.ts");
-   if(op.action==="observe")out(observeMasterChanges(op.observation,asOf));
-   else if(op.action==="plan"){
+   if(op.action==="plan"){
     const {request,...report}=await planJournal(state,JSON.stringify(op.request),asOf);
     if(request!==null)await save(join(state,op.candidateName),request);
     out({...report,candidateWritten:request!==null});
