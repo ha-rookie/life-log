@@ -1,0 +1,141 @@
+import {beforeAll,afterAll,beforeEach,describe,it,expect} from "vitest";
+import {getPlatformProxy} from "wrangler";
+import initial from "../migrations/0001_initial.sql?raw";
+import adoption from "../migrations/0010_life_capital_ledger.sql?raw";
+import compactDDL from "../migrations/0011_life_capital_accepted_compact.sql?raw";
+import {HOUSEHOLD_HEADERS,HOUSEHOLD_MONTH_HEADERS,ATTENDANCE_HEADERS} from "../src/shared/life-capital-master-extractor";
+import {COUNT_HEADERS} from "../src/shared/life-capital-count-extractor";
+import {beginMonthlyImport,type MonthlyImportInput,type ImportConfirmation} from "../src/worker/life-capital-monthly-import";
+import {readAcceptedLifeCapitalPeriod} from "../src/worker/life-capital-accepted-read";
+import {readVerifiedLifeCapitalPeriod} from "../src/worker/life-capital-verified-read";
+import {readProvenanceReceipt} from "../src/worker/life-capital-provenance-ledger";
+import type {LedgerDb} from "../src/worker/life-capital-ledger";
+const owner="owner",other="other",asOf="2026-12",now="2026-12-03T00:00:00.000Z",month="2026-11",date="2026-11-05";
+const context={month,sourceRevision:1,expectedRevision:0,sourceAsOf:now,coverage:"complete" as const,definitionVersion:"v1"};
+const countContext={...context,expectedCount:1};
+type CellMap=Record<number,unknown>;
+function table(header:readonly string[],data:CellMap[]){
+ return {header,rows:data.map(v=>Array.from({length:header.length},(_,i)=>v[i]??null))};
+}
+const d=(table:string,row:number,key:string,kind:string)=>({table,row,key,kind});
+function household(yen=1200,revision=1):Extract<MonthlyImportInput,{source:"household"}>{
+ return {source:"household",context:{...context,sourceRevision:revision,expectedRevision:revision-1},
+ detail:table(HOUSEHOLD_HEADERS,[{0:1,1:date,8:0,9:"raw-expense",11:month,21:yen}]),
+ monthly:table(HOUSEHOLD_MONTH_HEADERS,[{0:month,12:yen}]),
+ decisions:[{id:"raw-expense",key:"opaque_expense",kind:"reconciled_outflow",classification:{revision:1,primary:"home",tags:[],ruleVersion:"v1",evidence:"source_rule",reasonCode:"synthetic"}}]};
+}
+function golf(key="opaque_aa",revision=1):MonthlyImportInput{
+ return {source:"golf",context:{...countContext,sourceRevision:revision,expectedRevision:revision-1},tables:{rounds:table(COUNT_HEADERS.golf.rounds,[{0:date,1:"synthetic-course",2:90}])},decisions:[d("rounds",0,key,"played")]};
+}
+function examples():MonthlyImportInput[]{
+ const h=COUNT_HEADERS;
+ return [
+ household(),
+ {source:"attendance",context,regime:"ordinary",confirmedNoWork:false,table:table(ATTENDANCE_HEADERS,[{2:month,3:2026,4:11,20:"10:30",21:"160:30",22:160.5}])},
+ {source:"amazon",context:countContext,tables:{official:table(h.amazon.official,[{0:date,1:"raw-order",2:"asin-a",4:1},{0:date,1:"raw-order",2:"asin-b",4:2}]),mail:table(h.amazon.mail,[{0:date,2:"raw-order"}]),returns:table(h.amazon.returns,[{1:"2026-12-01",2:"raw-order"}])},decisions:[d("official",0,"opaque_aa","confirmed_order"),d("official",1,"opaque_aa","confirmed_order"),d("mail",0,"opaque_aa","confirmed_order"),d("returns",0,"opaque_aa","return_reference")]},
+ {source:"rakuten",context:countContext,tables:{mail:table(h.rakuten.mail,[{0:date,1:"raw-order"}])},decisions:[d("mail",0,"opaque_aa","confirmed_order")]},
+ {source:"travel",context:countContext,tables:{segments:table(h.travel.segments,[{0:date,2:"rail",3:"a",6:"b"}])},decisions:[d("segments",0,"opaque_aa","utilized")]},
+ {source:"dining",context:countContext,tables:{food:table(h.dining.food,[{0:date,1:2026,2:11,3:"synthetic-shop"}]),all:table(h.dining.all,[{0:date,1:2026,2:11,3:"synthetic-shop"}])},decisions:[d("food",0,"opaque_aa","confirmed_food_visit"),d("all",0,"opaque_aa","confirmed_food_visit")]},
+ {source:"uber",context:countContext,tables:{orders:table(h.uber.orders,[{0:date,1:2026,2:11,3:"synthetic-shop"},{0:date,1:2026,2:11,3:"synthetic-shop"}])},decisions:[d("orders",0,"opaque_aa","fulfilled"),d("orders",1,"opaque_aa","refund_record")]},
+ {source:"kobo",context:countContext,tables:{items:table(h.kobo.items,[{0:date,1:2026,4:"synthetic-book",8:"raw-order"}]),groups:table(h.kobo.groups,[{0:date,1:"raw-order",2:1,3:1,4:0}])},decisions:[d("items",0,"opaque_aa","purchased_item"),d("groups",0,"group_001","group_summary")]},
+ golf()
+ ];
+}
+type Session=Exclude<Awaited<ReturnType<typeof beginMonthlyImport>>,{status:"blocked"}>;
+function ready(s:Awaited<ReturnType<typeof beginMonthlyImport>>):Session{
+ if(s.status==="blocked")throw Error(s.code);return s;
+}
+const approval=(s:Session,who=owner):ImportConfirmation=>({owner:who,source:s.preview.source,month:s.preview.month,commandId:s.preview.commandId,expectedRevision:s.preview.diff.expectedRevision});
+describe("LC4 nine-source monthly import and accepted registration",()=>{
+ let platform:Awaited<ReturnType<typeof getPlatformProxy<{DB:LedgerDb}>>>|undefined,db:LedgerDb;
+ beforeAll(async()=>{
+  platform=await getPlatformProxy<{DB:LedgerDb}>({configPath:"wrangler.jsonc",remoteBindings:false,persist:false});db=platform.env.DB;
+  const clean=(s:string)=>s.split("\n").filter(l=>!l.trimStart().startsWith("--")).join("\n");
+  for(const q of clean(initial).split(";").map(s=>s.trim()).filter(Boolean))await db.prepare(q).run();
+  for(const raw of [adoption,compactDDL]){
+   const [head,...triggers]=raw.split("-- next-statement");for(const q of clean(head).split(";").map(s=>s.trim()).filter(Boolean))await db.prepare(q).run();
+   for(const t of triggers)await db.prepare(clean(t).trim()).run();
+  }
+  await db.prepare("INSERT INTO owners(id,created_at) VALUES ('owner','2026-01-01'),('other','2026-01-01')").run();
+ },60000);
+ afterAll(async()=>{await platform?.dispose()},60000);
+ beforeEach(async()=>{await db.prepare("DELETE FROM life_capital_ledger").run()});
+ const count=async()=> (await db.prepare("SELECT COUNT(*) AS n FROM life_capital_ledger").first<{n:number}>())!.n;
+ const start=(input:MonthlyImportInput,who=owner,connection=db)=>beginMonthlyImport(connection,who,asOf,now,input);
+ it("all nine sources preview without writes, exact confirmation and compact/audit equivalence",async()=>{
+  const sessions:Session[]=[];
+  for(const input of examples()){
+   const s=ready(await start(input));sessions.push(s);expect(s.status).toBe("ready");
+   expect(s.preview.source).toBe(input.source);expect(s.preview.diff.expectedRevision).toBe(0);
+   expect(JSON.stringify(s.preview)).not.toMatch(/raw-expense|raw-order|synthetic-shop|opaque_aa/);
+   expect(await s.reconcile(approval(s))).toMatchObject({status:"rejected",code:"CONFIRMATION_REQUIRED"});
+  }
+  expect(await count()).toBe(0);
+  expect(sessions.find(s=>s.preview.source==="amazon")?.preview).toMatchObject({inputRows:4,groupedOrDuplicateRows:2,referenceRows:1,counts:{confirmed:1}});
+  for(const s of sessions){
+   expect(await s.confirm({...approval(s),owner:other})).toMatchObject({status:"rejected",code:"CONFIRMATION_MISMATCH"});
+   expect(await s.confirm({...approval(s),month:"2026-10"})).toMatchObject({status:"rejected",code:"CONFIRMATION_MISMATCH"});
+   expect(await s.confirm(approval(s))).toMatchObject({status:"applied",evidence:{revision:1,visibility:"current"}});
+   expect(await s.reconcile(approval(s))).toMatchObject({status:"duplicate"});
+  }
+  expect(await count()).toBe(9);
+  const accepted=await readAcceptedLifeCapitalPeriod(db,owner,asOf,now,{year:2026,month});
+  expect(accepted.slots).toEqual((await readVerifiedLifeCapitalPeriod(db,owner,asOf,now,{year:2026,month})).slots);
+  expect(accepted.slots).toHaveLength(9);
+  expect((await readAcceptedLifeCapitalPeriod(db,other,asOf,now,{year:2026,month})).slots).toEqual([]);
+ });
+ it("explicit zero, partial/unknown, mismatch and closed month validation",async()=>{
+  const empty=(coverage:"complete"|"partial"|"unknown",expectedCount:number|null):MonthlyImportInput=>({source:"golf",context:{...context,coverage,expectedCount},tables:{rounds:table(COUNT_HEADERS.golf.rounds,[])},decisions:[]});
+  expect((await start(empty("complete",1)))).toMatchObject({status:"blocked",code:"COUNT_NOT_RECONCILED"});
+  const zero=ready(await start(empty("complete",0)));
+  expect(zero.preview.diff.metrics[0]).toMatchObject({before:null,after:0,coverage:"complete"});
+  for(const coverage of ["partial","unknown"] as const){const s=ready(await start(empty(coverage,null)));expect(s.preview.diff.metrics[0]).toMatchObject({after:null,coverage:"unknown"})}
+  const bad=household();expect(await start({...bad,monthly:table(HOUSEHOLD_MONTH_HEADERS,[{0:month,12:999}])})).toMatchObject({status:"blocked",code:"MONTH_NOT_RECONCILED"});
+  expect(await start({...bad,context:{...context,month:asOf}})).toMatchObject({status:"blocked"});
+  expect(await count()).toBe(0);
+ });
+ it("known first write uses three SQL, replay is exact and stale preview cannot overwrite",async()=>{
+  let queries=0;const measured:LedgerDb={prepare(sql){queries++;return db.prepare(sql)}};
+  const s=ready(await start(golf(),owner,measured)),rival=ready(await start(golf("opaque_bb")));
+  queries=0;expect(await s.confirm(approval(s))).toMatchObject({status:"applied"});
+  expect(queries).toBe(3);
+  expect(await rival.confirm(approval(rival))).toMatchObject({status:"conflict",code:"STALE_REVISION"});
+  expect(await s.confirm(approval(s))).toMatchObject({status:"duplicate"});
+  const replay=ready(await start(golf()));expect(replay.status).toBe("duplicate");
+  expect(await replay.confirm(approval(replay))).toMatchObject({status:"duplicate"});
+  expect(await count()).toBe(1);
+  console.log("LC4_IMPORT_FIRST_WRITE_SQL 3");
+ });
+ it("omitted confirmed event and implicit amount change blocked; exact correction with revised totals",async()=>{
+  const first=ready(await start(golf()));await first.confirm(approval(first));
+  expect(await start(golf("opaque_bb",2))).toMatchObject({status:"blocked",code:"SOURCE_REMOVAL_REQUIRES_RECONCILIATION"});
+  const h=ready(await start(household()));const result=await h.confirm(approval(h));if(result.status!=="applied")throw Error("SEED_FAILED");
+  expect(await start(household(1500,2))).toMatchObject({status:"blocked",code:"EXPLICIT_AMOUNT_CORRECTION_REQUIRED"});
+  const revised=household(1500,2);
+  const s=ready(await start({...revised,mutation:{operation:"correct_amount",source:"household",month,key:"opaque_expense",metric:"outflow_yen",expectedProjectionRevision:1,expectedReceiptDigest:result.evidence.digest,expectedClassificationRevision:1,oldYen:1200,newYen:1500,sourceAsOf:now,observedTotalYen:1500,expectedTotalYen:1500,reasonCode:"synthetic_reconciliation",authority:"owner_confirmed"}}));
+  expect(s.preview.diff).toMatchObject({added:0,changed:1,removed:0,metrics:[{before:1200,after:1500,delta:300}]});
+  expect(await s.confirm(approval(s))).toMatchObject({status:"applied",evidence:{revision:2}});
+  expect(await h.reconcile(approval(h))).toMatchObject({status:"duplicate",evidence:{visibility:"superseded",currentRevision:2}});
+  expect((await readProvenanceReceipt(db,owner,asOf,now,h.preview.commandId))?.numeric.metrics[0].value).toBe(1200);
+ });
+ it("caller changes after preview do not change confirmed command; lost ACK recovers same id",async()=>{
+  const input=household();const faulty:LedgerDb={prepare(sql){const st=db.prepare(sql);if(!sql.startsWith("INSERT INTO life_capital_ledger"))return st;
+   const wrap=(x:ReturnType<LedgerDb["prepare"]>):ReturnType<LedgerDb["prepare"]>=>({bind(...args:unknown[]){return wrap(x.bind(...args))},first<T>(){return x.first<T>()},all<T>(){return x.all<T>()},async run(){await x.run();throw Error("SYNTHETIC_ACK_LOST")}});
+   return wrap(st)}};
+  const s=ready(await start(input,owner,faulty));
+  (input.detail.rows[0] as unknown[])[21]=9999;
+  expect(await s.confirm(approval(s))).toMatchObject({status:"duplicate",evidence:{batchId:s.preview.commandId,revision:1}});
+  expect(await s.reconcile(approval(s))).toMatchObject({status:"duplicate"});
+  expect((await readProvenanceReceipt(db,owner,asOf,now,s.preview.commandId))?.numeric.metrics[0].value).toBe(1200);
+  expect(await count()).toBe(1);
+ });
+ it("one-snapshot readback rejects tampered receipt and does not declare uncertain success",async()=>{
+  let inserted=false;const corrupt=(v:unknown)=>typeof v==="object"&&v!==null&&"provenance_json" in v?{...v,provenance_json:"{}"}:v;
+  const faulty:LedgerDb={prepare(sql){const st=db.prepare(sql);
+   const wrap=(x:ReturnType<LedgerDb["prepare"]>):ReturnType<LedgerDb["prepare"]>=>({bind(...args:unknown[]){return wrap(x.bind(...args))},async first<T>(){const r=await x.first<T>();return inserted?corrupt(r) as T:r},async all<T>(){const r=await x.all<T>();return inserted?{results:r.results.map(v=>corrupt(v) as T)}:r},async run(){const r=await x.run();if(sql.startsWith("INSERT INTO life_capital_ledger"))inserted=true;return r}});
+   return wrap(st)}};
+  const s=ready(await start(golf(),owner,faulty));expect(await s.confirm(approval(s))).toMatchObject({status:"retryable_failure"});
+  expect(await count()).toBe(1);
+  const retry=ready(await start(golf()));expect(await retry.confirm(approval(retry))).toMatchObject({status:"duplicate",evidence:{revision:1}});
+ });
+});

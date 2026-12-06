@@ -144,8 +144,9 @@ async function connect(url) {
   return {call,close:()=>ws.close()};
 }
 
-const compactMode=process.argv.includes("--compact");
-const shapes=compactMode?["compact_annual","compact_write"]:["single","monthly","annual","manifest","near_cap_page","finalize"];
+const registrationMode=process.argv.includes("--registration");
+const compactMode=registrationMode||process.argv.includes("--compact");
+const shapes=registrationMode?["compact_write"]:compactMode?["compact_annual","compact_write"]:["single","monthly","annual","manifest","near_cap_page","finalize"];
 async function profileShape(client,shape){
  const cpu=[],wall=[],counts=[];let evidence=null;
  for(let i=0;i<PROFILE_COUNT;i++){
@@ -181,13 +182,13 @@ async function main(){
   const endpoint=await waitUntilReady(child);
   for(let i=0;i<12&&!inspector;i++){try{inspector=await connect(endpoint)}catch{await sleep(250)}}
   if(!inspector)fail("INSPECTOR_OPEN_FAILED");
-  for(const kind of compactMode?["compact"]:["sparse","dense"])for(let m=1;m<=12;m++){const r=await fetchLocal("/seed?kind="+kind+"&month="+m);if(!r.ready)fail("SEED_FAILED")}
+  for(const kind of registrationMode?[]:compactMode?["compact"]:["sparse","dense"])for(let m=1;m<=12;m++){const r=await fetchLocal("/seed?kind="+kind+"&month="+m);if(!r.ready)fail("SEED_FAILED")}
   await inspector.call("Profiler.enable");
   let intervalUs=null;try{await inspector.call("Profiler.setSamplingInterval",{interval:1000});intervalUs=1000}catch{}
   const records=[];
   for(const shape of shapes)records.push(await profileShape(inspector,shape));
-  const report={issue:compactMode?404:402,environment:"local actual Workerd D1 isolated synthetic",method:"CDP non-idle sampling estimate, one request/profile, warm only",samplingIntervalUs:intervalUs,productionCpuProof:false,records};
-  console.log((compactMode?"LC4_COMPACT_WORKERD_CPU_PROFILE ":"LC4_LOCAL_WORKERD_CPU_PROFILE ")+JSON.stringify(report));
+  const report={issue:registrationMode?406:compactMode?404:402,environment:"local actual Workerd D1 isolated synthetic",method:"CDP non-idle sampling estimate, one request/profile, warm only",samplingIntervalUs:intervalUs,productionCpuProof:false,records};
+  console.log((registrationMode?"LC4_REGISTRATION_WORKERD_CPU_PROFILE ":compactMode?"LC4_COMPACT_WORKERD_CPU_PROFILE ":"LC4_LOCAL_WORKERD_CPU_PROFILE ")+JSON.stringify(report));
   if(process.env.GITHUB_STEP_SUMMARY)await appendFile(process.env.GITHUB_STEP_SUMMARY,"### LC4 local Workerd CPU sample evidence\n\n"+records.map(r=>"- "+r.shape+": "+r.gate+"; "+r.usableProfiles+"/20 usable; wall p95 "+r.wallMs.p95.toFixed(2)+"ms").join("\n")+"\n");
  }catch(e){console.error("LC4_LOCAL_CPU_PROFILE_INCOMPLETE",e instanceof Error?e.message.slice(0,200):"UNKNOWN");if(/LOCAL_WORKER_(EXITED|INSPECTOR_UNAVAILABLE)/.test(String(e)))console.error(stderr.replace(/Bearer\s+\S+/giu,"[REDACTED]"));process.exitCode=1}
  finally{inspector?.close();if(child&&child.exitCode===null)child.kill("SIGTERM");await sleep(300);await rm(temp,{recursive:true,force:true,maxRetries:5,retryDelay:200})}

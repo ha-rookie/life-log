@@ -261,3 +261,5 @@ Independent review is prohibited and not applicable. No reviewer request, Copilo
 | REQ-020 / #402 | APP-031 / DATA-008 / ADR-0014 | dense-read, amount-correction, verified-read, enriched-commands | life-capital-dense-lifecycle.test.ts, local CDP and SQLite capacity evidence | Local candidate; CPU/retention/real source and release gates separate |
 
 | REQ-020 / #404 | APP-031 / DATA-008 / ADR-0015 | 0011, accepted-compact/read, provenance/enriched command | life-capital-accepted-compact.test.ts, local schema and targeted CPU | Local candidate; actual activation/CPU/transport remains gated |
+
+| REQ-020 / #406 | APP-031 / DATA-008 / ADR-0016 | monthly-import, enriched-commands, provenance-ledger | life-capital-monthly-import.test.ts, existing regression and targeted registration CPU | Local candidate; live transport and Free runtime separate |

@@ -139,12 +139,7 @@ export async function applyProvenance(db:LedgerDb,owner:string,asOf:string,now:s
  const compact=accepted?await encodeAcceptedCompact(owner,p,receiptDigest):null;
  const priorDigest=isAmountCorrection(correction)?correction.expectedReceiptDigest:null;
  if(bytes(stored)>MAX_BYTES)throw Error("PROVENANCE_TOO_LARGE");
- const result=await db.prepare("INSERT INTO life_capital_ledger(owner_id,batch_id,source,local_month,revision,source_revision,digest,metrics_json,provenance_json"+(accepted?",accepted_receipt_digest,compact_json":"")+") "+
- "SELECT ?,?,?,?,?,?,?,?,?"+(accepted?",?,?":"")+" WHERE COALESCE((SELECT MAX(revision) FROM life_capital_ledger WHERE owner_id=? AND source=? AND local_month=?),0)=? "+
- "AND COALESCE((SELECT MAX(source_revision) FROM life_capital_ledger WHERE owner_id=? AND source=? AND local_month=?),0)<? "+
- "AND (SELECT batch_id FROM life_capital_ledger WHERE owner_id=? AND source=? AND local_month=? ORDER BY revision DESC LIMIT 1) IS ? AND (? IS NULL OR (SELECT json_extract(provenance_json,'$.digest') FROM life_capital_ledger WHERE owner_id=? AND source=? AND local_month=? ORDER BY revision DESC LIMIT 1)=?) ON CONFLICT DO NOTHING")
- .bind(owner,b.batchId,b.source,b.month,b.expectedRevision+1,b.sourceRevision,p.projectionDigest,json(b.metrics),stored,...(accepted?[receiptDigest,compact]:[]),
- owner,b.source,b.month,b.expectedRevision,owner,b.source,b.month,b.sourceRevision,owner,b.source,b.month,body.previousBatch,priorDigest,owner,b.source,b.month,priorDigest).run() as {success?:boolean;meta?:{changes?:number}};
+ const result=await writeProvenanceRow(db,owner,p,body,receiptDigest,stored,compact,priorDigest,accepted);
  if(result.success===false)throw Error("WRITE_FAILED");
  const receipt=await readProvenanceReceipt(db,owner,asOf,now,b.batchId);
  if(!receipt)throw Error("STALE_REVISION");
@@ -157,3 +152,105 @@ export async function applyProvenance(db:LedgerDb,owner:string,asOf:string,now:s
 // Shared exact persisted-row verifier for bounded read snapshots; no authority or route grant.
 export {decode as decodeProvenanceRow,boundary as validateProvenanceContext};
 export type ProvenanceRow=Row;
+
+/** Shared conditional write; only internal verified canonical packages reach this function. */
+async function writeProvenanceRow(db:LedgerDb,owner:string,p:SourceProjection,body:Body,receiptDigest:string,stored:string,compact:string|null,priorDigest:string|null,accepted:boolean){
+ const b=p.batch;
+ return await db.prepare("INSERT INTO life_capital_ledger(owner_id,batch_id,source,local_month,revision,source_revision,digest,metrics_json,provenance_json"+(accepted?",accepted_receipt_digest,compact_json":"")+") "+
+ "SELECT ?,?,?,?,?,?,?,?,?"+(accepted?",?,?":"")+" WHERE COALESCE((SELECT MAX(revision) FROM life_capital_ledger WHERE owner_id=? AND source=? AND local_month=?),0)=? "+
+ "AND COALESCE((SELECT MAX(source_revision) FROM life_capital_ledger WHERE owner_id=? AND source=? AND local_month=?),0)<? "+
+ "AND (SELECT batch_id FROM life_capital_ledger WHERE owner_id=? AND source=? AND local_month=? ORDER BY revision DESC LIMIT 1) IS ? AND (? IS NULL OR (SELECT json_extract(provenance_json,'$.digest') FROM life_capital_ledger WHERE owner_id=? AND source=? AND local_month=? ORDER BY revision DESC LIMIT 1)=?) ON CONFLICT DO NOTHING")
+ .bind(owner,b.batchId,b.source,b.month,b.expectedRevision+1,b.sourceRevision,p.projectionDigest,json(b.metrics),stored,...(accepted?[receiptDigest,compact]:[]),
+ owner,b.source,b.month,b.expectedRevision,owner,b.source,b.month,b.sourceRevision,owner,b.source,b.month,body.previousBatch,priorDigest,owner,b.source,b.month,priorDigest).run() as {success?:boolean;meta?:{changes?:number}};
+}
+type AcceptedRow=Row&{accepted_receipt_digest:string|null;compact_json:string|null;is_latest:number};
+async function acceptedSnapshot(db:LedgerDb,owner:string,p:SourceProjection){
+ const b=p.batch;
+ const sql="WITH current_row AS (SELECT batch_id FROM life_capital_ledger WHERE owner_id=? AND source=? AND local_month=? ORDER BY revision DESC LIMIT 1) SELECT "+columns+",accepted_receipt_digest,compact_json,CASE WHEN batch_id=(SELECT batch_id FROM current_row) THEN 1 ELSE 0 END AS is_latest FROM life_capital_ledger WHERE owner_id=? AND (batch_id=? OR batch_id=(SELECT batch_id FROM current_row)) LIMIT 3";
+ const result=await db.prepare(sql).bind(owner,b.source,b.month,owner,b.batchId).all<AcceptedRow>();
+ if(result.results.length>2)throw Error("READBACK_MISMATCH");
+ let target:AcceptedRow|null=null,latestRow:AcceptedRow|null=null;
+ for(const r of result.results){
+  if(r.source!==b.source||r.local_month!==b.month||!(r.is_latest===0||r.is_latest===1))throw Error("READBACK_MISMATCH");
+  if(r.batch_id===b.batchId){if(target)throw Error("READBACK_MISMATCH");target=r}
+  else if(r.is_latest!==1)throw Error("READBACK_MISMATCH");
+  if(r.is_latest===1){if(latestRow)throw Error("READBACK_MISMATCH");latestRow=r}
+ }
+ if(target&&!latestRow)throw Error("READBACK_MISMATCH");
+ return {target,latest:latestRow};
+}
+async function decodeAccepted(row:AcceptedRow,owner:string,asOf:string,now:string,required=true){
+ const receipt=await decode(row,asOf,now);
+ if(row.compact_json===null){
+  if(required||row.accepted_receipt_digest!==null)throw Error("ACCEPTED_COMPACT_UNAVAILABLE");
+ }else if(row.accepted_receipt_digest!==receipt.digest||row.compact_json!==await encodeAcceptedCompact(owner,receipt.body.projection,receipt.digest))throw Error("COMPACT_BINDING_MISMATCH");
+ return receipt;
+}
+function currentRevision(receipt:ProvenanceReceipt,current:ProvenanceReceipt){
+ const a=receipt.numeric,b=current.numeric;
+ if(a.source!==b.source||a.month!==b.month||b.revision<a.revision||b.sourceRevision<a.sourceRevision||
+ (b.revision===a.revision&&(b.batchId!==a.batchId||b.digest!==a.digest||current.digest!==receipt.digest))||
+ (b.revision>a.revision&&b.sourceRevision<=a.sourceRevision))throw Error("READBACK_MISMATCH");
+ return b.revision;
+}
+async function independentReplay(s:Awaited<ReturnType<typeof acceptedSnapshot>>,p:SourceProjection,owner:string,asOf:string,now:string,correction?:Correction){
+ if(!s.target||!s.latest)throw Error("RECEIPT_NOT_FOUND");
+ const receipt=await decodeAccepted(s.target,owner,asOf,now);
+ replayProvenance(receipt,p,correction);
+ const latestReceipt=s.latest===s.target?receipt:await decodeAccepted(s.latest,owner,asOf,now);
+ return Object.freeze({status:"replay" as const,receipt,currentRevision:currentRevision(receipt,latestReceipt)});
+}
+/** Read-only preview validates the same transition and exposes only aggregate differences. */
+export async function inspectAcceptedProjection(db:LedgerDb,owner:string,asOf:string,now:string,input:SourceProjection,correction?:Correction){
+ boundary(owner,asOf,now);
+ const p=await verifySourceProjection(input,asOf,now),s=await acceptedSnapshot(db,owner,p);
+ let prior:ProvenanceReceipt|null=null,duplicate=false,revision=0;
+ if(s.target){
+  const r=await independentReplay(s,p,owner,asOf,now,correction);duplicate=true;revision=r.currentRevision;
+  if(r.receipt.body.previousBatch){
+   prior=await readProvenanceReceipt(db,owner,asOf,now,r.receipt.body.previousBatch);
+   if(!prior||prior.numeric.source!==p.batch.source||prior.numeric.month!==p.batch.month||prior.numeric.revision!==p.batch.expectedRevision)throw Error("READBACK_MISMATCH");
+  }
+ }else{
+  prior=s.latest?await decodeAccepted(s.latest,owner,asOf,now,false):null;
+  revision=prior?.numeric.revision??0;
+  transition(p,prior,correction);
+ }
+ const previous=prior?.body.projection,old=new Map((previous?.rows??[]).map(r=>[rowKey(r),r])),next=new Map(p.rows.map(r=>[rowKey(r),r]));
+ let added=0,changed=0,unchanged=0,removed=0;
+ for(const [key,r] of next){const was=old.get(key);if(!was)added++;else if(equal(was,r))unchanged++;else changed++}
+ for(const [key,r] of old)if(!next.has(key)){removed++;if(r.status==="confirmed"&&!duplicate)throw Error("SOURCE_REMOVAL_REQUIRES_RECONCILIATION")}
+ const metrics=p.batch.metrics.map(m=>{
+  const before=previous?.batch.metrics.find(v=>v.metric===m.metric),oldDefinition=previous?.definitions.find(v=>v.metric===m.metric),definition=p.definitions.find(v=>v.metric===m.metric);
+  return Object.freeze({metric:m.metric,unit:m.unit,before:before?.value??null,beforeCoverage:before?.coverage??"absent",after:m.value,coverage:m.coverage,
+   delta:before?.coverage==="complete"&&m.coverage==="complete"&&before.value!==null&&m.value!==null&&equal(oldDefinition,definition)?m.value-before.value:null});
+ });
+ return Object.freeze({duplicate,currentRevision:revision,expectedRevision:p.batch.expectedRevision,sourceRevision:p.batch.sourceRevision,added,changed,removed,unchanged,metrics:Object.freeze(metrics)});
+}
+/** Single-invocation acceptance. Input is verified here; no public prepared flag. */
+export async function registerAcceptedProjection(db:LedgerDb,owner:string,asOf:string,now:string,input:SourceProjection,correction?:Correction){
+ boundary(owner,asOf,now);
+ let p:SourceProjection;
+ try{p=await verifySourceProjection(input,asOf,now)}catch{throw Error("INVALID_REQUEST")}
+ const b=p.batch,s=await acceptedSnapshot(db,owner,p);
+ if(s.target)return independentReplay(s,p,owner,asOf,now,correction);
+ const prior=s.latest?await decodeAccepted(s.latest,owner,asOf,now,false):null;
+ const change=transition(p,prior,correction);
+ const body:Body=Object.freeze({version:1,previousBatch:prior?.numeric.batchId??null,projection:p,change});
+ const receiptDigest=await sha(body),stored=json({body,digest:receiptDigest});
+ if(bytes(stored)>MAX_BYTES)throw Error("PROVENANCE_TOO_LARGE");
+ const compact=await encodeAcceptedCompact(owner,p,receiptDigest),priorDigest=isAmountCorrection(correction)?correction.expectedReceiptDigest:null;
+ const result=await writeProvenanceRow(db,owner,p,body,receiptDigest,stored,compact,priorDigest,true);
+ if(result.success===false)throw Error("WRITE_FAILED");
+ const post=await acceptedSnapshot(db,owner,p);
+ if(!post.target||!post.latest)throw Error("STALE_REVISION");
+ if(result.meta?.changes===0)return independentReplay(post,p,owner,asOf,now,correction);
+ if(result.meta?.changes!==1)throw Error("WRITE_OUTCOME_UNKNOWN");
+ const row=post.target;
+ if(row.batch_id!==b.batchId||row.source!==b.source||row.local_month!==b.month||row.revision!==b.expectedRevision+1||row.source_revision!==b.sourceRevision||
+ row.digest!==p.projectionDigest||row.metrics_json!==json(b.metrics)||row.provenance_json!==stored||row.accepted_receipt_digest!==receiptDigest||row.compact_json!==compact)throw Error("READBACK_MISMATCH");
+ const numeric:Staged=Object.freeze({source:b.source,month:b.month,revision:row.revision,sourceRevision:b.sourceRevision,batchId:b.batchId,digest:p.projectionDigest,metrics:b.metrics});
+ const receipt:ProvenanceReceipt=Object.freeze({body,digest:receiptDigest,numeric});
+ const latestReceipt=post.latest===row?receipt:await decodeAccepted(post.latest,owner,asOf,now);
+ return Object.freeze({status:"applied" as const,receipt,currentRevision:currentRevision(receipt,latestReceipt)});
+}
