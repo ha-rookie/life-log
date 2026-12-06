@@ -146,3 +146,7 @@ Accept bounded, explicitly rendered one-month source values, preserve exact head
 
 ### REQ-020 / #412 — scoped source handoff
 Select a closed month from explicit paged source data. Complete requires contiguous authoritative extent, stable snapshot and independent metric reconciliation. Missing evidence stays partial/unknown or blocked, not zero. Reuse private stable opaque identity mappings, no row-position IDs or unkeyed raw-ID hash. Produce a reviewed local handoff package and extract only existing canonical bundle for registration; no live transport or real write.
+
+
+### REQ-020 / #414 — closed-month multi-source preparation
+A single local source-side request must enumerate all nine sources, with unavailable/blocked sources explicit. Reuse prior private source packages across monthly requests rather than reinitializing identities or supplying a second map. Keep prior packages for later retries; export only a successfully prepared bundle for the current source/month, never a retained older bundle. No implicit confirmation, real data change or live transport.

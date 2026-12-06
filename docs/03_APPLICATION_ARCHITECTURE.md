@@ -407,3 +407,7 @@ Source-side value envelope v1 identifies display_text/sheets_serial/excel_1900 m
 
 ### APP-031 / #412
 Source handoff v1 privately carries exact page payloads, snapshot and extent claims, per-row status/identity reviews, independent metric targets and persistent owner/source map. Explicit scoped extraction and references, immutable random opaque keys. Existing value normalization and nine extractors produce the same canonical bundle; compare projection metrics to independent targets, only allow complete with authoritative scope evidence. Local synthetic CLI saves one private map+bundle+review package before export; export only canonical bundle, then existing preview/confirm/receipt. No network route/schema/credential changes. Claims are trusted caller evidence, not source attestation or auth.
+
+
+### APP-031 / #414
+The offline monthly session composes existing source handoff and strict bundle export, one request per closed month, nine explicit source slots. Private carry-forward holds latest successful prepared package per source (not an acceptance receipt); source unavailable or failed keeps its previous package without making it exportable. Owner/source/month match, explicit prior map and first-revision constraints, bounded input/output. `prepare-month` and `export-month` extend the synthetic-only CLI; existing independent preview/confirm/receipt remains per source. No master update, credential, endpoint, migration or live transport. Source evidence and private package authenticity remain trusted caller responsibilities.
