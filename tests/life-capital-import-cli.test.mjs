@@ -5,6 +5,7 @@ import {mkdtemp,writeFile,readFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {COUNT_HEADERS} from "../src/shared/life-capital-count-extractor";
+import {LC_REGISTRY} from "../src/shared/life-capital-projection";
 const countContext={sourceRevision:1,expectedRevision:0,coverage:"complete",definitionVersion:"v1",expectedCount:1};
 const table=(header,data)=>({header,rows:data.map(v=>Array.from({length:header.length},(_,i)=>v[i]??null))});
 const d=(table,row,key,kind)=>({table,row,key,kind});
@@ -43,5 +44,22 @@ it("synthetic CLI performs prepare/preview/confirm/receipt in separate processes
    const preview=await run("preview","--synthetic",state,exported,basisPath);expect(preview.status).toBe("ready");if(!preview.basis)throw Error("CLI_BASIS_MISSING");
    expect(await run("confirm","--synthetic",state,exported,basisPath,preview.basis.digest)).toMatchObject({status:"applied",evidence:{revision:1}});
    expect(await run("receipt","--synthetic",state,exported,basisPath,preview.basis.digest)).toMatchObject({status:"duplicate",evidence:{revision:1}});
+   const journalInput=join(folder,"journal-input.json"),journalBasis=join(folder,"journal-basis.json");
+   const request={...handoff,context:{...handoff.context,sourceRevision:2,expectedRevision:1}};
+   delete request.ownerScope;delete request.source;delete request.identityMap;
+   // Separate request uses a new closed month; first journal generation cannot bootstrap an existing revision.
+   const earlier=new Date(Date.UTC(jst.getUTCFullYear(),jst.getUTCMonth()-2,1)).toISOString().slice(0,7);
+   request.context={...request.context,month:earlier,sourceRevision:1,expectedRevision:0};
+   request.tables=structuredClone(request.tables);request.tables.rounds.pages[0].rows[0].cells[0]=(Date.parse(earlier+"-05T00:00:00Z")-Date.UTC(1899,11,30))/86400000;
+   request.tables.rounds.pages[0].rows[0].review.allowNew=true;request.allowNewIdentities=true;
+   await writeFile(journalInput,JSON.stringify({version:1,ownerScope:"synthetic_scope",month:earlier,sources:Object.keys(LC_REGISTRY).map(source=>({source,request:source==="golf"?request:null}))}),{mode:0o600});
+   const requestId="synthetic-cli-request-1";
+   expect(await run("journal-prepare","--synthetic",state,requestId,"0",journalInput)).toMatchObject({status:"prepared",generation:1});
+   expect(await run("journal-status","--synthetic",state,requestId)).toMatchObject({status:"found",generation:1});
+   expect(await run("journal-prepare","--synthetic",state,requestId,"0",journalInput)).toMatchObject({status:"replayed",generation:1});
+   const jp=await run("journal-preview","--synthetic",state,requestId,"golf",journalBasis);expect(jp.status).toBe("ready");
+   expect(await run("journal-confirm","--synthetic",state,requestId,"golf",journalBasis,jp.basis.digest)).toMatchObject({status:"applied",evidence:{revision:1}});
+   expect(await run("journal-receipt","--synthetic",state,requestId,"golf",journalBasis,jp.basis.digest)).toMatchObject({status:"duplicate",evidence:{revision:1}});
+
   }finally{await rm(folder,{recursive:true,force:true});if(state)await rm(state,{recursive:true,force:true})}
- },120000);
+ },180000);

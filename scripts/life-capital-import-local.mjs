@@ -5,6 +5,7 @@ import {join,dirname,basename,resolve} from "node:path";
 import {fileURLToPath} from "node:url";
 import {createServer} from "vite";
 import {getPlatformProxy} from "wrangler";
+import {prepareJournal,journalRequest} from "./life-capital-private-journal.mjs";
 const root=fileURLToPath(new URL("../",import.meta.url));
 const owner="synthetic_import_owner",prefix="lc4-import-synthetic-";
 const config=JSON.stringify({name:"lc4-local-import-synthetic",compatibility_date:"2026-11-04",d1_databases:[{binding:"DB",database_name:"lc4-import-synthetic",database_id:"00000000-0000-4000-8000-000000000408",remote:false}]});
@@ -47,12 +48,37 @@ try{
  if(synthetic!=="--synthetic")fail("EXPLICIT_SYNTHETIC_MODE_REQUIRED");
  if(mode==="init"){if(args.length)fail("INVALID_ARGUMENTS");await initialize()}
  else{
-  const arity={prepare:2,"prepare-values":2,"prepare-handoff":2,"export-handoff":2,"capture-table":2,"prepare-month":3,"export-month":3,preview:3,confirm:4,receipt:4}[mode];
+  const arity={prepare:2,"prepare-values":2,"prepare-handoff":2,"export-handoff":2,"capture-table":2,"prepare-month":3,"export-month":3,"journal-prepare":4,"journal-status":2,"journal-preview":4,"journal-confirm":5,"journal-receipt":5,preview:3,confirm:4,receipt:4}[mode];
   if(!arity||args.length!==arity)fail("INVALID_ARGUMENTS");
   const now=new Date().toISOString(),asOf=new Date(Date.parse(now)+9*3600000).toISOString().slice(0,7);
   server=await createServer({root,configFile:false,server:{middlewareMode:true,hmr:false,watch:null},appType:"custom"});
   const api=await server.ssrLoadModule("/src/worker/life-capital-import-bundle.ts");
-  if(mode==="capture-table"){
+  if(mode.startsWith("journal-")){
+   const state=await statePath(args[0]),id=args[1];
+   const session=await server.ssrLoadModule("/src/worker/life-capital-monthly-session.ts");
+   if(mode==="journal-prepare"){
+    if(!/^(0|[1-9][0-9]*)$/.test(args[2]))fail("JOURNAL_INVALID_REQUEST");
+    const raw=await readBounded(args[3],session.MONTH_SESSION_MAX_BYTES);
+    const result=await prepareJournal(state,id,Number(args[2]),raw,(input,prior)=>session.prepareMonthSessionFromJson(input,prior,asOf,now));
+    out(result);
+   }else{
+    const request=await journalRequest(state,id,mode==="journal-preview"||mode==="journal-confirm");
+    if(mode==="journal-status")out(request.status);
+    else{
+     const bundle=await session.exportMonthSessionBundle(request.session,args[2],asOf,now);
+     platform=await connect(state);const db=platform.env.DB;
+     if(mode==="journal-preview"){
+      const result=await api.previewImportBundle(db,owner,asOf,now,bundle);
+      if(result.status!=="blocked")await save(args[3],JSON.stringify(result.basis));
+      out(result);if(result.status==="blocked")process.exitCode=2;
+     }else{
+      const basis=await readBounded(args[3],8192);
+      const result=await api.executeImportBundle(db,owner,asOf,now,bundle,basis,args[4],mode==="journal-confirm"?"confirm":"receipt");
+      out(result);if(result.status!=="applied"&&result.status!=="duplicate")process.exitCode=2;
+     }
+    }
+   }
+  }else if(mode==="capture-table"){
    const capture=await server.ssrLoadModule("/src/worker/life-capital-sheet-capture.ts");
    const handoff=await server.ssrLoadModule("/src/worker/life-capital-source-handoff.ts");
    const raw=await readBounded(args[0],handoff.HANDOFF_MAX_BYTES);
