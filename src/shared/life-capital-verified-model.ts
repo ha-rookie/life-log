@@ -3,7 +3,7 @@ import type {Source} from "./life-capital-projection";
 export type VerifiedAllocation=NonNullable<ReturnType<typeof allocateLifeCapital>>;
 type Identity=Readonly<{source:Source;month:string;revision:number;sourceRevision:number}>;
 export type VerifiedSlot=(Identity&Readonly<{state:"verified";metrics:MonthSlot["metrics"];sourceAsOf:string;definitions:Readonly<Record<string,Definition>>;allocation:VerifiedAllocation|null}>)|(Identity&Readonly<{state:"legacy_numeric_only"}>);
-export type VerifiedPeriod=Readonly<{asOf:string;year:number;month?:string;source?:Source;slots:readonly VerifiedSlot[];evidence:Readonly<{queryCount:1;selectedRows:number;provenanceBytes:number}>}>;
+export type VerifiedPeriod=Readonly<{asOf:string;year:number;month?:string;source?:Source;slots:readonly VerifiedSlot[];evidence:Readonly<{queryCount:0|1;selectedRows:number;provenanceBytes:number}>}>;
 export type VerifiedPanelState={kind:"unavailable"|"loading"|"error"|"stale"}|{kind:"ready";model:VerifiedPeriod};
 export function verifiedMonthSlots(model:VerifiedPeriod):readonly MonthSlot[]{
  return model.slots.filter((s):s is Extract<VerifiedSlot,{state:"verified"}>=>s.state==="verified").map(s=>({source:s.source,month:s.month,revision:s.revision,sourceRevision:s.sourceRevision,metrics:s.metrics}));
