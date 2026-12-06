@@ -144,7 +144,8 @@ async function connect(url) {
   return {call,close:()=>ws.close()};
 }
 
-const shapes=["single","monthly","annual","manifest","near_cap_page","finalize"];
+const compactMode=process.argv.includes("--compact");
+const shapes=compactMode?["compact_annual","compact_write"]:["single","monthly","annual","manifest","near_cap_page","finalize"];
 async function profileShape(client,shape){
  const cpu=[],wall=[],counts=[];let evidence=null;
  for(let i=0;i<PROFILE_COUNT;i++){
@@ -153,7 +154,7 @@ async function profileShape(client,shape){
   const start=performance.now();let response,completed;
   try{response=await fetchLocal("/profile?shape="+shape)}
   finally{const elapsed=performance.now()-start;wall.push(elapsed);completed=await client.call("Profiler.stop")}
-  if(response.shape!==shape||response.outcome!=="verified_local_d1"||!Number.isInteger(response.queries)||response.queries!==1||!Number.isInteger(response.selectedRows)||response.selectedRows<1||response.selectedRows>108||!Number.isInteger(response.payloadBytes)||response.payloadBytes>2_000_000)fail("INVALID_WORKLOAD_EVIDENCE");
+  if(response.shape!==shape||response.outcome!=="verified_local_d1"||!Number.isInteger(response.queries)||(shape==="compact_write"?(response.queries<1||response.queries>50):response.queries!==1)||!Number.isInteger(response.selectedRows)||response.selectedRows<1||response.selectedRows>108||!Number.isInteger(response.payloadBytes)||response.payloadBytes>2_000_000)fail("INVALID_WORKLOAD_EVIDENCE");
   const next={queries:response.queries,selectedRows:response.selectedRows,provenanceBytes:response.provenanceBytes,payloadBytes:response.payloadBytes};
   if(!evidence)evidence=next;else if(JSON.stringify(evidence)!==JSON.stringify(next))fail("NONDETERMINISTIC_WORKLOAD");
   const profile=completed?.profile;
@@ -174,19 +175,19 @@ async function main(){
  await writeFile(config,JSON.stringify({name:"lc4-dense-local-profile",main:"../tests/fixtures/life-capital-dense-cpu-worker.ts",compatibility_date:"2026-11-04",d1_databases:[{binding:"DB",database_name:"lc4-profile-synthetic",database_id:"00000000-0000-4000-8000-000000000402",remote:false}]},null,2));
  let child,inspector;let stderr="";
  try{
-  for(const path of ["migrations/0001_initial.sql","migrations/0010_life_capital_ledger.sql"])execFileSync(binary,["d1","execute","lc4-profile-synthetic","--config",config,"--local","--persist-to",state,"--file",join(process.cwd(),path)],{cwd:process.cwd(),env,stdio:"pipe",timeout:30000});
+  for(const path of ["migrations/0001_initial.sql","migrations/0010_life_capital_ledger.sql",...(compactMode?["migrations/0011_life_capital_accepted_compact.sql"]:[])])execFileSync(binary,["d1","execute","lc4-profile-synthetic","--config",config,"--local","--persist-to",state,"--file",join(process.cwd(),path)],{cwd:process.cwd(),env,stdio:"pipe",timeout:30000});
   child=spawn(binary,["dev","--config",config,"--local","--ip",HOST,"--port",String(PORT),"--inspector-port",String(INSPECTOR),"--persist-to",state,"--log-level","error"],{cwd:process.cwd(),stdio:["ignore","pipe","pipe"],env});
   child.stdout.on("data",()=>{});child.stderr.on("data",c=>{stderr=(stderr+String(c)).slice(-1000)});
   const endpoint=await waitUntilReady(child);
   for(let i=0;i<12&&!inspector;i++){try{inspector=await connect(endpoint)}catch{await sleep(250)}}
   if(!inspector)fail("INSPECTOR_OPEN_FAILED");
-  for(const kind of ["sparse","dense"])for(let m=1;m<=12;m++){const r=await fetchLocal("/seed?kind="+kind+"&month="+m);if(!r.ready)fail("SEED_FAILED")}
+  for(const kind of compactMode?["compact"]:["sparse","dense"])for(let m=1;m<=12;m++){const r=await fetchLocal("/seed?kind="+kind+"&month="+m);if(!r.ready)fail("SEED_FAILED")}
   await inspector.call("Profiler.enable");
   let intervalUs=null;try{await inspector.call("Profiler.setSamplingInterval",{interval:1000});intervalUs=1000}catch{}
   const records=[];
   for(const shape of shapes)records.push(await profileShape(inspector,shape));
-  const report={issue:402,environment:"local actual Workerd D1 isolated synthetic",method:"CDP non-idle sampling estimate, one request/profile, warm only",samplingIntervalUs:intervalUs,productionCpuProof:false,records};
-  console.log("LC4_LOCAL_WORKERD_CPU_PROFILE "+JSON.stringify(report));
+  const report={issue:compactMode?404:402,environment:"local actual Workerd D1 isolated synthetic",method:"CDP non-idle sampling estimate, one request/profile, warm only",samplingIntervalUs:intervalUs,productionCpuProof:false,records};
+  console.log((compactMode?"LC4_COMPACT_WORKERD_CPU_PROFILE ":"LC4_LOCAL_WORKERD_CPU_PROFILE ")+JSON.stringify(report));
   if(process.env.GITHUB_STEP_SUMMARY)await appendFile(process.env.GITHUB_STEP_SUMMARY,"### LC4 local Workerd CPU sample evidence\n\n"+records.map(r=>"- "+r.shape+": "+r.gate+"; "+r.usableProfiles+"/20 usable; wall p95 "+r.wallMs.p95.toFixed(2)+"ms").join("\n")+"\n");
  }catch(e){console.error("LC4_LOCAL_CPU_PROFILE_INCOMPLETE",e instanceof Error?e.message.slice(0,200):"UNKNOWN");if(/LOCAL_WORKER_(EXITED|INSPECTOR_UNAVAILABLE)/.test(String(e)))console.error(stderr.replace(/Bearer\s+\S+/giu,"[REDACTED]"));process.exitCode=1}
  finally{inspector?.close();if(child&&child.exitCode===null)child.kill("SIGTERM");await sleep(300);await rm(temp,{recursive:true,force:true,maxRetries:5,retryDelay:200})}

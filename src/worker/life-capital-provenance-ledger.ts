@@ -1,3 +1,4 @@
+import {encodeAcceptedCompact} from "../shared/life-capital-accepted-compact";
 import {verifySourceProjection,stageRowClassificationCorrection,stageRowCancellation,type CancellationRequest,type SourceProjection,type NormalizedRow} from "../shared/life-capital-source-adapters";
 import {isAmountCorrection,isAmountChange,stageAmountCorrection,verifyAmountChangeProjection,verifyAmountTransition,type AmountChange,type AmountCorrectionRequest} from "../shared/life-capital-amount-correction";
 import {isMonth,SOURCES} from "../shared/life-capital-analysis";
@@ -117,29 +118,37 @@ export function replayProvenance(receipt:ProvenanceReceipt,p:SourceProjection,co
  }
  return Object.freeze({status:"replay" as const,receipt});
 }
+/** Exact compact readback of the same immutable receipt, no implicit backfill. */
+export async function requireAcceptedCompact(db:LedgerDb,owner:string,receipt:ProvenanceReceipt){
+ const row=await db.prepare("SELECT accepted_receipt_digest,compact_json FROM life_capital_ledger WHERE owner_id=? AND batch_id=?").bind(owner,receipt.numeric.batchId).first<{accepted_receipt_digest:string|null;compact_json:string|null}>();
+ if(!row||row.compact_json===null)throw Error("ACCEPTED_COMPACT_UNAVAILABLE");
+ if(row.accepted_receipt_digest!==receipt.digest||row.compact_json!==await encodeAcceptedCompact(owner,receipt.body.projection,receipt.digest))throw Error("COMPACT_BINDING_MISMATCH");
+}
 /** Trusted synthetic caller only. One conditional INSERT; no separate metadata write. */
-export async function applyProvenance(db:LedgerDb,owner:string,asOf:string,now:string,input:SourceProjection,correction?:Correction):Promise<Readonly<{status:"applied"|"replay";receipt:ProvenanceReceipt}>>{
+export async function applyProvenance(db:LedgerDb,owner:string,asOf:string,now:string,input:SourceProjection,correction?:Correction,accepted=false):Promise<Readonly<{status:"applied"|"replay";receipt:ProvenanceReceipt}>>{
  boundary(owner,asOf,now);
  const p=await verifySourceProjection(input,asOf,now),b=p.batch;
- const existing=await readProvenanceReceipt(db,owner,asOf,now,b.batchId);if(existing)return replayProvenance(existing,p,correction);
+ const checkedReplay=async(receipt:ProvenanceReceipt)=>{const result=replayProvenance(receipt,p,correction);if(accepted)await requireAcceptedCompact(db,owner,receipt);return result};
+ const existing=await readProvenanceReceipt(db,owner,asOf,now,b.batchId);if(existing)return checkedReplay(existing);
  const prior=await readCurrentProvenance(db,owner,asOf,now,b.source,b.month);
  let change:Change|null;
  try{change=transition(p,prior,correction)}
- catch(e){const raced=await readProvenanceReceipt(db,owner,asOf,now,b.batchId);if(raced)return replayProvenance(raced,p,correction);throw e}
+ catch(e){const raced=await readProvenanceReceipt(db,owner,asOf,now,b.batchId);if(raced)return checkedReplay(raced);throw e}
  const body:Body=Object.freeze({version:1,previousBatch:prior?.numeric.batchId??null,projection:p,change});
- const stored=json({body,digest:await sha(body)});
+ const receiptDigest=await sha(body),stored=json({body,digest:receiptDigest});
+ const compact=accepted?await encodeAcceptedCompact(owner,p,receiptDigest):null;
  const priorDigest=isAmountCorrection(correction)?correction.expectedReceiptDigest:null;
  if(bytes(stored)>MAX_BYTES)throw Error("PROVENANCE_TOO_LARGE");
- const result=await db.prepare("INSERT INTO life_capital_ledger(owner_id,batch_id,source,local_month,revision,source_revision,digest,metrics_json,provenance_json) "+
- "SELECT ?,?,?,?,?,?,?,?,? WHERE COALESCE((SELECT MAX(revision) FROM life_capital_ledger WHERE owner_id=? AND source=? AND local_month=?),0)=? "+
+ const result=await db.prepare("INSERT INTO life_capital_ledger(owner_id,batch_id,source,local_month,revision,source_revision,digest,metrics_json,provenance_json"+(accepted?",accepted_receipt_digest,compact_json":"")+") "+
+ "SELECT ?,?,?,?,?,?,?,?,?"+(accepted?",?,?":"")+" WHERE COALESCE((SELECT MAX(revision) FROM life_capital_ledger WHERE owner_id=? AND source=? AND local_month=?),0)=? "+
  "AND COALESCE((SELECT MAX(source_revision) FROM life_capital_ledger WHERE owner_id=? AND source=? AND local_month=?),0)<? "+
  "AND (SELECT batch_id FROM life_capital_ledger WHERE owner_id=? AND source=? AND local_month=? ORDER BY revision DESC LIMIT 1) IS ? AND (? IS NULL OR (SELECT json_extract(provenance_json,'$.digest') FROM life_capital_ledger WHERE owner_id=? AND source=? AND local_month=? ORDER BY revision DESC LIMIT 1)=?) ON CONFLICT DO NOTHING")
- .bind(owner,b.batchId,b.source,b.month,b.expectedRevision+1,b.sourceRevision,p.projectionDigest,json(b.metrics),stored,
+ .bind(owner,b.batchId,b.source,b.month,b.expectedRevision+1,b.sourceRevision,p.projectionDigest,json(b.metrics),stored,...(accepted?[receiptDigest,compact]:[]),
  owner,b.source,b.month,b.expectedRevision,owner,b.source,b.month,b.sourceRevision,owner,b.source,b.month,body.previousBatch,priorDigest,owner,b.source,b.month,priorDigest).run() as {success?:boolean;meta?:{changes?:number}};
  if(result.success===false)throw Error("WRITE_FAILED");
  const receipt=await readProvenanceReceipt(db,owner,asOf,now,b.batchId);
  if(!receipt)throw Error("STALE_REVISION");
- const confirmed=replayProvenance(receipt,p,correction);
+ const confirmed=await checkedReplay(receipt);
  if(result.meta?.changes===1)return Object.freeze({status:"applied",receipt:confirmed.receipt});
  if(result.meta?.changes===0)return confirmed;
  throw Error("WRITE_OUTCOME_UNKNOWN");

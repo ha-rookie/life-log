@@ -131,3 +131,6 @@ Nine source contracts: remaining count sources require exact header arrays, expl
 
 ### REQ-020 / #402 — dense generation and amount correction
 For closed-period analysis exceeding a single bounded read, verify all selected immutable receipts under one manifest generation, include absent/legacy slots, reject stale or incomplete generation; no partial result. Explicit household same-month confirmed amount correction requires prior receipt/revision, V/M reconciliation, reason, authority and immutable old/new evidence. No implicit amount mutation or live source write. Measure synthetic storage growth and actual local Worker CPU without equating either with production limits.
+
+### REQ-020 / #404 — acceptance-time compact analysis
+Store verified monthly compact values atomically with the canonical receipt at acceptance. Distinguish acceptance-time verification from full re-audit, missing compact from legacy numeric-only, and absent from zero. One bounded current snapshot; no implicit backfill or older-revision fallback. Keep runtime capability disabled until actual read/write budget and transport approval.

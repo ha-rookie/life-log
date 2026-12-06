@@ -66,6 +66,14 @@ jobs:
           node scripts/life-capital-dense-cpu-profile.mjs --self-test
           node scripts/life-capital-dense-cpu-profile.mjs
 
+      - name: LC4 compact read/write profiling (#404 only)
+        if: >-
+          github.event_name == 'pull_request' &&
+          contains(github.event.pull_request.body, 'Closes #404')
+        timeout-minutes: 5
+        run: |
+          node scripts/life-capital-dense-cpu-profile.mjs --compact
+
       - name: Validate SQLite constraints (synthetic in-memory)
         run: npm run test:schema
       - name: Apply migrations ONLY to Wrangler local D1

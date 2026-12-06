@@ -190,3 +190,18 @@ for target in (1024, 16384):
             capacity_results.append({"targetEnvelopeBytes":target,"revisions":revision,"rows":rows,"logicalEnvelopeBytes":logical,"pageSize":capacity.execute("PRAGMA page_size").fetchone()[0],"pageCount":capacity.execute("PRAGMA page_count").fetchone()[0],"databaseBytes":physical_bytes(capacity),"growthBytes":physical_bytes(capacity)-base_bytes,"indexBytes":index_bytes,"backupFileBytes":target_path.stat().st_size,"restoreDigestMatched":True})
     capacity.close()
 print("LC4_SQLITE_CAPACITY_PROFILE " + json.dumps({"workload":"synthetic structural size only; not canonical evidence or production D1", "results":capacity_results},separators=(",",":")))
+
+# #404 ordered 0011 migration preserves precompact rows and rejects partial binding.
+compact_ddl = (ROOT / "migrations/0011_life_capital_accepted_compact.sql").read_text(encoding="utf-8")
+old_lc_columns = "owner_id,batch_id,source,local_month,revision,source_revision,digest,metrics_json,provenance_json"
+old_lc = conn.execute("SELECT " + old_lc_columns + " FROM life_capital_ledger").fetchall()
+conn.commit()
+conn.executescript(compact_ddl)
+assert conn.execute("SELECT " + old_lc_columns + " FROM life_capital_ledger").fetchall() == old_lc
+assert conn.execute("SELECT accepted_receipt_digest,compact_json FROM life_capital_ledger").fetchall() == [(None,None)]
+# No partial metadata or in-place promotion of a precompact row.
+rejects("UPDATE life_capital_ledger SET accepted_receipt_digest=? WHERE batch_id='legacy001'",("a"*64,))
+rejects("INSERT INTO life_capital_ledger(owner_id,batch_id,source,local_month,revision,source_revision,digest,metrics_json,accepted_receipt_digest) VALUES (?,?,?,?,?,?,?,?,?)",("owner","compact001","golf","2026-01",1,1,"a"*64,"[]","a"*64))
+assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+print("PASS #404 ordered 0011 preserves prior rows; partial binding and implicit promotion rejected")

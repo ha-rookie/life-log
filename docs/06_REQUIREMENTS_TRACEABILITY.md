@@ -259,3 +259,5 @@ Independent review is prohibited and not applicable. No reviewer request, Copilo
 | REQ-020 / #400 | APP-031 / DATA-008 | life-capital-count-extractor, verified-model/read, LifeCapitalDashboard, App | life-capital-verified-adoption.test.ts, Chromium E2E | Local candidate: source mapping and bounded read; actual cell semantics, per-request CPU, dense paging and remote acceptance remain |
 
 | REQ-020 / #402 | APP-031 / DATA-008 / ADR-0014 | dense-read, amount-correction, verified-read, enriched-commands | life-capital-dense-lifecycle.test.ts, local CDP and SQLite capacity evidence | Local candidate; CPU/retention/real source and release gates separate |
+
+| REQ-020 / #404 | APP-031 / DATA-008 / ADR-0015 | 0011, accepted-compact/read, provenance/enriched command | life-capital-accepted-compact.test.ts, local schema and targeted CPU | Local candidate; actual activation/CPU/transport remains gated |

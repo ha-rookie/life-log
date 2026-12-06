@@ -392,3 +392,6 @@ Count extractor is pure, accepts exact known tab header/row arrays and trusted d
 
 ### APP-031 / #402
 Trusted internal read session pins owner/period/manifest SHA-256 and immutable receipt metadata, orders pages <=4 rows and 128KiB, checks exact row digest/identity, then compares a new manifest including absent slots before returning compact verified period. Session is not serialized or exposed as HTTP. Enriched v2 accepts explicit amount correction with atomic prior receipt digest CAS and canonical change evidence; old receipts remain readable, older code cannot read new amount-change receipts. Local-only fixture and scoped CI profiler; no live configuration, routes, authority or schema changes.
+
+### APP-031 / #404
+0011 adds nullable accepted_receipt_digest and compact_json to DATA-008, with paired insert/binding and immutable accepted-row guard. Compact-enabled trusted command uses the same CAS INSERT as canonical receipt; readback verifies exact pair. No separate cache transaction. Read selected current slots in one SQL statement, compact metadata only, canonical owner/receipt/numeric binding and hash. No full raw transfer, no implicit promotion. Existing full-audit readers remain. Official panel labels acceptance-time evidence; disabled default.
