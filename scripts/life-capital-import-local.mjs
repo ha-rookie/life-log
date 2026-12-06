@@ -47,12 +47,18 @@ try{
  if(synthetic!=="--synthetic")fail("EXPLICIT_SYNTHETIC_MODE_REQUIRED");
  if(mode==="init"){if(args.length)fail("INVALID_ARGUMENTS");await initialize()}
  else{
-  const arity={prepare:2,"prepare-values":2,"prepare-handoff":2,"export-handoff":2,"prepare-month":3,"export-month":3,preview:3,confirm:4,receipt:4}[mode];
+  const arity={prepare:2,"prepare-values":2,"prepare-handoff":2,"export-handoff":2,"capture-table":2,"prepare-month":3,"export-month":3,preview:3,confirm:4,receipt:4}[mode];
   if(!arity||args.length!==arity)fail("INVALID_ARGUMENTS");
   const now=new Date().toISOString(),asOf=new Date(Date.parse(now)+9*3600000).toISOString().slice(0,7);
   server=await createServer({root,configFile:false,server:{middlewareMode:true,hmr:false,watch:null},appType:"custom"});
   const api=await server.ssrLoadModule("/src/worker/life-capital-import-bundle.ts");
-  if(mode==="prepare-month"||mode==="export-month"){
+  if(mode==="capture-table"){
+   const capture=await server.ssrLoadModule("/src/worker/life-capital-sheet-capture.ts");
+   const handoff=await server.ssrLoadModule("/src/worker/life-capital-source-handoff.ts");
+   const raw=await readBounded(args[0],handoff.HANDOFF_MAX_BYTES);
+   const result=capture.captureSheetTableFromJson(raw);
+   await save(args[1],JSON.stringify(result));out({status:"captured",report:result.report});
+  }else if(mode==="prepare-month"||mode==="export-month"){
    const session=await server.ssrLoadModule("/src/worker/life-capital-monthly-session.ts");
    const raw=await readBounded(args[0],session.MONTH_SESSION_MAX_BYTES);
    if(mode==="prepare-month"){
