@@ -175,3 +175,6 @@ A caller may preview, explicitly confirm or read receipts for 1–9 unique prepa
 
 ### REQ-020 / #428 — 確定Receiptの独立照会
 登録前の検証済みpreviewはsource/month/batch IDと予定の確定Receipt digestを含む短いversioned locatorを返す。応答喪失時は元Bundle・マスターの再取得や登録再実行なしで、信頼済みowner contextから既存D1の確定Receiptと最新revisionを読み取り照合する。一致したcurrent/supersededのみverified、未存在・不一致・取得不能は成功としない。locatorは認可証明・署名ではない。実接続・有効化は別gate。
+
+### REQ-020 / #432 — 初回実ChatGPT連携候補（設計のみ）
+独立した本人限定Sites-hosted MCPから明示依頼で既存正本更新成功後の対象閉月を連携し、既存登録・独立Receiptを再利用する。初回は家計2026-07のみの候補（実登録・範囲確定は別承認）。原本・D1正本、安定ID永続化、既存Owner認可、確認digest、CAS、欠測/不明の意味を維持。Sites公開/実接続/認証/Secrets/Remote D1/課金/実データ/配信は未承認。方式と残gateはADR-0020を参照。
