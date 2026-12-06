@@ -283,3 +283,5 @@ Independent review is prohibited and not applicable. No reviewer request, Copilo
 
 | REQ-020 / #426 | APP-031 / DATA-008 / ADR-0019 | selected-source transfer-batch preview/confirm/receipt, existing journal and ledger | life-capital-tool-operation.test.mjs, life-capital-import-cli.test.mjs | Synthetic local candidate; real authority and transport gated |
 | REQ-020 / #428 | APP-031 / DATA-008 / ADR-0017 | accepted receipt locator and independent owner-scoped digest lookup | life-capital-monthly-import.test.ts | Code candidate; transport and actual registration gated |
+
+| REQ-004 / #438 | DATA-003 / optional day details | 0012, shared validator, worker local API | drink-day-optional-details.test.ts, validate-schema.py | Local candidate only; UI/analysis/retention/release separate |
