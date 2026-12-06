@@ -175,3 +175,6 @@ A caller may preview, explicitly confirm or read receipts for 1–9 unique prepa
 
 ### REQ-020 / #428 — 確定Receiptの独立照会
 登録前の検証済みpreviewはsource/month/batch IDと予定の確定Receipt digestを含む短いversioned locatorを返す。応答喪失時は元Bundle・マスターの再取得や登録再実行なしで、信頼済みowner contextから既存D1の確定Receiptと最新revisionを読み取り照合する。一致したcurrent/supersededのみverified、未存在・不一致・取得不能は成功としない。locatorは認可証明・署名ではない。実接続・有効化は別gate。
+
+## #436 — REQ-004 会食の任意満足度（#399 初回）
+既存参加記録を先に通常保存し、後日でも既存イベント単位で満足度1–5を任意記録・訂正・解除できる。未入力はnull。飲酒有無/杯数・参加数とは独立。入力追加なしでも既存操作完了。残りの任意項目・分析は#399で別設計。

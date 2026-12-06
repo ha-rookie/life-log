@@ -28,6 +28,7 @@ let syntheticDrink=null,lastDrinkPost=null,lastDrinkPatch=null,lastHistoryQuery=
 let expiredInterceptions=0;
 let dailyAnalytics=true,auditRead=true;
 const auditRequestLog=[];
+let syntheticRatingOuting=null;
 const syntheticManualDay=new Date(Date.now()+9*3600000-45*86400000).toISOString().slice(0,10);
 const pending=new Map();
 const calls=[];
@@ -274,7 +275,15 @@ async function intercept(p){
      disclaimer:"Synthetic only; no causal claim."};
  }
  else if(path==="/api/mvp/record-month"){const month=url.searchParams.get("month");const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);const days=Array.from({length:31},(_,i)=>new Date(Date.parse(month+"-01T00:00:00Z")+i*86400000).toISOString().slice(0,10)).filter(d=>d.startsWith(month)&&d<=today).map(day=>({day,weight:null,steps:null,meals:{lunch:null,dinner:null,late:null,conflict:false},drinks:{state:"unobserved",cups:null,timedCups:0,dailyCups:null},outings:0}));data={version:1,month,through:days.at(-1)?.day??null,days};}
- else if(path==="/api/mvp/meals"||path==="/api/mvp/outings")data={entries:[]};
+ else if(path==="/api/mvp/meals")data={entries:[]};
+ else if(path==="/api/mvp/outings"){
+   if(p.request.method==="GET")data={entries:syntheticRatingOuting?[syntheticRatingOuting]:[]};
+   else if(p.request.method==="PATCH"&&syntheticRatingOuting){
+     const v=JSON.parse(p.request.postData??"{}");
+     if(v.key!==syntheticRatingOuting.key||v.expectedDay!==syntheticRatingOuting.day||v.expectedCategory!==syntheticRatingOuting.category||v.expectedEnjoyment!==syntheticRatingOuting.enjoyment){code=409;data={error:"CONFLICT"};}
+     else{syntheticRatingOuting.enjoyment=v.enjoyment;data={status:"saved",key:v.key};}
+   }else{code=422;data={error:"UNEXPECTED_OUTING_WRITE"};}
+ }
  else {code=404;data={error:"SYNTHETIC_UNHANDLED"};}
  await cmd("Fetch.fulfillRequest",{requestId:p.requestId,responseCode:code,responseHeaders:[{name:"content-type",value:"application/json"}],body:encode(data)});
 }
@@ -526,6 +535,7 @@ try{
  assert(auditRequestLog.some(x=>x.cursor==="synthetic-row-next"),"row cursor used in memory");
  // Android Chrome-like 390px touch viewport: both cup fields must permit clearing
  // the current value without immediately replacing it with "0".
+ syntheticRatingOuting={key:"00000000-0000-4000-8000-000000000436",day:new Date(Date.now()+9*3600000-86400000).toISOString().slice(0,10),category:"bar",enjoyment:null};
  await cmd("Page.navigate",{url:"http://127.0.0.1:5187/#record"});
  await wait(()=>js("Boolean(document.querySelector('#drink-cups-new'))"),"drink form mounted");
  await wait(()=>js("Boolean(document.querySelector('#steps-day'))"),"daily manual fields mounted");
@@ -561,6 +571,21 @@ try{
  assert.equal(await js("[...document.querySelectorAll('button')].some(x=>x.textContent.includes('ハイボールを1杯記録')&&!x.disabled)"),false,
    "without an actual drink time a day-only selection may not save fabricated time");
 
+ // #436: actual UI with synthetic existing event, no change to normal participation save.
+ await wait(()=>js("!!document.querySelector('[aria-labelledby=outings-title] button[aria-expanded]')"),"optional outing details");
+ assert.equal(await js("!!document.querySelector('select[aria-label=交流満足度]')"),false);
+ await click("追加情報（任意）");
+ await wait(()=>js("!!document.querySelector('select[aria-label=交流満足度]')"),"rating opened");
+ await js("(()=>{const e=document.querySelector('select[aria-label=交流満足度]');e.value='4';e.dispatchEvent(new Event('change',{bubbles:true}))})()");
+ await click("満足度を保存");
+ await wait(()=>js("document.body.innerText.includes('満足度 4/5')&&!!document.querySelector('[aria-labelledby=outings-title] button[aria-expanded]:not(:disabled)')"),"rating readback");
+ await click("追加情報（任意）");
+ await js("(()=>{const e=document.querySelector('select[aria-label=交流満足度]');e.value='';e.dispatchEvent(new Event('change',{bubbles:true}))})()");
+ await click("満足度を保存");
+ await wait(()=>js("!document.querySelector('select[aria-label=交流満足度]')&&!document.body.innerText.includes('満足度 4/5')&&!!document.querySelector('[aria-labelledby=outings-title] button[aria-expanded]:not(:disabled)')"),"rating cleared");
+ assert.equal(syntheticRatingOuting.enjoyment,null);
+ console.log("PASS #436 OPTIONAL_OUTING_RATING: existing event, hidden by default, save, clear");
+ syntheticRatingOuting=null;
  // A fresh one-cup tequila shot is estimated as 9.6g; no ml/ABV entered.
  await js("(()=>{const e=document.querySelector('.drinks-panel select');e.value='tequila_shot';"+
    "e.dispatchEvent(new Event('change',{bubbles:true}));})()");
