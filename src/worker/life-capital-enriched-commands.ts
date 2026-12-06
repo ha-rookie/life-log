@@ -13,9 +13,9 @@ const rejected=new Set(["INVALID_CONTEXT","INVALID_CANCELLATION_TARGET","INVALID
 function parseCommand(input:unknown){
  if(!record(input)||!exact(input,["contract_version","command_id","operation","payload","mutation"])||input.contract_version!==2||input.operation!=="project_enriched_month"||typeof input.command_id!=="string"||!/^lc4_[a-f0-9]{64}$/.test(input.command_id)||!record(input.payload)||!exact(input.payload,["batch","projectionDigest","evidenceDigest","sourceAsOf","definitions","rows"])||!record(input.payload.batch)||input.payload.batch.batchId!==input.command_id||!(input.mutation===null||record(input.mutation)))throw Error("INVALID_COMMAND");
 
- const mutation=input.mutation===null?null:JSON.parse(JSON.stringify(input.mutation)) as ProvenanceOperation;
+ const mutation=input.mutation===null?null:structuredClone(input.mutation) as ProvenanceOperation;
  // Snapshot untrusted caller-owned payload before the first await.
- const payload=JSON.parse(JSON.stringify(input.payload)) as SourceProjection;
+ const payload=structuredClone(input.payload) as unknown as SourceProjection;
  return {payload,mutation};
 }
 export async function prepareEnrichedCommand(input:unknown,asOf:string,now:string):Promise<Command>{
