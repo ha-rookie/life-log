@@ -1,4 +1,4 @@
-import {LC_REGISTRY,type Source} from "../shared/life-capital-projection";
+import {LC_REGISTRY,type Source,type Batch} from "../shared/life-capital-projection";
 import {prepareSourceHandoffFromJson,exportHandoffBundle,HANDOFF_MAX_BYTES} from "./life-capital-source-handoff";
 
 export const MONTH_SESSION_MAX_BYTES=16*1024*1024;
@@ -13,7 +13,7 @@ const exact=(v:unknown,keys:readonly string[]):v is Record<string,unknown>=>rec(
 const safe=(v:unknown):v is string=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,80}$/.test(v);
 const monthOK=(v:unknown):v is string=>typeof v==="string"&&/^20\d{2}-(0[1-9]|1[0-2])$/.test(v);
 const sourceOK=(v:unknown):v is Source=>typeof v==="string"&&Object.prototype.hasOwnProperty.call(LC_REGISTRY,v);
-const fail=(code:string):never=>{throw Error(code)};
+function fail(code:string):never{throw Error(code)}
 const bytes=(v:string)=>new TextEncoder().encode(v).byteLength;
 function parse(raw:string,limit=MONTH_SESSION_MAX_BYTES):unknown{
  if(typeof raw!=="string"||raw.length>limit||bytes(raw)>limit)fail("MONTH_SESSION_TOO_LARGE");
@@ -58,8 +58,9 @@ async function carryFrom(raw:unknown,owner:string,month:string,asOf:string,now:s
  return packages;
 }
 function coverage(p:Package):Coverage{
- if(p.report.scopeComplete&&p.report.metrics.every(m=>m.coverage==="complete"&&m.reconciled===true))return "complete";
- return p.report.metrics.some(m=>m.coverage!=="unknown")?"partial":"unknown";
+ const batch=JSON.parse(p.bundle).body.projection.batch as Batch;
+ if(batch.metrics.every(m=>m.coverage==="complete"))return "complete";
+ return batch.metrics.some(m=>m.coverage!=="unknown")?"partial":"unknown";
 }
 /** Prepare independent source bundles without registering data. Carry-forward is private and is not a receipt. */
 export async function prepareMonthSessionFromJson(raw:string,priorRaw:string|null,asOf:string,now:string){
