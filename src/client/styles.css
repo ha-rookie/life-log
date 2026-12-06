@@ -403,3 +403,17 @@ footer{color:#7a8c8f;font-size:.74rem;margin:36px 0 0}
 .drink-batch-legend{margin:6px 0 12px}
 @media(max-width:480px){.panel.record-calendar,.panel.drink-day-batch{padding:14px 12px}.panel.record-calendar .calendar-grid{gap:3px}.panel.record-calendar h2{margin-bottom:8px}.panel.record-calendar .calendar-nav{margin:7px 0}}
 @media(max-width:340px){.panel.drink-day-batch .drink-batch-row{grid-template-columns:minmax(0,1fr) 40px 42px 40px 40px;gap:3px}.panel.drink-day-batch .drink-batch-row button:not(.trend-granularity button):not(.trend-period-nav button):not(.manual-entry button):not(.mvp-buttons button),.panel.drink-day-batch .drink-batch-unknown{width:40px}}
+
+/* #434: shared geometry for evenly inset segmented controls, not independent buttons. */
+:root{--segment-radius:13px;--segment-inset:4px;--segment-border:0px}
+.trend-granularity,.progress-period,.progress-switch{
+  border:var(--segment-border) solid transparent;border-radius:var(--segment-radius);
+  padding:var(--segment-inset);min-width:0;max-width:100%
+}
+.trend-granularity>button,
+.panel.progress-section .progress-period>button:not(.trend-granularity button):not(.trend-period-nav button):not(.manual-entry button):not(.mvp-buttons button),
+.panel.progress-section .progress-switch>button:not(.trend-granularity button):not(.trend-period-nav button):not(.manual-entry button):not(.mvp-buttons button){
+  border-radius:max(0px,calc(var(--segment-radius) - var(--segment-inset) - var(--segment-border)));
+  min-width:0;min-height:44px;white-space:normal;overflow-wrap:anywhere;line-height:1.35
+}
+.panel.record-calendar .calendar-nav button{min-height:44px}
