@@ -44,8 +44,8 @@ export async function extractCountMaster(source:CountSource,tables:Readonly<Reco
    if(date.slice(0,7)!==c.month&&!(source==="amazon"&&t==="returns"))throw Error("MASTER_MONTH_MISMATCH");
    if(source==="dining"||source==="uber"){if(row[1]!==Number(date.slice(0,4))||row[2]!==Number(date.slice(5,7)))throw Error("MASTER_MONTH_MISMATCH")}
    if(source==="kobo"&&t==="items"&&row[1]!==Number(date.slice(0,4)))throw Error("MASTER_MONTH_MISMATCH");
-   const reference=(source==="amazon"&&t==="returns")||(source==="kobo"&&t==="groups");
-   if(reference&&!(source==="amazon"?["return_reference","return_unresolved"].includes(d.kind):d.kind==="group_summary"))throw Error("INVALID_REFERENCE_DECISION");
+   const reference=(source==="amazon"&&t==="returns")||(source==="kobo"&&t==="groups")||(source==="uber"&&d.kind==="refund_record");
+   if(reference&&!(source==="amazon"?["return_reference","return_unresolved"].includes(d.kind):source==="kobo"?d.kind==="group_summary":d.kind==="refund_record"))throw Error("INVALID_REFERENCE_DECISION");
    const event=reference?null:normalizeMasterEvent(source,{key:d.key,kind:d.kind});
    if(source==="amazon"&&t==="official"&&(!rawId(row[2])||!integer(row[4])||row[4]===0))throw Error("INVALID_AMAZON_LINE");
    if(source==="dining"&&t==="food"&&d.kind==="non_food")throw Error("FOOD_VIEW_CONFLICT");
@@ -84,6 +84,9 @@ export async function extractCountMaster(source:CountSource,tables:Readonly<Reco
  if(source==="amazon")for(const e of items.filter(e=>e.table==="returns")){
   const k=rawToKey.get(e.raw!);if(!k||k!==e.decision.key)throw Error("UNLINKED_RETURN");
   if(e.decision.kind==="return_unresolved")throw Error("UNRESOLVED_RETURN");
+ }
+ if(source==="uber")for(const e of items.filter(e=>e.decision.kind==="refund_record")){
+  if(!events.has(e.decision.key))throw Error("UNLINKED_REFUND");
  }
  if(source==="kobo"){
   const groups=new Map<string,Evidence>();
