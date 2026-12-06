@@ -345,6 +345,32 @@ try{
  await cmd("Page.navigate",{url:"http://127.0.0.1:5187/#data"});
  await wait(()=>contains("CSVを取り込む"),"React app mounted");
  assert.equal(await js("window.innerWidth"),390);
+ // #434: exercise real segmented controls at the existing mobile viewport set.
+ async function checkSegmentGeometry(selectors){
+  for(const width of [360,390,430]){
+   await cmd("Emulation.setDeviceMetricsOverride",{width,height:844,deviceScaleFactor:2,mobile:true});
+   await wait(()=>js("window.innerWidth==="+width),"segment viewport "+width);
+   for(const selector of selectors){
+    const values=await js(`(()=>{const g=document.querySelector(${JSON.stringify(selector)});if(!g)return null;
+      const s=getComputedStyle(g);return {outer:parseFloat(s.borderTopLeftRadius),inset:parseFloat(s.paddingTop),border:parseFloat(s.borderTopWidth),buttons:[...g.querySelectorAll(':scope > button')].map(b=>({radius:parseFloat(getComputedStyle(b).borderTopLeftRadius),height:b.getBoundingClientRect().height,width:b.getBoundingClientRect().width,whiteSpace:getComputedStyle(b).whiteSpace}))}})()`);
+    assert(values&&values.buttons.length>=2,"segment exists "+selector);
+    assert.equal(values.outer,13);assert.equal(values.inset,4);assert.equal(values.border,0);
+    for(const b of values.buttons){assert.equal(b.radius,Math.max(0,values.outer-values.inset-values.border));assert(b.height>=44&&b.width>0,"visible tap target "+selector);assert.equal(b.whiteSpace,"normal");}
+   }
+   assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false,"segment document overflow "+width);
+  }
+  await cmd("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:2,mobile:true});
+ }
+ await cmd("Page.navigate",{url:"http://127.0.0.1:5187/#home"});
+ await wait(()=>js("!!document.querySelector('.progress-period button')&&!!document.querySelector('.progress-switch button')"),"home graph controls");
+ await checkSegmentGeometry([".progress-period",".progress-switch"]);
+ await js("document.querySelector('.progress-period button').focus()");
+ await cmd("Input.dispatchKeyEvent",{type:"keyDown",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
+ await cmd("Input.dispatchKeyEvent",{type:"keyUp",key:"Tab",code:"Tab",windowsVirtualKeyCode:9});
+ assert(await js("(()=>{const b=document.activeElement;return b.matches('.progress-period button:focus-visible')&&parseFloat(getComputedStyle(b).outlineWidth)>=2})()"),"keyboard focus indicator");
+ console.log("PASS #434 HOME_SEGMENTS: 360/390/430px, radius, target height, keyboard focus");
+ await cmd("Page.navigate",{url:"http://127.0.0.1:5187/#data"});
+ await wait(()=>contains("CSVを取り込む"),"data view restored");
  // #320 A0: real React DOM interactions with synthetic values only.
  const a0="document.querySelector('#step-image-title').closest('section')";
  const a0Text=t=>js(a0+".innerText.includes("+JSON.stringify(t)+")");
@@ -514,6 +540,13 @@ try{
  await wait(()=>js("Boolean(document.querySelector('#drink-cups-new'))"),"drink form mounted");
  await wait(()=>js("Boolean(document.querySelector('#steps-day'))"),"daily manual fields mounted");
  await wait(()=>js("!!document.querySelector('[data-selected-day]')"),"calendar mounted");
+ for(const width of [360,390,430]){
+  await cmd("Emulation.setDeviceMetricsOverride",{width,height:844,deviceScaleFactor:2,mobile:true});
+  await wait(()=>js("window.innerWidth==="+width),"calendar nav viewport "+width);
+  assert(await js("[...document.querySelectorAll('.record-calendar .calendar-nav button')].every(b=>b.getBoundingClientRect().height>=44)"),"calendar navigation tap height");
+  assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false,"calendar nav overflow "+width);
+ }
+ await cmd("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:2,mobile:true});
  const originalDay=await js("document.querySelector('[data-selected-day]').dataset.selectedDay");
  await js("[...document.querySelectorAll('.calendar-nav button')].find(b=>b.textContent==='前日').click()");
  const chosenDay=await js("document.querySelector('[data-selected-day]').dataset.selectedDay");
@@ -685,6 +718,10 @@ try{
  // and an honest empty-range state in the real 390px synthetic browser.
  await cmd("Page.navigate",{url:"http://127.0.0.1:5187/#insights"});
  await wait(()=>contains("2期間の体重・生活比較"),"analysis view mounted");
+ await js("document.querySelector('.advanced-group:has(.trend-granularity)').open=true");
+ await checkSegmentGeometry([".progress-period",".trend-granularity"]);
+ await js("document.querySelector('.advanced-group:has(.trend-granularity)').open=false");
+ console.log("PASS #434 ANALYSIS_SEGMENTS: shared radius and target height");
  await wait(()=>contains("人生資本分析は現在利用できません"),"LC4 official slot disabled");
  assert(!calls.some(x=>JSON.stringify(x).includes("/api/life-capital")),"disabled LC4 must not fetch");
  await wait(()=>contains("生活習慣の仮説検証"),"synthetic hypothesis dashboard mounted");
