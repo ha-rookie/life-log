@@ -143,3 +143,6 @@ Export one source/closed JST month as bounded canonical JSON containing normaliz
 
 ### REQ-020 / #410 — master value normalization
 Accept bounded, explicitly rendered one-month source values, preserve exact header and opaque identity mapping, normalize dates/months/durations/integer values without guessing epochs or units. Explicit status review and coverage evidence, no silent promotion, omission or truncation. Reuse reconciliation and versioned bundle; no real data ingestion or live authorization.
+
+### REQ-020 / #412 — scoped source handoff
+Select a closed month from explicit paged source data. Complete requires contiguous authoritative extent, stable snapshot and independent metric reconciliation. Missing evidence stays partial/unknown or blocked, not zero. Reuse private stable opaque identity mappings, no row-position IDs or unkeyed raw-ID hash. Produce a reviewed local handoff package and extract only existing canonical bundle for registration; no live transport or real write.
