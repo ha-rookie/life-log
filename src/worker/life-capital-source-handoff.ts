@@ -2,7 +2,7 @@ import {HOUSEHOLD_HEADERS,HOUSEHOLD_MONTH_HEADERS,ATTENDANCE_HEADERS} from "../s
 import {COUNT_HEADERS,type CountSource} from "../shared/life-capital-count-extractor";
 import {normalizeMasterDate,normalizeMasterValues,type ValueMode} from "../shared/life-capital-master-values";
 import {LC_REGISTRY,type Source} from "../shared/life-capital-projection";
-import {createImportBundle,IMPORT_SOURCE_MAX_BYTES,IMPORT_BUNDLE_MAX_BYTES} from "./life-capital-import-bundle";
+import {createImportBundle,validateImportBundle,IMPORT_SOURCE_MAX_BYTES,IMPORT_BUNDLE_MAX_BYTES} from "./life-capital-import-bundle";
 export const HANDOFF_MAX_BYTES=4*IMPORT_SOURCE_MAX_BYTES;
 const rec=(v:unknown):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v);
 function fail(code:string):never{throw Error(code)}
@@ -143,7 +143,7 @@ export async function prepareSourceHandoff(raw:unknown,asOf:string,now:string){
   reviews.push({table:t,row,kind:r.kind,statuses:r.statuses,basis:r.basis});
   if(!needsId){if(r.identity!==null||r.allowNew||r.classification!==null)fail("UNEXPECTED_IDENTITY_REVIEW");continue}
   const id=identity(source,t,cells,r.identity);
-  if(r.allowNew&&(!raw.allowNewIdentities||r.basis==="unresolved"))fail("NEW_IDENTITY_NOT_CONFIRMED");
+  if(r.allowNew&&(!raw.allowNewIdentities||r.basis==="unresolved"||ctx.expectedRevision>0&&r.basis!=="owner_confirmed"))fail("NEW_IDENTITY_NOT_CONFIRMED");
   const key=map.get(id,r.allowNew&&raw.allowNewIdentities);
   if(source==="household"){
    const d={id:id.anchor,key,kind:r.kind,...(r.classification===null?{}:{classification:r.classification})};
@@ -174,8 +174,9 @@ export async function prepareSourceHandoffFromJson(raw:string,asOf:string,now:st
  const text=json(result);if(bytes(text)>HANDOFF_MAX_BYTES)fail("HANDOFF_TOO_LARGE");return result;
 }
 /** Export only the canonical bundle; existing preview independently revalidates it. Never export map/rows. */
-export function exportHandoffBundle(raw:string){
+export async function exportHandoffBundle(raw:string,asOf:string,now:string){
  const p=parse(raw);if(!exact(p,["version","report","identityMap","bundle"])||p.version!==1||typeof p.bundle!=="string"||bytes(p.bundle)>IMPORT_BUNDLE_MAX_BYTES)fail("INVALID_HANDOFF_PACKAGE");
  const b=parse(p.bundle,IMPORT_BUNDLE_MAX_BYTES);if(!exact(b,["body","digest"])||!rec(b.body)||!rec(b.body.projection)||!rec(b.body.projection.batch)||!rec(p.report)||p.report.commandId!==b.body.projection.batch.batchId||p.report.source!==b.body.projection.batch.source||p.report.month!==b.body.projection.batch.month)fail("HANDOFF_BUNDLE_MISMATCH");
+ await validateImportBundle(p.bundle,asOf,now);
  return p.bundle;
 }
