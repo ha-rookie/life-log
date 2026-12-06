@@ -138,3 +138,55 @@ assert restored.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
 assert not restored.execute("PRAGMA foreign_key_check").fetchall()
 restored.close()
 print("PASS #397 isolated 0010 upgrade/reapply/rollback/backup-restore; legacy rows preserved")
+
+# #402 structural SQLite capacity baseline; NOT authenticated/canonical source evidence.
+# Actual valid projections and dense decoding are independently exercised in local D1 tests.
+import json
+import tempfile
+from pathlib import Path
+
+def streamed_digest(db):
+    h = hashlib.sha256()
+    for line in db.iterdump():
+        h.update(line.encode("utf-8"))
+        h.update(b"\n")
+    return h.hexdigest()
+
+def physical_bytes(db):
+    return db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
+
+capacity_results = []
+for target in (1024, 16384):
+    capacity = sqlite3.connect(":memory:")
+    capacity.execute("PRAGMA foreign_keys=ON")
+    capacity.executescript((ROOT / "migrations/0001_initial.sql").read_text(encoding="utf-8"))
+    capacity.executescript(lc_ddl)
+    capacity.execute("INSERT INTO owners(id,created_at) VALUES ('capacity_owner','2026-01-01')")
+    capacity.commit()
+    base_bytes = physical_bytes(capacity)
+    sources = ("household","amazon","rakuten","travel","dining","uber","kobo","attendance","golf")
+    payload = json.dumps({"synthetic_structural_size_only":"x"*(target-60)}, separators=(",",":"))
+    assert len(payload.encode("utf-8")) <= 131072
+    insert = "INSERT INTO life_capital_ledger(owner_id,batch_id,source,local_month,revision,source_revision,digest,metrics_json,provenance_json) VALUES (?,?,?,?,?,?,?,?,?)"
+    for revision in range(1,13):
+        capacity.executemany(insert, (("capacity_owner",f"capacity_{source}_{m:02d}_{revision:02d}",source,f"2025-{m:02d}",revision,revision,"a"*64,"[]",payload) for m in range(1,13) for source in sources))
+        capacity.commit()
+        if revision not in (1,4,12):
+            continue
+        rows, logical = capacity.execute("SELECT COUNT(*),SUM(length(CAST(provenance_json AS BLOB))) FROM life_capital_ledger").fetchone()
+        assert rows == 108*revision and logical == rows*len(payload.encode("utf-8"))
+        try:
+            index_bytes = capacity.execute("SELECT COALESCE(SUM(pgsize),0) FROM dbstat WHERE name IN (SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='life_capital_ledger')").fetchone()[0]
+        except sqlite3.OperationalError:
+            index_bytes = None
+        with tempfile.TemporaryDirectory(prefix="lc4-capacity-") as tmp:
+            target_path = Path(tmp) / "isolated.sqlite"
+            backup = sqlite3.connect(target_path)
+            capacity.backup(backup)
+            assert streamed_digest(backup) == streamed_digest(capacity)
+            assert backup.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+            assert not backup.execute("PRAGMA foreign_key_check").fetchall()
+            backup.close()
+            capacity_results.append({"targetEnvelopeBytes":target,"revisions":revision,"rows":rows,"logicalEnvelopeBytes":logical,"pageSize":capacity.execute("PRAGMA page_size").fetchone()[0],"pageCount":capacity.execute("PRAGMA page_count").fetchone()[0],"databaseBytes":physical_bytes(capacity),"growthBytes":physical_bytes(capacity)-base_bytes,"indexBytes":index_bytes,"backupFileBytes":target_path.stat().st_size,"restoreDigestMatched":True})
+    capacity.close()
+print("LC4_SQLITE_CAPACITY_PROFILE " + json.dumps({"workload":"synthetic structural size only; not canonical evidence or production D1", "results":capacity_results},separators=(",",":")))
