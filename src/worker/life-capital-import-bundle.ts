@@ -53,11 +53,26 @@ function checkedSummary(v:unknown,p:SourceProjection):Summary{
  }
  return Object.freeze({requestedCoverage:v.requestedCoverage,inputRows:v.inputRows,groupedOrDuplicateRows:v.groupedOrDuplicateRows,referenceRows:v.referenceRows,counts:Object.freeze(counts),reconciliation});
 }
+function checkedMutation(v:unknown,p:SourceProjection):ProvenanceOperation|null{
+ if(v===null)return null;
+ if(!record(v))throw Error("INVALID_IMPORT_MUTATION");
+ const amount=v.operation==="correct_amount",cancel=v.operation==="cancel";
+ const keys=amount?["operation","source","month","key","metric","expectedProjectionRevision","expectedReceiptDigest","expectedClassificationRevision","oldYen","newYen","sourceAsOf","observedTotalYen","expectedTotalYen","reasonCode","authority"]:
+ cancel?["operation","source","month","key","metric","expectedProjectionRevision","expectedRevision","reasonCode","authority"]:["key","metric","expectedRevision","primary","tags","ruleVersion","reasonCode"];
+ const code=(x:unknown)=>typeof x==="string"&&/^[A-Za-z0-9_-]{1,80}$/.test(x);
+ if(!exact(v,keys)||!code(v.key)||!code(v.metric)||!code(v.reasonCode)||!p.rows.some(r=>r.key===v.key&&r.metric===v.metric))throw Error("INVALID_IMPORT_MUTATION");
+ if(amount||cancel){
+  if(v.source!==p.batch.source||v.month!==p.batch.month||v.expectedProjectionRevision!==p.batch.expectedRevision||v.authority!=="owner_confirmed")throw Error("INVALID_IMPORT_MUTATION");
+  if(amount&&(!hex(v.expectedReceiptDigest)||!(v.expectedClassificationRevision===null||integer(v.expectedClassificationRevision))||![v.oldYen,v.newYen,v.observedTotalYen,v.expectedTotalYen].every(integer)||v.sourceAsOf!==p.sourceAsOf))throw Error("INVALID_IMPORT_MUTATION");
+  if(cancel&&!integer(v.expectedRevision))throw Error("INVALID_IMPORT_MUTATION");
+ }else if(!integer(v.expectedRevision)||!code(v.primary)||!code(v.ruleVersion)||!Array.isArray(v.tags)||v.tags.length>20||!v.tags.every(code))throw Error("INVALID_IMPORT_MUTATION");
+ return Object.freeze(Object.fromEntries(keys.map(k=>[k,v[k]]))) as ProvenanceOperation;
+}
 async function encode(body:Body){const raw=json({body,digest:await digest(body)});if(bytes(raw)>IMPORT_BUNDLE_MAX_BYTES)throw Error("IMPORT_TOO_LARGE");return raw}
 /** Trusted source caller maps real identifiers to opaque keys before export. Hash is not origin proof. */
 export async function createImportBundle(input:MonthlyImportInput,asOf:string,now:string){
  const {projection,summary,mutation}=await prepareMonthlyImport(input,asOf,now);
- const body:Body={version:1,headerVersion:HEADER_VERSION,headerDigest:await digest(headers(projection.batch.source)),projection,mutation,summary:checkedSummary(summary,projection)};
+ const body:Body={version:1,headerVersion:HEADER_VERSION,headerDigest:await digest(headers(projection.batch.source)),projection,mutation:checkedMutation(mutation,projection),summary:checkedSummary(summary,projection)};
  return encode(body);
 }
 export async function createImportBundleFromJson(raw:string,asOf:string,now:string){
@@ -73,7 +88,7 @@ async function decode(raw:string,asOf:string,now:string){
  !exact(b.projection,["batch","projectionDigest","evidenceDigest","sourceAsOf","definitions","rows"]))throw Error("INVALID_IMPORT_BUNDLE");
  const p=await verifySourceProjection(b.projection as unknown as SourceProjection,asOf,now);
  if(await digest(headers(p.batch.source))!==b.headerDigest)throw Error("IMPORT_HEADER_MISMATCH");
- const body:Body={version:1,headerVersion:HEADER_VERSION,headerDigest:b.headerDigest,projection:p,mutation:b.mutation as ProvenanceOperation|null,summary:checkedSummary(b.summary,p)};
+ const body:Body={version:1,headerVersion:HEADER_VERSION,headerDigest:b.headerDigest,projection:p,mutation:checkedMutation(b.mutation,p),summary:checkedSummary(b.summary,p)};
  if(await encode(body)!==raw)throw Error("IMPORT_DIGEST_MISMATCH");
  return {body,digest:v.digest};
 }
