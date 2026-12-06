@@ -521,7 +521,8 @@ async function meals(req:Request,db:MvpDb,owner:string){
     ?json({status:"saved",day}):fail("CONFLICT",409);
 }
 
-type OutingRow={key:string;day:string;category:"work"|"bar"|"other"};
+type OutingRow={key:string;day:string;category:"work"|"bar"|"other";enjoyment:number|null};
+const validEnjoyment=(v:unknown):v is number|null=>v===null||(typeof v==="number"&&Number.isInteger(v)&&v>=1&&v<=5);
 const outingCategory=(x:unknown)=>x==="work"||x==="bar"||x==="other";
 async function outings(req:Request,db:MvpDb,owner:string){
   if(req.method==="GET"){
@@ -530,7 +531,7 @@ async function outings(req:Request,db:MvpDb,owner:string){
     const p=range(q.get("from")??new Date(Date.now()+9*3600000-29*dayMs).toISOString().slice(0,10),
       q.get("to")??today(),31);
     if(!p)return fail("RANGE",400);
-    const rows=await db.prepare("SELECT source_row_key AS key,local_day AS day,category "+
+    const rows=await db.prepare("SELECT source_row_key AS key,local_day AS day,category,enjoyment "+
       "FROM outings WHERE owner_id=? AND source_id='manual:outing' AND local_day>=? AND local_day<=? "+
       "ORDER BY local_day DESC,id DESC LIMIT 501").bind(owner,p.from,p.to).all<OutingRow>();
     if(rows.results.length>500)return fail("TOO_MANY",422);
@@ -539,15 +540,29 @@ async function outings(req:Request,db:MvpDb,owner:string){
   const p=await body(req);
   if(!p||typeof p.key!=="string"||!uuid.test(p.key))return fail("KEY");
   const key=p.key.toLowerCase();
-  const old=await db.prepare("SELECT local_day AS day,category FROM outings "+
+  const old=await db.prepare("SELECT local_day AS day,category,enjoyment FROM outings "+
     "WHERE owner_id=? AND source_id='manual:outing' AND source_row_key=?")
-    .bind(owner,key).first<{day:string;category:string}>();
-  if(req.method==="DELETE"){
+    .bind(owner,key).first<{day:string;category:string;enjoyment:number|null}>();
+  if(req.method==="PATCH"&&("enjoyment" in p||"expectedEnjoyment" in p)){
+    if(Object.keys(p).some(k=>!["key","enjoyment","expectedEnjoyment","expectedDay","expectedCategory"].includes(k))||
+      !validEnjoyment(p.enjoyment)||!validEnjoyment(p.expectedEnjoyment))return fail("ENJOYMENT");
     if(!old)return fail("NOT_FOUND",404);
     if(p.expectedDay!==old.day||p.expectedCategory!==old.category)return fail("CONFLICT",409);
+    if(old.enjoyment===p.enjoyment)return json({status:"saved",key});
+    if(old.enjoyment!==p.expectedEnjoyment)return fail("CONFLICT",409);
+    const change=await db.prepare("UPDATE outings SET enjoyment=? WHERE owner_id=? AND source_id='manual:outing' "+
+      "AND source_row_key=? AND local_day=? AND category=? AND enjoyment IS ?")
+      .bind(p.enjoyment,owner,key,old.day,old.category,p.expectedEnjoyment).run();
+    return change.meta?.changes===1?json({status:"saved",key}):fail("CONFLICT",409);
+  }
+  if(req.method==="POST"&&("enjoyment" in p||"expectedEnjoyment" in p))return fail("ENJOYMENT");
+  if(req.method==="DELETE"){
+    if(!old)return fail("NOT_FOUND",404);
+    if(p.expectedDay!==old.day||p.expectedCategory!==old.category||
+      ("expectedEnjoyment" in p? !validEnjoyment(p.expectedEnjoyment)||p.expectedEnjoyment!==old.enjoyment:old.enjoyment!==null))return fail("CONFLICT",409);
     const change=await db.prepare("DELETE FROM outings WHERE owner_id=? AND source_id='manual:outing' "+
-      "AND source_row_key=? AND local_day=? AND category=?")
-      .bind(owner,key,old.day,old.category).run();
+      "AND source_row_key=? AND local_day=? AND category=? AND enjoyment IS ?")
+      .bind(owner,key,old.day,old.category,old.enjoyment).run();
     return change.meta?.changes===1?json({status:"deleted",key}):fail("CONFLICT",409);
   }
   if(!validDay(p.day)||!outingCategory(p.category))return fail("OUTING");
@@ -596,10 +611,10 @@ db.prepare(
     "SELECT observed_at,drink_kind,drink_variant,size_label,alcohol,cups,volume_ml,abv_pct,source_id FROM drink_entries "+
     "WHERE owner_id=? AND unixepoch(observed_at)>=? AND unixepoch(observed_at)<? LIMIT 10001"
   ).bind(owner,a,b),
-db.prepare("SELECT local_day,category,source_id FROM outings "+
+db.prepare("SELECT local_day,category,source_id,source_row_key,enjoyment FROM outings "+
     "WHERE owner_id=? AND local_day>=? AND local_day<=? LIMIT 10001").bind(owner,p.from,p.to)];
   const snapshot=c2?await readC2Snapshot(db,owner,p.from,p.to,statements):null;
-  const [w,steps,lifestyle,drinks,outings]=(snapshot?snapshot.extra:await Promise.all(statements.map(s=>s.all()))) as [{results:Array<{measured_at:string;weight_kg:number|null;source_id:string;source_kind:string}>},{results:Array<{local_day:string;steps:number|null;source_id:string}>},{results:Array<{local_day:string;drinking_presence:number|null;drink_cups:number|null;lunch_kind:string|null;dinner_kind:string|null;late_meal:number|null;steps:number|null;source_id:string}>},{results:Array<D&{source_id:string}>},{results:Array<{local_day:string;category:string;source_id:string}>}];
+  const [w,steps,lifestyle,drinks,outings]=(snapshot?snapshot.extra:await Promise.all(statements.map(s=>s.all()))) as [{results:Array<{measured_at:string;weight_kg:number|null;source_id:string;source_kind:string}>},{results:Array<{local_day:string;steps:number|null;source_id:string}>},{results:Array<{local_day:string;drinking_presence:number|null;drink_cups:number|null;lunch_kind:string|null;dinner_kind:string|null;late_meal:number|null;steps:number|null;source_id:string}>},{results:Array<D&{source_id:string}>},{results:Array<{local_day:string;category:string;source_id:string;source_row_key:string;enjoyment:number|null}>}];
   for(const x of w.results)parts.push(["weight",x.measured_at,x.weight_kg,"kg",x.source_id,x.source_kind]);
   for(const x of steps.results)parts.push(["steps",x.local_day,x.steps,"steps",x.source_id,"activity"]);
   for(const x of lifestyle.results)for(const [key,value] of Object.entries(x)){
@@ -631,7 +646,11 @@ db.prepare("SELECT local_day,category,source_id FROM outings "+
     }
     for(const x of original.rows){const detail=b.operationId+":"+x.kind;parts.push(["drink_day_cups",b.day,x.cups,"ordered_cups","manual:drink-day",detail],["drink_day_volume",b.day,x.volumeMl,"ml","manual:drink-day",detail],["drink_day_abv",b.day,x.abvPct,"percent","manual:drink-day",detail]);}
   }
-  for(const x of outings.results)parts.push(["outing",x.local_day,1,"visit",x.source_id,x.category]);
+  for(const x of outings.results){
+    parts.push(["outing",x.local_day,1,"visit",x.source_id,x.category]);
+    if(x.enjoyment!==null&&x.enjoyment!==undefined&&x.source_id==="manual:outing")
+      parts.push(["outing_enjoyment",x.local_day,x.enjoyment,"rating_1_5",x.source_id,x.category+":"+x.source_row_key]);
+  }
   if([w,steps,lifestyle,drinks,outings].some(x=>x.results.length>10000))return fail("TOO_MANY",422);
   // Keep the original six columns stable. The seventh disambiguates NULL from an
   // explicitly recorded empty string and from the actual numeric zero.
