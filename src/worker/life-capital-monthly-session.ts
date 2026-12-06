@@ -45,7 +45,7 @@ async function checkedPackage(raw:unknown,owner:string,source:Source,month:strin
 async function carryFrom(raw:unknown,owner:string,month:string,asOf:string,now:string){
  const packages=new Map<Source,Package>();
  if(raw===null)return packages;
- let seed=raw;
+ let seed:unknown=raw;
  if(exact(raw,["version","ownerScope","month","report","carryForward"])){
   if(raw.version!==1||raw.ownerScope!==owner||!monthOK(raw.month)||raw.month>month)fail("PRIOR_SESSION_SCOPE_MISMATCH");
   seed=raw.carryForward;
