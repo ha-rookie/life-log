@@ -705,6 +705,22 @@ try{
  await wait(()=>lastHistoryQuery?.to===historicDay,"history request uses historic end date");
  await wait(()=>js("document.body.innerText.includes('選択日の注文杯数：お酒 7 杯 ／ ノンアル 0 杯')"),
   "selected completed day reflects its own drinks after backdated entry");
+ await wait(()=>js("[...document.querySelectorAll('button')].some(x=>x.textContent.trim()==='訂正')"),"synthetic old record listed");
+ assert(await js("(()=>{const d=[...document.querySelectorAll('details')].find(x=>x.querySelector('summary')?.textContent.includes('飲酒履歴を期間指定して確認・訂正する'));if(!d)return false;d.open=true;return true})()"));
+ // Select today's 30-day window: the older drink disappears, then reappears when returning.
+ const todayDay=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+ async function chooseHistoryEnd(day){
+  await js("(()=>{const e=document.querySelector('#drink-history-to');"+
+   "const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;"+
+   "setter.call(e,"+JSON.stringify(day)+");"+
+   "e.dispatchEvent(new Event('input',{bubbles:true}));"+
+   "e.dispatchEvent(new Event('change',{bubbles:true}));return e.value})()");
+  await wait(()=>lastHistoryQuery?.to===day,"history GET end "+day);
+ }
+ await chooseHistoryEnd(todayDay);
+ await wait(()=>js("document.body.innerText.includes('選択した期間に飲酒記録はありません。')"),
+  "older drink not in today's window");
+ await chooseHistoryEnd(historicDay);
  await wait(()=>js("[...document.querySelectorAll('.drinks-panel .mvp-entry button')].some(x=>x.textContent.trim()==='訂正'&&!x.disabled)"),
   "historic drink restored after manually choosing a past date");
  assert(await js("(()=>{const b=[...document.querySelectorAll('.drinks-panel .mvp-entry button')].find(x=>x.textContent.trim()==='訂正'&&!x.disabled);if(!b)return false;b.click();return true})()"),"historic drink edit action");
@@ -770,7 +786,6 @@ try{
  await click("飲酒・交流の横断分析");assert.equal(await js("!!document.querySelector('.cross-results')"),false);
  crossRead=false;await js("window.dispatchEvent(new Event('focus'))");await wait(()=>js("!document.querySelector('.cross-analysis-panel')"),"cross capability off");
  console.log("PASS #446 CROSS_ANALYSIS_UI: explicit request, period, missing, suppression, retry, collapse, capability");
-
  await js("document.querySelector('.advanced-group:has(.trend-granularity)').open=true");
  await checkSegmentGeometry([".progress-period",".trend-granularity"]);
  await js("document.querySelector('.advanced-group:has(.trend-granularity)').open=false");
