@@ -714,9 +714,9 @@ try{
  await wait(()=>js("document.body.innerText.includes('選択した期間に飲酒記録はありません。')"),
   "older drink not in today's window");
  await chooseHistoryEnd(historicDay);
- await wait(()=>js("[...document.querySelectorAll('button')].some(x=>x.textContent.trim()==='訂正')"),
+ await wait(()=>js("[...document.querySelectorAll('.drinks-panel .mvp-entry button')].some(x=>x.textContent.trim()==='訂正'&&!x.disabled)"),
   "historic drink restored after manually choosing a past date");
- await click("訂正");
+ assert(await js("(()=>{const b=[...document.querySelectorAll('.drinks-panel .mvp-entry button')].find(x=>x.textContent.trim()==='訂正'&&!x.disabled);if(!b)return false;b.click();return true})()"),"historic drink edit action");
  await wait(()=>js("Boolean(document.querySelector('#drink-cups-edit'))"),"edit cup form");
  const editSettings=await js("(()=>{const x=document.querySelector('#drink-cups-edit');x.focus();x.click();return {type:x.type,keyboard:x.inputMode,value:x.value,selected:[x.selectionStart,x.selectionEnd]}})()");
  assert.deepEqual(editSettings,{type:"text",keyboard:"numeric",value:"7",selected:[0,1]});

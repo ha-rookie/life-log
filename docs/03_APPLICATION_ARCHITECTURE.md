@@ -439,3 +439,6 @@ REQ-020/#428: accepted preview derives the exact expected immutable receipt dige
 
 ## #438 — DATA-003 optional day details (local candidate)
 Owner/day current projection and minimal operation receipt, additive 0012. Strict patch/null clear, revision CAS and atomic D1 batch, operation UUID + internal salted request digest, replay returns original revision; independent receipt lookup. No raw answers in receipt, no automatic external transfer, no changes to existing drinks/outings. Existing authenticated owner plus trusted local flag and loopback same-origin intent; remote fail closed. See design/drink-day-optional-details.md.
+
+## #444 — cross analysis local aggregate
+既存C2整合snapshot、record-month cup evidence、analysis-metricsの正本選択を再利用。任意項目の必要列とmanual outing ratingだけを同じsnapshotで読み、集計のみ返す。Owner passkey/loopback/既存local flag/C2 gate/intent。新規永続化・remote・外部同期なし。
