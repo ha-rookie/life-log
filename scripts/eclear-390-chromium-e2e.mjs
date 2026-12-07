@@ -576,6 +576,27 @@ try{
  assert.equal(await js("!!document.querySelector('select[aria-label=交流満足度]')"),false);
  await click("追加情報（任意）");
  await wait(()=>js("!!document.querySelector('select[aria-label=交流満足度]')"),"rating opened");
+ // #441: exercise existing native inputs and rating controls at narrow widths and enlarged text.
+ const recordControls=".manual-fields input,.drinks-panel .mvp-grid :is(input,select),[aria-labelledby=meals-title] .mvp-grid :is(input,select),[aria-labelledby=outings-title] .mvp-grid :is(input,select),[aria-labelledby=outings-title] .mvp-entry fieldset select";
+ try{
+  for(const size of ["100%","125%"]){
+   await js("document.documentElement.style.fontSize="+JSON.stringify(size));
+   for(const width of [360,390,430]){
+    await cmd("Emulation.setDeviceMetricsOverride",{width,height:844,deviceScaleFactor:2,mobile:true});
+    await wait(()=>js("window.innerWidth==="+width),"record form viewport");
+    const controls=await js(`(()=>[...document.querySelectorAll(${JSON.stringify(recordControls)})].filter(e=>e.getClientRects().length>0).map(e=>{const r=e.getBoundingClientRect(),p=e.closest('label')?.getBoundingClientRect();return {height:r.height,font:parseFloat(getComputedStyle(e).fontSize),inside:!!p&&r.left>=p.left-1&&r.right<=p.right+1&&r.left>=0&&r.right<=innerWidth+1}}))()`);
+    assert(controls.length>=10,"record controls present");
+    assert(controls.every(x=>x.height>=44&&x.font>=16&&x.inside),"record native controls fit at "+width+" / "+size);
+    assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false,"record form overflow");
+    assert(await js("(()=>{const f=document.querySelector('[aria-labelledby=outings-title] .mvp-entry fieldset');return f.getBoundingClientRect().width<=f.parentElement.getBoundingClientRect().width&&[...f.querySelectorAll('button')].every(b=>b.getBoundingClientRect().height>=44)})()"),"rating fieldset and controls fit");
+   }
+  }
+ }finally{
+  await js("document.documentElement.style.removeProperty('font-size')");
+  await cmd("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:2,mobile:true});
+ }
+ console.log("PASS #441 RECORD_FORM_CONTROLS: 360/390/430 and 125% font, bounded rating editor");
+
  await js("(()=>{const e=document.querySelector('select[aria-label=交流満足度]');e.value='4';e.dispatchEvent(new Event('change',{bubbles:true}))})()");
  await click("満足度を保存");
  await wait(()=>js("document.body.innerText.includes('満足度 4/5')&&!!document.querySelector('[aria-labelledby=outings-title] button[aria-expanded]:not(:disabled)')"),"rating readback");
