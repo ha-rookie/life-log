@@ -16,6 +16,7 @@ import {initialRecordDay,type FormGuard} from "./record-calendar";
 import { PasskeySetup } from "./PasskeySetup";
 import { MvpFeatures } from "./MvpFeatures";
 import {DrinkDayOptionalDetails} from "./DrinkDayOptionalDetails";
+import {DrinkOutingAnalysis} from "./DrinkOutingAnalysis";
 import { StepDrinkAudit } from "./StepDrinkAudit";
 
 type Page = "home" | "record" | "insights" | "data";
@@ -396,6 +397,7 @@ export function App() {
         {page==="insights"&&<>
           <ProgressCharts view="analysis" refreshEpoch={refreshEpoch}/>
           {state.kind==="ok"&&<VerifiedLifeCapitalPanel state={{kind:"unavailable"}}/>}
+          {state.kind==="ok"&&caps.drinkRead&&caps.analyticsAvailable===true&&["localhost","127.0.0.1","[::1]"].includes(window.location.hostname)&&<DrinkOutingAnalysis/>}
           <MvpFeatures mode="analysis" analyticsAvailable={caps.analyticsAvailable} onSaved={()=>setRefreshEpoch(n=>n+1)}/>
           <details className="advanced-group">
             <summary>体重グラフの詳細・目標設定</summary>
