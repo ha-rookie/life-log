@@ -418,6 +418,14 @@ footer{color:#7a8c8f;font-size:.74rem;margin:36px 0 0}
 }
 .panel.record-calendar .calendar-nav button{min-height:44px}
 
+/* #440 local optional day form: no impact on ordinary input controls. */
+.optional-day-panel h2 button{min-height:44px;text-align:left;width:100%;white-space:normal}
+.optional-day-fields,.optional-day-fields fieldset{min-width:0;max-width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:12px;padding:12px;margin:12px 0}
+.optional-day-fields label{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:44px;margin:6px 0;overflow-wrap:anywhere}
+.optional-day-fields select,.optional-day-fields input[type=number],.optional-day-fields textarea{width:100%;max-width:100%;box-sizing:border-box;min-height:44px;font:inherit;font-size:16px}
+.optional-day-fields input[type=radio],.optional-day-fields input[type=checkbox]{width:20px;height:20px;flex:none}
+.optional-day-panel button{min-height:44px;white-space:normal;max-width:100%}
+
 /* #441: native controls and actions in existing daily record forms. */
 .manual-fields input,.drinks-panel .mvp-grid :is(input,select),
 .panel[aria-labelledby="meals-title"] .mvp-grid :is(input,select),

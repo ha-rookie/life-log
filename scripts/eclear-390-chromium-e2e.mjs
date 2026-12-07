@@ -27,6 +27,7 @@ let chrome,ws,seq=0,mode="ok",confirmed=0,readbacks=0,normal=0;
 let syntheticDrink=null,lastDrinkPost=null,lastDrinkPatch=null,lastHistoryQuery=null,lastManualRange=null,lastNormalPost=null;
 let expiredInterceptions=0;
 let dailyAnalytics=true,auditRead=true;
+const optionalRows=new Map(),optionalReceipts=new Map();let optionalCalls=0,optionalUncertain=false,optionalConflict=false;
 const auditRequestLog=[];
 let syntheticRatingOuting=null;
 const syntheticManualDay=new Date(Date.now()+9*3600000-45*86400000).toISOString().slice(0,10);
@@ -275,6 +276,16 @@ async function intercept(p){
      disclaimer:"Synthetic only; no causal claim."};
  }
  else if(path==="/api/mvp/record-month"){const month=url.searchParams.get("month");const today=new Date(Date.now()+9*3600000).toISOString().slice(0,10);const days=Array.from({length:31},(_,i)=>new Date(Date.parse(month+"-01T00:00:00Z")+i*86400000).toISOString().slice(0,10)).filter(d=>d.startsWith(month)&&d<=today).map(day=>({day,weight:null,steps:null,meals:{lunch:null,dinner:null,late:null,conflict:false},drinks:{state:"unobserved",cups:null,timedCups:0,dailyCups:null},outings:0}));data={version:1,month,through:days.at(-1)?.day??null,days};}
+ else if(path==="/api/drink-day-optional"||path==="/api/drink-day-optional/receipt"){
+   optionalCalls++;
+   const blank=()=>({purposes:null,plan:null,moodBefore:null,moodAfter:null,control:null,hangover:null,nextDayImpact:null,memo:null});
+   if(path.endsWith("/receipt")){data=optionalReceipts.get(url.searchParams.get("operationId"))??{error:"NOT_FOUND"};if(data.error)code=404;}
+   else if(p.request.method==="GET"){const day=url.searchParams.get("day");data=optionalRows.get(day)??{day,revision:0,details:blank()};}
+   else{const v=JSON.parse(p.request.postData??"{}"),old=optionalRows.get(v.day)??{day:v.day,revision:0,details:blank()};
+     if(optionalConflict||v.expectedRevision!==old.revision){optionalConflict=false;code=409;data={error:"STALE_REVISION"};}
+     else{data={status:"saved",operationId:v.operationId,day:v.day,revision:old.revision+1,recordedAt:new Date().toISOString()};const patch={...v.patch};if(patch.plan)patch.plan={...patch.plan,recordedAt:data.recordedAt};optionalRows.set(v.day,{day:v.day,revision:data.revision,details:{...old.details,...patch}});optionalReceipts.set(v.operationId,data);if(optionalUncertain){optionalUncertain=false;code=503;data={error:"SAVE_UNVERIFIED"};}}
+   }
+ }
  else if(path==="/api/mvp/meals")data={entries:[]};
  else if(path==="/api/mvp/outings"){
    if(p.request.method==="GET")data={entries:syntheticRatingOuting?[syntheticRatingOuting]:[]};
@@ -596,7 +607,6 @@ try{
   await cmd("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:2,mobile:true});
  }
  console.log("PASS #441 RECORD_FORM_CONTROLS: 360/390/430 and 125% font, bounded rating editor");
-
  await js("(()=>{const e=document.querySelector('select[aria-label=交流満足度]');e.value='4';e.dispatchEvent(new Event('change',{bubbles:true}))})()");
  await click("満足度を保存");
  await wait(()=>js("document.body.innerText.includes('満足度 4/5')&&!!document.querySelector('[aria-labelledby=outings-title] button[aria-expanded]:not(:disabled)')"),"rating readback");
@@ -607,6 +617,37 @@ try{
  assert.equal(syntheticRatingOuting.enjoyment,null);
  console.log("PASS #436 OPTIONAL_OUTING_RATING: existing event, hidden by default, save, clear");
  syntheticRatingOuting=null;
+ // #440 optional day UI. No read or required input until explicitly opened.
+ assert.equal(optionalCalls,0);
+ await click("日別の追加情報（任意）");
+ await wait(()=>js("!!document.querySelector('select[aria-label=二日酔いの程度]')"),"optional day loaded");
+ for(const width of [360,390,430]){
+  await cmd("Emulation.setDeviceMetricsOverride",{width,height:844,deviceScaleFactor:2,mobile:true});
+  await wait(()=>js("window.innerWidth==="+width),"optional viewport");
+  assert.equal(await js("document.documentElement.scrollWidth>window.innerWidth"),false);
+ }
+ await cmd("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:2,mobile:true});
+ await js("(()=>{const e=document.querySelector('select[aria-label=二日酔いの程度]');e.value='0';e.dispatchEvent(new Event('change',{bubbles:true}))})()");
+ optionalUncertain=true;
+ await click("任意情報を保存");
+ await wait(()=>contains("登録結果は未確認です"),"uncertain optional write");
+ await click("登録Receiptを確認");
+ await wait(()=>contains("登録結果を確認しました"),"optional receipt");
+ assert.equal(await js("document.querySelector('select[aria-label=二日酔いの程度]').value"),"0");
+ await js("(()=>{const e=document.querySelector('select[aria-label=二日酔いの程度]');e.value='';e.dispatchEvent(new Event('change',{bubbles:true}))})()");
+ optionalConflict=true;await click("任意情報を保存");
+ await wait(()=>contains("競合しました"),"optional stale conflict");
+ // Reload via the actual UI, accepting only the explicit discard prompt.
+ await js("window.__optionalOriginalConfirm=window.confirm;window.confirm=()=>true");
+ await click("任意情報を再取得");
+ await js("window.confirm=window.__optionalOriginalConfirm;delete window.__optionalOriginalConfirm");
+ await wait(()=>js("document.querySelector('select[aria-label=二日酔いの程度]')?.value==='0'"),"optional conflict readback");
+ await js("(()=>{const e=document.querySelector('select[aria-label=二日酔いの程度]');e.value='';e.dispatchEvent(new Event('change',{bubbles:true}))})()");
+ await click("任意情報を保存");
+ await wait(()=>contains("登録結果を確認しました"),"optional clear receipt");
+ assert.equal(optionalRows.get(jstYesterday).details.hangover,null);
+ await click("日別の追加情報（任意）");
+ console.log("PASS #440 OPTIONAL_DAY_UI: collapsed, 360/390/430, explicit zero, uncertain receipt, conflict, clear");
  // A fresh one-cup tequila shot is estimated as 9.6g; no ml/ABV entered.
  await js("(()=>{const e=document.querySelector('.drinks-panel select');e.value='tequila_shot';"+
    "e.dispatchEvent(new Event('change',{bubbles:true}));})()");

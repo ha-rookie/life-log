@@ -436,3 +436,6 @@ REQ-020/#428: accepted preview derives the exact expected immutable receipt dige
 
 ## #436 DATA-003 — outing enjoyment
 既存outings.enjoymentを再利用しschema変更なし。既存owner/source/UUID境界、GETにenjoyment追加、既存PATCHにrating-only操作（enjoyment/expectedEnjoyment/expectedDay/expectedCategory/key）。1–5整数またはnull、現値CASと日付/分類一致、同じ目標値の再送はno-op。通常訂正はratingを保持。取消はratingの競合も確認、旧clientの省略はnull時のみ許可。既存owner/private/no-store/write gate、エラーはコードのみ。既存mutable outingの履歴方針を維持（新規監査履歴なし、ABAの検出や永続operation receiptなし）。本人手動CSVは記録済みratingのみ別行、opaque key付き、同期/AIへの追加送信なし。残る#399のデータ設計・監査/保持/分析は別契約。
+
+## #438 — DATA-003 optional day details (local candidate)
+Owner/day current projection and minimal operation receipt, additive 0012. Strict patch/null clear, revision CAS and atomic D1 batch, operation UUID + internal salted request digest, replay returns original revision; independent receipt lookup. No raw answers in receipt, no automatic external transfer, no changes to existing drinks/outings. Existing authenticated owner plus trusted local flag and loopback same-origin intent; remote fail closed. See design/drink-day-optional-details.md.
