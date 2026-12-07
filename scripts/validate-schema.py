@@ -205,3 +205,19 @@ rejects("INSERT INTO life_capital_ledger(owner_id,batch_id,source,local_month,re
 assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
 assert not conn.execute("PRAGMA foreign_key_check").fetchall()
 print("PASS #404 ordered 0011 preserves prior rows; partial binding and implicit promotion rejected")
+
+# #438 additive local optional details; preserve all prior rows and schema.
+prior_tables_438 = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+prior_rows_438 = snapshot_rows(prior_tables_438)
+prior_schema_438 = conn.execute("SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
+ddl_438 = (ROOT / "migrations/0012_drink_day_optional_details.sql").read_text(encoding="utf-8")
+conn.executescript(ddl_438)
+conn.executescript(ddl_438)
+assert snapshot_rows(prior_tables_438) == prior_rows_438
+assert all(row in conn.execute("SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall() for row in prior_schema_438)
+rejects("INSERT INTO drink_day_optional_details(owner_id,local_day,revision,hangover) VALUES('owner','2026-01-01',1,4)")
+rejects("INSERT INTO drink_day_optional_details(owner_id,local_day,revision,mood_before) VALUES('owner','2026-01-01',1,0)")
+rejects("INSERT INTO drink_day_optional_receipts VALUES('owner',?,'2026-01-01',0,'synthetic',?,?)", ("a"*36,"b"*36,"c"*64))
+assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+print("PASS #438 additive local optional details and compact receipt constraints")
