@@ -41,7 +41,7 @@ describe("cross analysis observed-only",()=>{
  });
 });
 type Db=Parameters<typeof handleDrinkOutingAnalysis>[1];
-type RunDb=Db&{prepare(sql:string):{run():Promise<unknown>}};
+type RunDb={prepare(sql:string):{bind(...args:unknown[]):{all<T>():Promise<{results:T[]}>};run():Promise<unknown>};batch(stmts:unknown[]):Promise<unknown[]>};
 describe("cross analysis local snapshot",()=>{
  let platform:Awaited<ReturnType<typeof getPlatformProxy<{DB:RunDb}>>>,db:RunDb;
  beforeAll(async()=>{platform=await getPlatformProxy<{DB:RunDb}>({configPath:"wrangler.jsonc",remoteBindings:false,persist:false});db=platform.env.DB;
