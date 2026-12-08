@@ -288,3 +288,5 @@ Independent review is prohibited and not applicable. No reviewer request, Copilo
 #399の初回限定、既存outings.enjoyment→mvp-features GET/PATCH/DELETE/CSV→MvpFeatures 任意追記。tests/mvp-features.test.ts（local D1）とscripts/eclear-390-chromium-e2e.mjs（合成UI）。CI/実機/merge/配信未確定。#399全体の充足を意味しない。
 
 | REQ-004 / #438 | DATA-003 / optional day details | 0012, shared validator, worker local API | drink-day-optional-details.test.ts, validate-schema.py | Local candidate only; UI/analysis/retention/release separate |
+
+| #444 / #399 | REQ-004 / DATA-003 | local cross analysis GET, canonical C2 and observed-only aggregates | tests/drink-outing-cross-analysis.test.ts | local backend; UI and actual release separate |

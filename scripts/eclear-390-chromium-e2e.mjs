@@ -27,6 +27,7 @@ let chrome,ws,seq=0,mode="ok",confirmed=0,readbacks=0,normal=0;
 let syntheticDrink=null,lastDrinkPost=null,lastDrinkPatch=null,lastHistoryQuery=null,lastManualRange=null,lastNormalPost=null;
 let expiredInterceptions=0;
 let dailyAnalytics=true,auditRead=true;
+let crossRead=false,crossCalls=0,crossFail=false;
 const optionalRows=new Map(),optionalReceipts=new Map();let optionalCalls=0,optionalUncertain=false,optionalConflict=false;
 const auditRequestLog=[];
 let syntheticRatingOuting=null;
@@ -92,7 +93,13 @@ async function intercept(p){
    if(mode==="dashboard-expired"){code=403;data={error:"AUTH_REQUIRED"};}
    if(mode==="dashboard-unavailable"){code=503;data={error:"SERVICE_UNAVAILABLE"};}
  }
- else if(path==="/api/step-drink-capabilities"){data={version:1,stepRead:true,stepWrite:true,drinkRead:false,drinkWrite:false,analyticsAvailable:dailyAnalytics,exportMaxDays:dailyAnalytics?366:30,auditStepRead:auditRead,auditDrinkRead:false};}
+ else if(path==="/api/step-drink-capabilities"){data={version:1,stepRead:true,stepWrite:true,drinkRead:crossRead,drinkWrite:false,analyticsAvailable:dailyAnalytics,exportMaxDays:dailyAnalytics?366:30,auditStepRead:auditRead,auditDrinkRead:false};}
+ else if(path==="/api/drink-outing-analysis"){
+  crossCalls++;assert.equal(p.request.method,"GET");
+  const n=Number(url.searchParams.get("days"));const c={eligible:1,observed:1,missing:0,partial:0,conflict:0,median:null},z={eligible:1,observed:0,missing:1,partial:0,conflict:0,median:null},pair={qualified:false,left:c,right:z};
+  data={version:1,from:"2026-01-01",to:"2026-01-28",timezone:"Asia/Tokyo",days:n,minimumPairs:5,drinking:{yes:1,no:1,unknown:n-2,conflict:0,cups:c,enteredGrams:z},plan:{unrecordedDays:n-1,groups:["cups","g"].flatMap(unit=>["unknown","retrospective"].map(timing=>({unit,timing,...z})))},outings:{recordedEvents:2,ratedEvents:1,missingRatings:1,distribution:[1,2,3,4,5].map(score=>({score,count:score===4?1:0})),daysWithRecordedEvents:1,allRatedDays:0,partialRatingDays:1,ratingVolume:{lowerThan4VsAtLeast4:{cups:pair,enteredGrams:pair}}},outcomes:["moodChange","control","hangover","impact","nextSteps","nextWeightDelta"].map(metric=>({metric,outside:0,drinkingStatusMissing:n-2,drinkingStatusConflict:0,...pair})),monthly:"separate_existing_LC4"};
+  if(crossFail){crossFail=false;code=503;data={error:"DATA_UNAVAILABLE"};}
+ }
  else if(path==="/api/mvp/export"){data={synthetic:"CSV response"};}
  else if(path==="/api/step-drink-audit/index"){data={schemaVersion:1,kind:"step",items:[{day:url.searchParams.get("from"),operationId:"d3720000-0000-4000-8000-000000000001"}],next:null};}
  else if(path==="/api/step-drink-audit/operation"){data={schemaVersion:1,kind:"step",operationId:url.searchParams.get("operationId"),header:{operation_id:url.searchParams.get("operationId"),expected_rows:1},rows:[{steps:0}],events:[]};}
@@ -734,9 +741,9 @@ try{
  await wait(()=>js("document.body.innerText.includes('選択した期間に飲酒記録はありません。')"),
   "older drink not in today's window");
  await chooseHistoryEnd(historicDay);
- await wait(()=>js("[...document.querySelectorAll('button')].some(x=>x.textContent.trim()==='訂正')"),
+ await wait(()=>js("[...document.querySelectorAll('.drinks-panel .mvp-entry button')].some(x=>x.textContent.trim()==='訂正'&&!x.disabled)"),
   "historic drink restored after manually choosing a past date");
- await click("訂正");
+ assert(await js("(()=>{const b=[...document.querySelectorAll('.drinks-panel .mvp-entry button')].find(x=>x.textContent.trim()==='訂正'&&!x.disabled);if(!b)return false;b.click();return true})()"),"historic drink edit action");
  await wait(()=>js("Boolean(document.querySelector('#drink-cups-edit'))"),"edit cup form");
  const editSettings=await js("(()=>{const x=document.querySelector('#drink-cups-edit');x.focus();x.click();return {type:x.type,keyboard:x.inputMode,value:x.value,selected:[x.selectionStart,x.selectionEnd]}})()");
  assert.deepEqual(editSettings,{type:"text",keyboard:"numeric",value:"7",selected:[0,1]});
@@ -780,6 +787,25 @@ try{
  // and an honest empty-range state in the real 390px synthetic browser.
  await cmd("Page.navigate",{url:"http://127.0.0.1:5187/#insights"});
  await wait(()=>contains("2期間の体重・生活比較"),"analysis view mounted");
+ // #446: explicit read-only local aggregate, no load on open/change.
+ crossRead=true;await js("window.dispatchEvent(new Event('focus'))");
+ await wait(()=>contains("飲酒・交流の横断分析"),"cross panel enabled");assert.equal(crossCalls,0);
+ await click("飲酒・交流の横断分析");assert.equal(crossCalls,0);
+ await click("横断分析を取得");await wait(()=>contains("明示的な非飲酒 1日"),"cross result");
+ assert(await contains("各群5件以上"));assert(await contains("未記録 26日"));
+ for(const width of [360,390,430]){
+  await cmd("Emulation.setDeviceMetricsOverride",{width,height:844,deviceScaleFactor:2,mobile:true});
+  await wait(()=>js("window.innerWidth==="+width),"cross viewport");
+  assert.equal(await js("document.documentElement.scrollWidth>innerWidth"),false);
+ }
+ await cmd("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:2,mobile:true});
+ await js("(()=>{const e=document.querySelector('select[aria-label=横断分析期間]');e.value='7';e.dispatchEvent(new Event('change',{bubbles:true}))})()");
+ await wait(()=>js("!document.querySelector('.cross-results')"),"period clears result");assert.equal(crossCalls,1);
+ crossFail=true;await click("横断分析を取得");await wait(()=>contains("横断分析を取得できません"),"cross failure");
+ await click("横断分析を取得");await wait(()=>contains("未記録 5日"),"cross retry");
+ await click("飲酒・交流の横断分析");assert.equal(await js("!!document.querySelector('.cross-results')"),false);
+ crossRead=false;await js("window.dispatchEvent(new Event('focus'))");await wait(()=>js("!document.querySelector('.cross-analysis-panel')"),"cross capability off");
+ console.log("PASS #446 CROSS_ANALYSIS_UI: explicit request, period, missing, suppression, retry, collapse, capability");
  await js("document.querySelector('.advanced-group:has(.trend-granularity)').open=true");
  await checkSegmentGeometry([".progress-period",".trend-granularity"]);
  await js("document.querySelector('.advanced-group:has(.trend-granularity)').open=false");
@@ -870,6 +896,39 @@ try{
  const aborted=path=>js("Boolean(window.__dPending["+JSON.stringify(path)+"]?.signal?.aborted)");
  const release=path=>js("(()=>{const p="+JSON.stringify(path)+";window.__dPending[p].release();delete window.__dPending[p];})()");
  const policy=async(value,audit=true)=>{dailyAnalytics=value;auditRead=audit;await js("window.dispatchEvent(new Event('focus'))");};
+ // #446: reuse the actual response hold fixture; ignore abort at transport completion
+ // to prove the UI generation guard also discards late successful responses.
+ const crossPath="/api/drink-outing-analysis";
+ crossRead=true;await policy(true);
+ await wait(()=>contains("飲酒・交流の横断分析"),"late cross panel enabled");
+ await click("飲酒・交流の横断分析");
+ await hold(crossPath);await click("横断分析を取得");
+ await wait(()=>held(crossPath),"cross response held before period change");
+ await js("(()=>{const e=document.querySelector('select[aria-label=横断分析期間]');e.value='7';e.dispatchEvent(new Event('change',{bubbles:true}))})()");
+ await wait(()=>aborted(crossPath),"cross period abort");
+ await release(crossPath);await sleep(300);
+ assert.equal(await js("!!document.querySelector('.cross-results')"),false,"late previous period discarded");
+ await hold(crossPath);await click("横断分析を取得");
+ await wait(()=>held(crossPath),"cross response held before collapse");
+ await click("飲酒・交流の横断分析");
+ await wait(()=>aborted(crossPath),"cross collapse abort");
+ await click("飲酒・交流の横断分析");
+ await release(crossPath);await sleep(300);
+ assert.equal(await js("!!document.querySelector('.cross-results')"),false,"late closed result discarded after reopen");
+ await hold(crossPath);await click("横断分析を取得");
+ await wait(()=>held(crossPath),"cross response held before policy loss");
+ await policy(false);
+ await wait(()=>js("!document.querySelector('.cross-analysis-panel')"),"cross panel removed");
+ await wait(()=>aborted(crossPath),"cross policy abort");
+ await policy(true);
+ await wait(()=>contains("飲酒・交流の横断分析"),"cross panel restored");
+ await click("飲酒・交流の横断分析");
+ await release(crossPath);await sleep(300);
+ assert.equal(await js("!!document.querySelector('.cross-results')"),false,"late previous permission result discarded");
+ await click("横断分析を取得");await wait(()=>contains("明示的な非飲酒 1日"),"fresh cross result after restore");
+ await click("飲酒・交流の横断分析");crossRead=false;await policy(true);
+ await wait(()=>js("!document.querySelector('.cross-analysis-panel')"),"cross policy restored to default fixture");
+ console.log("PASS #446 CROSS_LATE_RESPONSE: period, collapse, permission loss, abort and stale discard");
  await hold(comparePath);await hold(evidencePath);
  await click("期間を比較");await click("この実験の前後を比較");
  await wait(async()=>await held(comparePath)&&await held(evidencePath),"both late analysis responses held");

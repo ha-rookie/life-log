@@ -426,6 +426,12 @@ footer{color:#7a8c8f;font-size:.74rem;margin:36px 0 0}
 .optional-day-fields input[type=radio],.optional-day-fields input[type=checkbox]{width:20px;height:20px;flex:none}
 .optional-day-panel button{min-height:44px;white-space:normal;max-width:100%}
 
+/* #446: independent read-only analysis panel, no changes to record forms. */
+.cross-analysis-panel h2 button,.cross-analysis-panel select{width:100%;min-width:0;max-width:100%;min-height:44px;white-space:normal}
+.cross-analysis-panel select{font-size:max(16px,1rem);margin:8px 0 12px}
+.cross-analysis-panel .cross-coverage,.cross-analysis-panel .cross-comparison{min-width:0;overflow-wrap:anywhere;border-top:1px solid var(--line);padding:8px 0}
+.cross-analysis-panel .cross-results p{overflow-wrap:anywhere;margin:8px 0}
+
 /* #441: native controls and actions in existing daily record forms. */
 .manual-fields input,.drinks-panel .mvp-grid :is(input,select),
 .panel[aria-labelledby="meals-title"] .mvp-grid :is(input,select),
