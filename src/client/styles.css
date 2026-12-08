@@ -431,3 +431,34 @@ footer{color:#7a8c8f;font-size:.74rem;margin:36px 0 0}
 .cross-analysis-panel select{font-size:max(16px,1rem);margin:8px 0 12px}
 .cross-analysis-panel .cross-coverage,.cross-analysis-panel .cross-comparison{min-width:0;overflow-wrap:anywhere;border-top:1px solid var(--line);padding:8px 0}
 .cross-analysis-panel .cross-results p{overflow-wrap:anywhere;margin:8px 0}
+
+/* #441: native controls and actions in existing daily record forms. */
+.manual-fields input,.drinks-panel .mvp-grid :is(input,select),
+.panel[aria-labelledby="meals-title"] .mvp-grid :is(input,select),
+.panel[aria-labelledby="outings-title"] .mvp-grid :is(input,select),
+.panel[aria-labelledby="outings-title"] .mvp-entry fieldset select {
+  width:100%;min-width:0;max-width:100%;box-sizing:border-box;
+  min-height:44px;font-size:max(16px,1rem);
+}
+.panel.drinks-panel input.drink-cups-input{min-height:48px}
+.panel[aria-labelledby="outings-title"] .mvp-entry fieldset {
+  flex:1 1 100%;min-width:0;max-width:100%;border:1px solid var(--line);
+  border-radius:12px;padding:12px;box-sizing:border-box;
+}
+.panel[aria-labelledby="outings-title"] .mvp-entry fieldset label {
+  display:flex;flex-direction:column;gap:6px;min-width:0;margin-bottom:10px;
+}
+@media(max-width:480px){
+  .manual-fields,.drinks-panel .mvp-grid,.panel[aria-labelledby="meals-title"] .mvp-grid,
+  .panel[aria-labelledby="outings-title"] .mvp-grid{grid-template-columns:minmax(0,1fr)}
+  .manual-fields label,.drinks-panel .mvp-grid label,.panel[aria-labelledby="meals-title"] .mvp-grid label,
+  .panel[aria-labelledby="outings-title"] .mvp-grid label{min-width:0;overflow-wrap:anywhere}
+  .drinks-panel button,.manual-entry button,.panel[aria-labelledby="meals-title"] button,
+  .panel[aria-labelledby="outings-title"] button{
+    min-width:0;max-width:100%;min-height:44px;white-space:normal;overflow-wrap:anywhere;
+  }
+  .panel[aria-labelledby="outings-title"] ul,.drinks-panel ul{padding-inline-start:0}
+  .panel[aria-labelledby="outings-title"] .mvp-entry span,.drinks-panel .mvp-entry span{
+    flex:1 1 100%;min-width:0;overflow-wrap:anywhere;
+  }
+}
