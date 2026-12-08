@@ -487,7 +487,7 @@ try{
   await js(`(()=>{const original=window.fetch.bind(window);window.__optionalFetch=original;window.fetch=async(input,init)=>{const res=await original(input,init);if(String(input)==="/api/drink-day-optional"&&init?.method==="POST"&&res.ok){window.fetch=original;return new Response(null,{status:503});}return res;};})()`);
   await setInput("select[aria-label=二日酔いの程度]","0");await click("任意情報を保存");
   await wait(()=>contains("登録結果は未確認です"),"real committed response lost");
-  const op=await js("document.querySelector('input[aria-label=未確認の操作ID]').value");assert.match(op,/^[a-f0-9-]{36}$/);
+  const recoveryOperation=await js("document.querySelector('input[aria-label=未確認の操作ID]').value");assert.match(recoveryOperation,/^[a-f0-9-]{36}$/);
   await click("登録Receiptを確認");await wait(()=>contains("登録結果を確認しました"),"real receipt confirmation");
   assert.equal(await js("document.querySelector('select[aria-label=二日酔いの程度]').value"),"0");
   // Reload the page after receipt settlement, select same day, recover historical receipt.
@@ -496,7 +496,7 @@ try{
   await js("document.querySelector('[data-record-day=\\\""+recent+"\\\"]').click()");
   await click("日別の追加情報（任意）");await wait(()=>js("!!document.querySelector('select[aria-label=二日酔いの程度]')"),"real recovered day loaded");
   await js("document.querySelector('.optional-day-panel details').open=true");
-  await setInput("input[aria-label=復旧する操作ID]",op);await click("過去のReceiptを確認");
+  await setInput("input[aria-label=復旧する操作ID]",recoveryOperation);await click("過去のReceiptを確認");
   await wait(()=>contains("過去の登録Receiptを確認しました"),"real historical receipt recovery");
   assert.equal(await js("document.querySelector('select[aria-label=二日酔いの程度]').value"),"0");
   await click("日別の追加情報（任意）");
