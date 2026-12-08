@@ -18,7 +18,7 @@ function chooseField<T>(rows:Lifestyle[],f:(r:Lifestyle)=>T|null):{value:T|null;
  const chosen=manual.length?manual:observed;
  const values=[...new Set(chosen.map(f))];return {value:values.length===1?values[0]:null,conflict:values.length>1};
 }
-function drinkStatus(rows:Lifestyle[],drinks:Drink[],batches:DateBatch[]=[]){
+export function drinkStatus(rows:Pick<Lifestyle,"drinking_presence"|"drink_cups">[],drinks:{observed_at:string;alcohol:number;cups:number}[],batches:DateBatch[]=[]){
  const timedCups=drinks.filter(x=>x.alcohol===1).reduce((n,x)=>n+x.cups,0);
  const daily=rows.filter(x=>x.drinking_presence===0||x.drinking_presence===1);
  const presence=[...new Set(daily.map(x=>x.drinking_presence))];

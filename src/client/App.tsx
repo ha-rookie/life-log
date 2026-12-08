@@ -15,6 +15,8 @@ import {DrinkDayAmend} from "./DrinkDayAmend";
 import {initialRecordDay,type FormGuard} from "./record-calendar";
 import { PasskeySetup } from "./PasskeySetup";
 import { MvpFeatures } from "./MvpFeatures";
+import {DrinkDayOptionalDetails} from "./DrinkDayOptionalDetails";
+import {DrinkOutingAnalysis} from "./DrinkOutingAnalysis";
 import { StepDrinkAudit } from "./StepDrinkAudit";
 
 type Page = "home" | "record" | "insights" | "data";
@@ -55,13 +57,17 @@ export function App() {
   const [recordDay,setRecordDay]=useState(initialRecordDay);
   const manualGuard=useRef<FormGuard>({dirty:false,blocked:false}),mvpGuard=useRef<FormGuard>({dirty:false,blocked:false});
   const batchGuard=useRef<FormGuard>({dirty:false,blocked:false}),amendGuard=useRef<FormGuard>({dirty:false,blocked:false});
-  function selectRecordDay(day:string){if(day===recordDay)return true;const guards=[manualGuard.current,mvpGuard.current,batchGuard.current,amendGuard.current];if(guards.some(g=>g.blocked)){window.alert("保存中または結果未確認です。現在の記録を確認してください。");return false;}if(guards.some(g=>g.dirty)&&!window.confirm("未保存の入力を破棄して日付を変更しますか？ 保存する場合はキャンセルしてください。"))return false;setRecordDay(day);return true;}
+  const optionalGuard=useRef<FormGuard>({dirty:false,blocked:false});
+  function selectRecordDay(day:string){if(day===recordDay)return true;const guards=[manualGuard.current,mvpGuard.current,batchGuard.current,amendGuard.current,optionalGuard.current];if(guards.some(g=>g.blocked)){window.alert("保存中または結果未確認です。現在の記録を確認してください。");return false;}if(guards.some(g=>g.dirty)&&!window.confirm("未保存の入力を破棄して日付を変更しますか？ 保存する場合はキャンセルしてください。"))return false;setRecordDay(day);return true;}
   useEffect(()=>{
-    const changed=()=>setPage(pageFromHash());
+    const changed=()=>{const next=pageFromHash();if(next!=="record"&&(optionalGuard.current.blocked||(optionalGuard.current.dirty&&!window.confirm("未保存の任意情報を破棄しますか？")))){window.history.replaceState(null,"","#record");setPage("record");return;}setPage(next);};
     window.addEventListener("hashchange",changed);
     return ()=>window.removeEventListener("hashchange",changed);
   },[]);
   function navigate(to:Page){
+    if(to!=="record"&&optionalGuard.current.blocked){window.alert("任意情報の登録結果を確認してください。");return;}
+    if(to!=="record"&&optionalGuard.current.dirty&&!window.confirm("未保存の任意情報を破棄しますか？"))return;
+    if(to!=="record")optionalGuard.current={dirty:false,blocked:false};
     setPage(to);if(window.location.hash!=="#"+to)window.location.hash=to;
     window.scrollTo({top:0,behavior:"instant"});
   }
@@ -386,10 +392,12 @@ export function App() {
           {state.kind==="ok"&&caps.drinkRead&&<DrinkDayAmend writeEnabled={caps.drinkWrite} remoteReady={true} key={"amend:"+recordDay} day={recordDay} refreshEpoch={refreshEpoch} guard={amendGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
           <ManualEntry key={"manual:"+recordDay} selectedDay={recordDay} guard={manualGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>
           <MvpFeatures key={"mvp:"+recordDay} selectedDay={recordDay} guard={mvpGuard} refreshEpoch={refreshEpoch} mode="record" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
+          {state.kind==="ok"&&["localhost","127.0.0.1","[::1]"].includes(window.location.hostname)&&<DrinkDayOptionalDetails key={"optional:"+recordDay} day={recordDay} guard={optionalGuard}/>}
         </>}
         {page==="insights"&&<>
           <ProgressCharts view="analysis" refreshEpoch={refreshEpoch}/>
           {state.kind==="ok"&&<VerifiedLifeCapitalPanel state={{kind:"unavailable"}}/>}
+          {state.kind==="ok"&&caps.drinkRead&&caps.analyticsAvailable===true&&["localhost","127.0.0.1","[::1]"].includes(window.location.hostname)&&<DrinkOutingAnalysis/>}
           <MvpFeatures mode="analysis" analyticsAvailable={caps.analyticsAvailable} onSaved={()=>setRefreshEpoch(n=>n+1)}/>
           <details className="advanced-group">
             <summary>体重グラフの詳細・目標設定</summary>
