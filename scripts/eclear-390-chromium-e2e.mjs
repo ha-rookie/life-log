@@ -618,6 +618,8 @@ try{
  optionalUncertain=true;
  await click("任意情報を保存");
  await wait(()=>contains("登録結果は未確認です"),"uncertain optional write");
+ const recoveryId=await js("document.querySelector('input[aria-label=未確認の操作ID]').value");
+ assert.match(recoveryId,/^[a-f0-9-]{36}$/);
  await click("登録Receiptを確認");
  await wait(()=>contains("登録結果を確認しました"),"optional receipt");
  assert.equal(await js("document.querySelector('select[aria-label=二日酔いの程度]').value"),"0");
@@ -634,6 +636,17 @@ try{
  await wait(()=>contains("登録結果を確認しました"),"optional clear receipt");
  assert.equal(optionalRows.get(jstYesterday).details.hangover,null);
  await click("日別の追加情報（任意）");
+ await click("日別の追加情報（任意）");
+ await wait(()=>js("!!document.querySelector('select[aria-label=二日酔いの程度]')"),"recovery reopened");
+ await js("document.querySelector('.optional-day-panel details').open=true");
+ const setRecovery=async(id)=>js("(()=>{const e=document.querySelector('input[aria-label=復旧する操作ID]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,"+JSON.stringify(id)+");e.dispatchEvent(new Event('input',{bubbles:true}));})()");
+ await setRecovery("00000000-0000-4000-8000-000000000000");await click("過去のReceiptを確認");
+ await wait(()=>contains("未登録とは断定できません"),"unknown receipt not failure");
+ await setRecovery(recoveryId);await click("過去のReceiptを確認");
+ await wait(()=>contains("過去の登録Receiptを確認しました"),"historical receipt recovered");
+ assert.equal(await js("document.querySelector('select[aria-label=二日酔いの程度]').value"),"","historical receipt does not overwrite cleared current value");
+ await click("日別の追加情報（任意）");
+ console.log("PASS #448 OPTIONAL_RECEIPT_RECOVERY: manual UUID, unknown and historical vs current state");
  console.log("PASS #440 OPTIONAL_DAY_UI: collapsed, 360/390/430, explicit zero, uncertain receipt, conflict, clear");
  // A fresh one-cup tequila shot is estimated as 9.6g; no ml/ABV entered.
  await js("(()=>{const e=document.querySelector('.drinks-panel select');e.value='tequila_shot';"+

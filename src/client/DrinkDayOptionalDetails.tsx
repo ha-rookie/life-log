@@ -5,6 +5,7 @@ type Snapshot={day:string;revision:number;details:Details};
 type Pending={operationId:string;day:string;expectedRevision:number;patch:Patch};
 type Draft=Omit<Details,"plan">&{unit:""|"cups"|"g";quantity:string;timing:Plan["timing"]};
 const path="/api/drink-day-optional";
+const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const labels:Record<Purpose,string>={social:"交流",work:"仕事・会食",relaxation:"リラックス",celebration:"祝い",meal:"食事",other:"その他"};
 function draftFrom(d:Details):Draft{const {plan,...rest}=d;return {...rest,unit:plan?.unit??"",quantity:plan?String(plan.quantity):"",timing:plan?.timing??"unknown"}}
 function difference(old:Details,d:Draft):Record<string,unknown>{
@@ -22,6 +23,7 @@ async function api(url:string,body?:Pending){
 export function DrinkDayOptionalDetails({day,guard}:{day:string;guard:{current:Guard}}){
  const [open,setOpen]=useState(false),[snapshot,setSnapshot]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Draft>(()=>draftFrom(emptyDetails()));
  const [busy,setBusy]=useState(false),[pending,setPending]=useState<Pending|null>(null),[message,setMessage]=useState(""),[stale,setStale]=useState(false);
+ const [recoveryId,setRecoveryId]=useState("");
  const alive=useRef(true);
  const changes=snapshot?difference(snapshot.details,draft):{};
  const dirty=Object.keys(changes).length>0;
@@ -31,14 +33,14 @@ export function DrinkDayOptionalDetails({day,guard}:{day:string;guard:{current:G
  async function reload(){
   try{
    const res=await api(path+"?day="+encodeURIComponent(day));
-   if(!res.ok){if(alive.current){setSnapshot(null);setMessage(res.status===403?"この環境では利用できません。":"取得できません。再取得してください。")}return false}
+   if(!res.ok){if(alive.current){setSnapshot(null);if(res.status===403)setDraft(draftFrom(emptyDetails()));setMessage(res.status===403?"この環境では利用できません。":"取得できません。再取得してください。")}return false}
    const v=await res.json() as Snapshot;
    if(v.day!==day||!Number.isSafeInteger(v.revision)||v.revision<0||!v.details||typeof v.details!=="object")throw Error();
    if(alive.current){setSnapshot(v);setDraft(draftFrom(v.details));setStale(false)}return true;
   }catch{if(alive.current){setSnapshot(null);setMessage("取得できません。再取得してください。")}return false}
  }
  async function load(){if(busy||pending)return;guard.current.blocked=true;setBusy(true);setMessage("");try{await reload()}finally{if(alive.current)setBusy(false)}}
- function toggle(){if(busy||pending)return;if(open){if(dirty&&!window.confirm("未保存の任意情報を破棄しますか？"))return;setOpen(false);setSnapshot(null);setDraft(draftFrom(emptyDetails()));setMessage("");setStale(false);return}setOpen(true);void load()}
+ function toggle(){if(busy||pending)return;if(open){if(dirty&&!window.confirm("未保存の任意情報を破棄しますか？"))return;setOpen(false);setRecoveryId("");setSnapshot(null);setDraft(draftFrom(emptyDetails()));setMessage("");setStale(false);return}setOpen(true);void load()}
  function update<K extends keyof Draft>(key:K,value:Draft[K]){setDraft(d=>({...d,[key]:value}))}
  async function resolve(p:Pending,lookup:boolean){
   guard.current.blocked=true;setBusy(true);setMessage("");
@@ -48,6 +50,7 @@ export function DrinkDayOptionalDetails({day,guard}:{day:string;guard:{current:G
    if(!res.ok){
     if(res.status===409&&!lookup){setPending(null);setStale(true);setMessage("競合しました。再取得して内容を確認してください。");return}
     if(res.status===422&&!lookup){setPending(null);setMessage("入力を確認してください。");return}
+    if(res.status===403){setSnapshot(null);setDraft(draftFrom(emptyDetails()));}
     setMessage(res.status===403?"認証または利用権限を確認してください。登録結果は未確認です。": "登録結果は未確認です。Receiptを確認するか同じ操作を再送してください。");return;
    }
    const r=await res.json() as {status?:string;operationId?:string;day?:string;revision?:number};
@@ -57,6 +60,22 @@ export function DrinkDayOptionalDetails({day,guard}:{day:string;guard:{current:G
    if(alive.current&&loaded)setMessage("登録結果を確認しました。最新の記録を表示しています。");
    else if(alive.current)setMessage("Receiptを確認しました。最新値の取得は未確認です。再取得してください。");
   }catch{if(alive.current)setMessage("登録結果は未確認です。Receiptを確認するか同じ操作を再送してください。")}
+  finally{if(alive.current)setBusy(false)}
+ }
+ async function recover(){
+  if(busy||pending||dirty||!uuid.test(recoveryId.trim()))return;
+  const op=recoveryId.trim();guard.current.blocked=true;setBusy(true);setMessage("");
+  try{
+   const res=await api(path+"/receipt?operationId="+encodeURIComponent(op));
+   if(!alive.current)return;
+   if(res.status===403){setSnapshot(null);setDraft(draftFrom(emptyDetails()));}
+   if(!res.ok)throw Error("UNVERIFIED");
+   const r=await res.json() as {status?:string;operationId?:string;day?:string;revision?:number};
+   if(r.status!=="saved"||r.operationId!==op||r.day!==day||!Number.isSafeInteger(r.revision)||r.revision!<=0)throw Error("UNVERIFIED");
+   if(!alive.current)return;
+   setRecoveryId("");const loaded=await reload();
+   if(alive.current)setMessage(loaded?"過去の登録Receiptを確認しました。最新の記録を表示しています。":"過去の登録Receiptを確認しました。最新値の取得は未確認です。再取得してください。");
+  }catch{if(alive.current)setMessage("登録結果を特定できません。操作ID・選択日・権限を確認してください。未登録とは断定できません。")}
   finally{if(alive.current)setBusy(false)}
  }
  function save(){if(!snapshot||busy||pending||stale||!dirty)return;const patch=normalizePatch(changes);if(!patch){setMessage("入力範囲・予定量・メモを確認してください。");return}
@@ -84,7 +103,8 @@ export function DrinkDayOptionalDetails({day,guard}:{day:string;guard:{current:G
    </fieldset>}
    {snapshot&&!pending&&!stale&&<button type="button" disabled={busy||!dirty} onClick={save}>任意情報を保存</button>}
    {(!snapshot||stale)&&!pending&&<button type="button" disabled={busy} onClick={()=>{if(!dirty||window.confirm("未保存の入力を破棄して再取得しますか？"))void load()}}>任意情報を再取得</button>}
-   {pending&&<><button type="button" disabled={busy} onClick={()=>void resolve(pending,true)}>登録Receiptを確認</button><button type="button" disabled={busy} onClick={()=>void resolve(pending,false)}>同じ操作を再送</button></>}
+   {pending&&<><label>未確認の操作ID<input aria-label="未確認の操作ID" type="text" readOnly value={pending.operationId}/></label><p className="hint">中断前に必要なら操作IDを本人だけが確認できる場所に控えてください。自動保存・自動コピーはしません。</p><button type="button" disabled={busy} onClick={()=>void resolve(pending,true)}>登録Receiptを確認</button><button type="button" disabled={busy} onClick={()=>void resolve(pending,false)}>同じ操作を再送</button></>}
+   {!pending&&<details><summary>以前の登録結果を確認（任意）</summary><p className="hint">控えた操作IDがある場合のみ照会できます。IDが不明なら最新の記録を再取得してください。過去の保存結果は特定できません。</p><label>操作ID<input type="text" aria-label="復旧する操作ID" autoComplete="off" spellCheck={false} maxLength={36} value={recoveryId} disabled={busy||dirty} onChange={e=>setRecoveryId(e.target.value)}/></label><button type="button" disabled={busy||dirty||!uuid.test(recoveryId.trim())} onClick={()=>void recover()}>過去のReceiptを確認</button></details>}
    {message&&<p role="status">{message}</p>}
   </div>}
  </section>
