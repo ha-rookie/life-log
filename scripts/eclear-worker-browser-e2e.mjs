@@ -491,12 +491,22 @@ try{
   await click("登録Receiptを確認");await wait(()=>contains("登録結果を確認しました"),"real receipt confirmation");
   assert.equal(await js("document.querySelector('select[aria-label=二日酔いの程度]').value"),"0");
   // Reload the page after receipt settlement, select same day, recover historical receipt.
-  await navigate("/#record");await cmd("Page.reload",{ignoreCache:true});
+  // Wait for the new document, not the outgoing DOM during Page.reload.
+  await js("window.__optionalRecoveryOldDocument=true");
+  await cmd("Page.reload",{ignoreCache:true});
+  await wait(()=>js("window.__optionalRecoveryOldDocument!==true&&document.readyState==='complete'&&!!document.querySelector('.record-calendar [data-selected-day]')&&!document.querySelector('.record-calendar [role=status]')"),"new recovery document and loaded calendar");
   const recoveryDaySelector="[data-record-day="+JSON.stringify(recent)+"]";
-  await wait(()=>js("!!document.querySelector(\".record-calendar\")"),"real recovery calendar");
-  for(let i=0;i<2;i++){if(await js("!!document.querySelector("+JSON.stringify(recoveryDaySelector)+")"))break;await js("document.querySelector(\"[aria-label=前月]\").click()");await sleep(150);}
+  // The initial date can be in a different month across JST month boundaries.
+  // Each click is scoped and guarded; wait for new calendar data before proceeding.
+  for(let i=0;i<2;i++){
+   if(await js("!!document.querySelector("+JSON.stringify(recoveryDaySelector)+")"))break;
+   const priorMonth=await js("document.querySelector('.record-calendar .calendar-nav strong')?.textContent");
+   assert(await js("(()=>{const b=document.querySelector('.record-calendar button[aria-label=前月]');if(!b||b.disabled)return false;b.click();return true})()"),"recovery previous month action");
+   await wait(()=>js("document.querySelector('.record-calendar .calendar-nav strong')?.textContent!=="+JSON.stringify(priorMonth)+"&&!document.querySelector('.record-calendar [role=status]')"),"recovery previous month loaded");
+  }
   await wait(()=>js("!!document.querySelector("+JSON.stringify(recoveryDaySelector)+")"),"recovery day present");
   assert(await js("(()=>{const e=document.querySelector("+JSON.stringify(recoveryDaySelector)+");if(!e||e.disabled)return false;e.click();return true;})()"),"recovery day selection");
+  await wait(()=>js("document.querySelector('.record-calendar [data-selected-day]')?.dataset.selectedDay==="+JSON.stringify(recent)),"recovery selected day confirmed");
   await click("日別の追加情報（任意）");await wait(()=>js("!!document.querySelector('select[aria-label=二日酔いの程度]')"),"real recovered day loaded");
   await js("document.querySelector('.optional-day-panel details').open=true");
   await setInput("input[aria-label=復旧する操作ID]",recoveryOperation);await click("過去のReceiptを確認");
