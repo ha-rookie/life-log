@@ -158,3 +158,6 @@ Preserve per-range single atomic D1 snapshot and all source/event/original verif
 
 ### ARCH-027 D
 Independent C2 analytics availability, not authorization. Existing owner/passkey and read/write boundaries retained; bounded audit snapshots per operation, no schema/config change. See daily release design.
+
+## LC4 Sites個人用MCP接続候補 (#432 / Proposed)
+REQ-020 / DATA-008 / ADR-0020。既存開発ポータルとは別の本人限定Siteを候補とし、既存Drive正本とLife-log D1を維持。SiteとWorker間は機械主体と本人承認を分離し、既存ブラウザーOwner認証を弱めない。未公開draft、実接続、安定ID永続化、認証方式、実Migration/配信は別gate。定期監視なし、既存健康データSheets Bridgeと別。詳細は [ADR-0020](adr/ADR-0020-life-capital-sites-mcp.md)。
