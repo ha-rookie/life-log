@@ -480,6 +480,44 @@ try{
   console.log("PASS C2_AMENDMENT_RECENT_E2E: real registration, CSV import conflict, additional, correction invalidation, included, retraction, metrics and original audit");
   console.log("PASS C2_CONSUMERS_BROWSER: month/history/compare/CSV day precision and unknown");
   console.log("PASS C2_BROWSER_INTEGRATION: calendar, two kinds, existing history, explicit confirm and durable receipt");
+  // #448: actual optional UI -> local Workerd/D1; capture only opaque synthetic
+  // operation UUID in ephemeral test memory and simulate response loss after commit.
+  await click("日別の追加情報（任意）");
+  await wait(()=>js("!!document.querySelector('select[aria-label=二日酔いの程度]')"),"real optional day loaded");
+  await js(`(()=>{const original=window.fetch.bind(window);window.__optionalFetch=original;window.fetch=async(input,init)=>{const res=await original(input,init);if(String(input)==="/api/drink-day-optional"&&init?.method==="POST"&&res.ok){window.fetch=original;return new Response(null,{status:503});}return res;};})()`);
+  await setInput("select[aria-label=二日酔いの程度]","0");await click("任意情報を保存");
+  await wait(()=>contains("登録結果は未確認です"),"real committed response lost");
+  const recoveryOperation=await js("document.querySelector('input[aria-label=未確認の操作ID]').value");assert.match(recoveryOperation,/^[a-f0-9-]{36}$/);
+  await click("登録Receiptを確認");await wait(()=>contains("登録結果を確認しました"),"real receipt confirmation");
+  assert.equal(await js("document.querySelector('select[aria-label=二日酔いの程度]').value"),"0");
+  // Reload the page after receipt settlement, select same day, recover historical receipt.
+  // Wait for the new document, not the outgoing DOM during Page.reload.
+  await js("window.__optionalRecoveryOldDocument=true");
+  await cmd("Page.reload",{ignoreCache:true});
+  await wait(()=>js("window.__optionalRecoveryOldDocument!==true&&document.readyState==='complete'&&!!document.querySelector('.record-calendar [data-selected-day]')&&!document.querySelector('.record-calendar [role=status]')"),"new recovery document and loaded calendar");
+  const recoveryDaySelector="[data-record-day="+JSON.stringify(recent)+"]";
+  // The initial date can be in a different month across JST month boundaries.
+  // Each click is scoped and guarded; wait for new calendar data before proceeding.
+  for(let i=0;i<2;i++){
+   if(await js("!!document.querySelector("+JSON.stringify(recoveryDaySelector)+")"))break;
+   const priorMonth=await js("document.querySelector('.record-calendar .calendar-nav strong')?.textContent");
+   assert(await js("(()=>{const b=document.querySelector('.record-calendar button[aria-label=前月]');if(!b||b.disabled)return false;b.click();return true})()"),"recovery previous month action");
+   await wait(()=>js("document.querySelector('.record-calendar .calendar-nav strong')?.textContent!=="+JSON.stringify(priorMonth)+"&&!document.querySelector('.record-calendar [role=status]')"),"recovery previous month loaded");
+  }
+  await wait(()=>js("!!document.querySelector("+JSON.stringify(recoveryDaySelector)+")"),"recovery day present");
+  assert(await js("(()=>{const e=document.querySelector("+JSON.stringify(recoveryDaySelector)+");if(!e||e.disabled)return false;e.click();return true;})()"),"recovery day selection");
+  await wait(()=>js("document.querySelector('.record-calendar [data-selected-day]')?.dataset.selectedDay==="+JSON.stringify(recent)),"recovery selected day confirmed");
+  await click("日別の追加情報（任意）");await wait(()=>js("!!document.querySelector('select[aria-label=二日酔いの程度]')"),"real recovered day loaded");
+  await js("document.querySelector('.optional-day-panel details').open=true");
+  await setInput("input[aria-label=復旧する操作ID]",recoveryOperation);await click("過去のReceiptを確認");
+  await wait(()=>contains("過去の登録Receiptを確認しました"),"real historical receipt recovery");
+  assert.equal(await js("document.querySelector('select[aria-label=二日酔いの程度]').value"),"0");
+  await click("日別の追加情報（任意）");
+  await navigate("/#insights");await wait(()=>contains("飲酒・交流の横断分析"),"real cross panel");
+  await click("飲酒・交流の横断分析");await click("横断分析を取得");
+  await wait(()=>contains("飲酒の観測状況"),"real cross aggregate");
+  assert(await contains("明示的な非飲酒"));assert(await contains("欠測"));
+  console.log("PASS #448 REAL_OPTIONAL_AND_CROSS_UI: local Workerd receipt, reload recovery and aggregate");
   // Profile after functional assertions. Confirm requests are exact committed
   // replays only; the fresh-write path is measured in the synthetic D1 test.
   // Preserve the original D1 row-count assertions in the shell harness.

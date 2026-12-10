@@ -1,0 +1,96 @@
+import {beforeAll,afterAll,beforeEach,describe,it,expect} from "vitest";
+import {getPlatformProxy} from "wrangler";
+import initial from "../migrations/0001_initial.sql?raw";
+import schema from "./fixtures/life-capital-ledger.sql?raw";
+import extension from "./fixtures/life-capital-provenance.sql?raw";
+import {applyLifeCapital,readLifeCapitalReceipt,readLifeCapitalMonth,type LedgerDb} from "../src/worker/life-capital-ledger";
+import {readLifeCapitalYear} from "../src/worker/life-capital-year";
+import {applyProvenance,readProvenanceReceipt,readCurrentProvenance} from "../src/worker/life-capital-provenance-ledger";
+import {projectMasterObservation,stageRowClassificationCorrection,allocationFromEvidence,type MasterObservation,type SourceProjection,type NormalizedRow} from "../src/shared/life-capital-source-adapters";
+const owner="owner",other="other",asOf="2026-12",now="2026-12-02T00:00:00.000Z",month="2026-11";
+const classified:NormalizedRow={key:"expense1",metric:"outflow_yen",status:"confirmed",value:1200,classification:{revision:1,primary:"home",tags:["foundation"],ruleVersion:"v1",evidence:"source_rule",reasonCode:"category"}};
+const base:MasterObservation={source:"household",month,sourceRevision:1,expectedRevision:0,sourceAsOf:now,metrics:[{metric:"outflow_yen",coverage:"complete",definitionVersion:"v1"}],rows:[classified]};
+const correction={key:classified.key,metric:classified.metric,expectedRevision:1,primary:"hobby" as const,tags:["foundation"],ruleVersion:"v2",reasonCode:"owner_review"};
+const changed=stageRowClassificationCorrection(classified,correction);
+const project=(input:MasterObservation=base)=>projectMasterObservation(input,asOf,now);
+const next=()=>project({...base,sourceRevision:2,expectedRevision:1,rows:[changed.after]});
+describe("LC4 actual ephemeral D1 atomic provenance ledger",()=>{
+ let platform:Awaited<ReturnType<typeof getPlatformProxy<{DB:LedgerDb}>>>|undefined,db:LedgerDb;
+ beforeAll(async()=>{
+  platform=await getPlatformProxy<{DB:LedgerDb}>({configPath:"wrangler.jsonc",remoteBindings:false,persist:false});db=platform.env.DB;
+  for(const raw of [initial,schema])for(const q of raw.split("\n").filter(s=>!s.trimStart().startsWith("--")).join("\n").split(";").map(s=>s.trim()).filter(Boolean))await db.prepare(q).run();
+  for(const q of extension.split("-- next-statement").map(s=>s.split("\n").filter(l=>!l.trimStart().startsWith("--")).join("\n").trim()).filter(Boolean))await db.prepare(q).run();
+  await db.prepare("INSERT INTO owners(id,created_at) VALUES ('owner','2026-01-01'),('other','2026-01-01')").run();
+ },60000);
+ afterAll(async()=>{await platform?.dispose()},60000);
+ beforeEach(async()=>{await db.prepare("DELETE FROM life_capital_ledger").run()});
+ const read=(p:SourceProjection,who=owner)=>readProvenanceReceipt(db,who,asOf,now,p.batch.batchId);
+ const apply=(p:SourceProjection,c?:typeof correction,who=owner)=>applyProvenance(db,who,asOf,now,p,c);
+ const count=async()=> (await db.prepare("SELECT COUNT(*) AS n FROM life_capital_ledger").first<{n:number}>())!.n;
+ it("commits numeric and metadata in one row, replay and existing readers agree",async()=>{
+  const p=await project(),a=await apply(p);
+  expect(a.status).toBe("applied");expect(await read(p)).toEqual(a.receipt);
+  expect(await apply(p)).toEqual({status:"replay",receipt:a.receipt});
+  expect(await readLifeCapitalReceipt(db,owner,asOf,p.batch.batchId)).toEqual(a.receipt.numeric);
+  expect((await readLifeCapitalMonth(db,owner,asOf,month)).find(s=>s.source==="household")).toMatchObject({revision:1,metrics:p.batch.metrics});
+  expect((await readLifeCapitalYear(db,owner,asOf,2026))[0].metrics).toEqual(p.batch.metrics);
+  expect(await read(p,other)).toBeNull();expect(await count()).toBe(1);
+ });
+ it("correction stores before/after and original, rejects implicit override or stale target",async()=>{
+  const p=await project(),q=await next();await apply(p);
+  await expect(apply(q)).rejects.toThrow("CLASSIFICATION_OVERRIDE");
+  const a=await apply(q,correction);
+  expect(a.receipt.body.change).toEqual(changed);
+  expect(a.receipt.body.previousBatch).toBe(p.batch.batchId);
+  expect((await read(p))?.body.projection.rows[0].classification?.primary).toBe("home");
+  expect((await readCurrentProvenance(db,owner,asOf,now,"household",month))?.numeric.revision).toBe(2);
+  expect(await allocationFromEvidence(a.receipt.body.projection,asOf,now)).toMatchObject({totals:{hobby:1200,home:0,foundation:0}});
+  expect(await apply(q,correction)).toEqual({status:"replay",receipt:a.receipt});
+  await expect(apply(q)).rejects.toThrow("BATCH_CONFLICT");
+  const r=await project({...base,sourceRevision:3,expectedRevision:2,rows:[]});
+  await expect(apply(r)).rejects.toThrow("CLASSIFICATION_OVERRIDE");
+  const stale=await project({...base,sourceRevision:3,expectedRevision:2,rows:[changed.after]});
+  await expect(apply(stale,correction)).rejects.toThrow("STALE_CLASSIFICATION");
+  expect(await count()).toBe(2);
+ });
+ it("concurrent identical batch and competing CAS have at most one effect",async()=>{
+  const p=await project();
+  const r=await Promise.all([apply(p),apply(p)]);
+  expect(r.map(x=>x.status).sort()).toEqual(["applied","replay"]);
+  const a=await project({...base,sourceRevision:2,expectedRevision:1}),b=await project({...base,sourceRevision:3,expectedRevision:1});
+  const results=await Promise.allSettled([apply(a),apply(b)]);
+  expect(results.filter(x=>x.status==="fulfilled")).toHaveLength(1);
+  expect(await count()).toBe(2);
+ });
+ it("lost write acknowledgement recovers via immutable receipt; failed insert leaves neither half",async()=>{
+  const p=await project();
+  await expect(apply(p,undefined,"missing-owner")).rejects.toThrow();expect(await count()).toBe(0);
+  const faulty:LedgerDb={prepare(sql){const statement=db.prepare(sql);if(!sql.startsWith("INSERT INTO life_capital_ledger"))return statement;
+   const wrap=(bound:ReturnType<LedgerDb["prepare"]>):ReturnType<LedgerDb["prepare"]>=>({bind(...args:unknown[]){return wrap(bound.bind(...args))},first<T>(){return bound.first<T>()},all<T>(){return bound.all<T>()},async run(){await bound.run();throw Error("SYNTHETIC_ACK_LOST")}});return wrap(statement);
+  }};
+  await expect(applyProvenance(faulty,owner,asOf,now,p)).rejects.toThrow("SYNTHETIC_ACK_LOST");
+  expect(await count()).toBe(1);expect((await read(p))?.numeric.metrics).toEqual(p.batch.metrics);
+  expect((await apply(p)).status).toBe("replay");
+ });
+ it("legacy numeric history remains readable but no implicit upgrade or downgrade",async()=>{
+  const p=await project();
+  const legacy={...p.batch,batchId:"legacy001"};
+  await applyLifeCapital(db,owner,asOf,legacy);
+  expect(await readLifeCapitalReceipt(db,owner,asOf,legacy.batchId)).not.toBeNull();
+  await expect(readProvenanceReceipt(db,owner,asOf,now,legacy.batchId)).rejects.toThrow("LEGACY_PROVENANCE_UNAVAILABLE");
+  await expect(apply(await project({...base,sourceRevision:2,expectedRevision:1}))).rejects.toThrow("LEGACY_PROVENANCE_UNAVAILABLE");
+  await apply(p,undefined,other);
+  await expect(applyLifeCapital(db,other,asOf,{...legacy,batchId:"legacy002",sourceRevision:2,expectedRevision:1})).rejects.toThrow();
+  expect(await count()).toBe(2);
+ });
+ it("forged initial owner override, mismatched numeric and tampered envelope fail closed",async()=>{
+  const p=await project();
+  const forged=await project({...base,rows:[changed.after]});
+  await expect(apply(forged)).rejects.toThrow("UNAUTHORIZED_CLASSIFICATION");
+  await apply(p);
+  await db.prepare("UPDATE life_capital_ledger SET metrics_json=? WHERE owner_id=? AND batch_id=?").bind("[]",owner,p.batch.batchId).run();
+  await expect(read(p)).rejects.toThrow("NUMERIC_PROVENANCE_MISMATCH");
+  await db.prepare("UPDATE life_capital_ledger SET metrics_json=?, provenance_json=? WHERE owner_id=? AND batch_id=?").bind(JSON.stringify(p.batch.metrics),"{}",owner,p.batch.batchId).run();
+  await expect(read(p)).rejects.toThrow("CORRUPT_PROVENANCE");
+ });
+});

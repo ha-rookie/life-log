@@ -103,3 +103,121 @@ assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
 assert not conn.execute("PRAGMA foreign_key_check").fetchall()
 assert all(conn.execute('SELECT count(*) FROM "' + name + '"').fetchone()[0] == 0 for name in new_tables)
 print("PASS #370 full synthetic upgrade: 0001–0009, original rows/schema unchanged, seven new tables, integrity/FK checks")
+
+# #397: isolated additive LC4 migration, upgrade/reapply and rollback rehearsal.
+lc_ddl = (ROOT / "migrations/0010_life_capital_ledger.sql").read_text(encoding="utf-8")
+all_prior = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+prior_rows = snapshot_rows(all_prior)
+prior_schema = conn.execute("SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").fetchall()
+conn.commit()
+try:
+    conn.executescript("BEGIN;\n" + lc_ddl + "\nINSERT INTO missing_lc_table VALUES (1);")
+except sqlite3.OperationalError:
+    conn.rollback()
+else:
+    raise AssertionError("Expected synthetic migration failure")
+assert conn.execute("SELECT name FROM sqlite_master WHERE name='life_capital_ledger'").fetchone() is None
+conn.executescript(lc_ddl)
+conn.executescript(lc_ddl)
+assert snapshot_rows(all_prior) == prior_rows
+assert all(r in conn.execute("SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall() for r in prior_schema)
+legacy = ("owner","legacy001","household","2026-01",1,1,"a"*64,"[]")
+insert_lc = "INSERT INTO life_capital_ledger(owner_id,batch_id,source,local_month,revision,source_revision,digest,metrics_json) VALUES (?,?,?,?,?,?,?,?)"
+conn.execute(insert_lc, legacy)
+rejects(insert_lc, ("missing","legacy002","household","2026-01",1,1,"a"*64,"[]"))
+rejects(insert_lc, ("owner","lc4_fake1","household","2026-02",1,1,"a"*64,"[]"))
+conn.commit()
+import hashlib
+def dump_digest(db):
+    return hashlib.sha256("\n".join(db.iterdump()).encode()).hexdigest()
+restored = sqlite3.connect(":memory:")
+conn.backup(restored)
+assert dump_digest(restored) == dump_digest(conn)
+assert restored.execute("SELECT batch_id,provenance_json FROM life_capital_ledger").fetchall() == [("legacy001",None)]
+assert restored.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+assert not restored.execute("PRAGMA foreign_key_check").fetchall()
+restored.close()
+print("PASS #397 isolated 0010 upgrade/reapply/rollback/backup-restore; legacy rows preserved")
+
+# #402 structural SQLite capacity baseline; NOT authenticated/canonical source evidence.
+# Actual valid projections and dense decoding are independently exercised in local D1 tests.
+import json
+import tempfile
+from pathlib import Path
+
+def streamed_digest(db):
+    h = hashlib.sha256()
+    for line in db.iterdump():
+        h.update(line.encode("utf-8"))
+        h.update(b"\n")
+    return h.hexdigest()
+
+def physical_bytes(db):
+    return db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
+
+capacity_results = []
+for target in (1024, 16384):
+    capacity = sqlite3.connect(":memory:")
+    capacity.execute("PRAGMA foreign_keys=ON")
+    capacity.executescript((ROOT / "migrations/0001_initial.sql").read_text(encoding="utf-8"))
+    capacity.executescript(lc_ddl)
+    capacity.execute("INSERT INTO owners(id,created_at) VALUES ('capacity_owner','2026-01-01')")
+    capacity.commit()
+    base_bytes = physical_bytes(capacity)
+    sources = ("household","amazon","rakuten","travel","dining","uber","kobo","attendance","golf")
+    payload = json.dumps({"synthetic_structural_size_only":"x"*(target-60)}, separators=(",",":"))
+    assert len(payload.encode("utf-8")) <= 131072
+    insert = "INSERT INTO life_capital_ledger(owner_id,batch_id,source,local_month,revision,source_revision,digest,metrics_json,provenance_json) VALUES (?,?,?,?,?,?,?,?,?)"
+    for revision in range(1,13):
+        capacity.executemany(insert, (("capacity_owner",f"capacity_{source}_{m:02d}_{revision:02d}",source,f"2025-{m:02d}",revision,revision,"a"*64,"[]",payload) for m in range(1,13) for source in sources))
+        capacity.commit()
+        if revision not in (1,4,12):
+            continue
+        rows, logical = capacity.execute("SELECT COUNT(*),SUM(length(CAST(provenance_json AS BLOB))) FROM life_capital_ledger").fetchone()
+        assert rows == 108*revision and logical == rows*len(payload.encode("utf-8"))
+        try:
+            index_bytes = capacity.execute("SELECT COALESCE(SUM(pgsize),0) FROM dbstat WHERE name IN (SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='life_capital_ledger')").fetchone()[0]
+        except sqlite3.OperationalError:
+            index_bytes = None
+        with tempfile.TemporaryDirectory(prefix="lc4-capacity-") as tmp:
+            target_path = Path(tmp) / "isolated.sqlite"
+            backup = sqlite3.connect(target_path)
+            capacity.backup(backup)
+            assert streamed_digest(backup) == streamed_digest(capacity)
+            assert backup.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+            assert not backup.execute("PRAGMA foreign_key_check").fetchall()
+            backup.close()
+            capacity_results.append({"targetEnvelopeBytes":target,"revisions":revision,"rows":rows,"logicalEnvelopeBytes":logical,"pageSize":capacity.execute("PRAGMA page_size").fetchone()[0],"pageCount":capacity.execute("PRAGMA page_count").fetchone()[0],"databaseBytes":physical_bytes(capacity),"growthBytes":physical_bytes(capacity)-base_bytes,"indexBytes":index_bytes,"backupFileBytes":target_path.stat().st_size,"restoreDigestMatched":True})
+    capacity.close()
+print("LC4_SQLITE_CAPACITY_PROFILE " + json.dumps({"workload":"synthetic structural size only; not canonical evidence or production D1", "results":capacity_results},separators=(",",":")))
+
+# #404 ordered 0011 migration preserves precompact rows and rejects partial binding.
+compact_ddl = (ROOT / "migrations/0011_life_capital_accepted_compact.sql").read_text(encoding="utf-8")
+old_lc_columns = "owner_id,batch_id,source,local_month,revision,source_revision,digest,metrics_json,provenance_json"
+old_lc = conn.execute("SELECT " + old_lc_columns + " FROM life_capital_ledger").fetchall()
+conn.commit()
+conn.executescript(compact_ddl)
+assert conn.execute("SELECT " + old_lc_columns + " FROM life_capital_ledger").fetchall() == old_lc
+assert conn.execute("SELECT accepted_receipt_digest,compact_json FROM life_capital_ledger").fetchall() == [(None,None)]
+# No partial metadata or in-place promotion of a precompact row.
+rejects("UPDATE life_capital_ledger SET accepted_receipt_digest=? WHERE batch_id='legacy001'",("a"*64,))
+rejects("INSERT INTO life_capital_ledger(owner_id,batch_id,source,local_month,revision,source_revision,digest,metrics_json,accepted_receipt_digest) VALUES (?,?,?,?,?,?,?,?,?)",("owner","compact001","golf","2026-01",1,1,"a"*64,"[]","a"*64))
+assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+print("PASS #404 ordered 0011 preserves prior rows; partial binding and implicit promotion rejected")
+
+# #438 additive local optional details; preserve all prior rows and schema.
+prior_tables_438 = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+prior_rows_438 = snapshot_rows(prior_tables_438)
+prior_schema_438 = conn.execute("SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall()
+ddl_438 = (ROOT / "migrations/0012_drink_day_optional_details.sql").read_text(encoding="utf-8")
+conn.executescript(ddl_438)
+conn.executescript(ddl_438)
+assert snapshot_rows(prior_tables_438) == prior_rows_438
+assert all(row in conn.execute("SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'").fetchall() for row in prior_schema_438)
+rejects("INSERT INTO drink_day_optional_details(owner_id,local_day,revision,hangover) VALUES('owner','2026-01-01',1,4)")
+rejects("INSERT INTO drink_day_optional_details(owner_id,local_day,revision,mood_before) VALUES('owner','2026-01-01',1,0)")
+rejects("INSERT INTO drink_day_optional_receipts VALUES('owner',?,'2026-01-01',0,'synthetic',?,?)", ("a"*36,"b"*36,"c"*64))
+assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+assert not conn.execute("PRAGMA foreign_key_check").fetchall()
+print("PASS #438 additive local optional details and compact receipt constraints")

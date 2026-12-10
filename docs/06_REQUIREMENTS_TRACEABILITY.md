@@ -250,3 +250,44 @@ Inherited #369 exact 755c33ae880f4dbfa00c11ee335522624c0417ac: 427/427, 50 suite
 
 ## Current governance correction (2026-12-05)
 Independent review is prohibited and not applicable. No reviewer request, Copilot/Codex review or fabricated review evidence. Earlier references are historical and superseded. Development Convergence is based on scoped acceptance, exact candidate SHA and CI; Human Merge Gate is separate and remains mandatory. Operation evidence uses candidateHead (validated PR HEAD), approvedMain (resulting main SHA), convergenceVerified and humanMergeApproved, not independentReview. Daily metadata workflow uses candidate_head/CANDIDATE_HEAD. No remote or configuration authorization is implied.
+
+## #397 LC4 local adoption candidate
+| Requirement | Design | Implementation | Validation | Status |
+| --- | --- | --- | --- | --- |
+| REQ-020 / NFR-001/002/003/005/006 | APP-031 / DATA-008 / ADR-0013 | life-capital-master-extractor, source-adapters, provenance-ledger, enriched-commands, 0010 | life-capital-local-adoption.test.ts, validate-schema.py, local CI | Candidate only; seven remaining source extractors, actual reconciliation, performance, formal UI and remote release pending |
+
+| REQ-020 / #400 | APP-031 / DATA-008 | life-capital-count-extractor, verified-model/read, LifeCapitalDashboard, App | life-capital-verified-adoption.test.ts, Chromium E2E | Local candidate: source mapping and bounded read; actual cell semantics, per-request CPU, dense paging and remote acceptance remain |
+
+| REQ-020 / #402 | APP-031 / DATA-008 / ADR-0014 | dense-read, amount-correction, verified-read, enriched-commands | life-capital-dense-lifecycle.test.ts, local CDP and SQLite capacity evidence | Local candidate; CPU/retention/real source and release gates separate |
+
+| REQ-020 / #404 | APP-031 / DATA-008 / ADR-0015 | 0011, accepted-compact/read, provenance/enriched command | life-capital-accepted-compact.test.ts, local schema and targeted CPU | Local candidate; actual activation/CPU/transport remains gated |
+
+| REQ-020 / #406 | APP-031 / DATA-008 / ADR-0016 | monthly-import, enriched-commands, provenance-ledger | life-capital-monthly-import.test.ts, existing regression and targeted registration CPU | Local candidate; live transport and Free runtime separate |
+
+| REQ-020 / #408 | APP-031 / DATA-008 / ADR-0017 | import-bundle, monthly-import, local import CLI | life-capital-monthly-import.test.ts | Local synthetic; live connector authority and Free runtime gated |
+
+| REQ-020 / #410 | APP-031 / DATA-008 / ADR-0018 | master-values, bundle, prepare-values CLI | life-capital-master-values.test.ts | Local synthetic; actual full coverage and live transport gated |
+
+| REQ-020 / #412 | APP-031 / DATA-008 / ADR-0019 | source-handoff, prepare-handoff/export-handoff local CLI | life-capital-source-handoff.test.ts, CLI smoke | Local synthetic; actual source-wide evidence/transport/Free runtime gated |
+
+| REQ-020 / #414 | APP-031 / DATA-008 / ADR-0019 | monthly-session, prepare-month/export-month | life-capital-monthly-session.test.ts | Synthetic local; actual coverage/identity operation/live transport separately gated |
+
+| REQ-020 / #416 | APP-031 / DATA-008 / ADR-0019 | sheet-capture, capture-table local CLI | life-capital-sheet-capture.test.ts | Synthetic capture; external source/independent totals and live transport gated |
+
+| REQ-020 / #418 | APP-031 / DATA-008 / ADR-0019 | private journal, journal-prepare/status/preview/confirm/receipt CLI | life-capital-private-journal.test.mjs, life-capital-import-cli.test.mjs | Local synthetic only; live transport and actual authority separately gated |
+
+| REQ-020 / #420 | APP-031 / DATA-008 / ADR-0019 | historical journal-correct, journal-plan, journal-mode carry | life-capital-private-journal.test.mjs | Local candidate; real source watching/transport/actual map gated |
+
+| REQ-020 / #422 | APP-031 / DATA-008 / ADR-0019 | ChatGPT master-update handoff policy, unified local tool operation | life-capital-tool-operation.test.mjs, life-capital-import-cli.test.mjs | Synthetic candidate; live transport gated, monitoring excluded |
+| REQ-020 / #424 | APP-031 / DATA-008 / ADR-0019 | caller-triggered master-updated tool action, existing journal | life-capital-tool-operation.test.mjs, life-capital-import-cli.test.mjs | Synthetic local candidate; live caller/transport and real identity activation gated |
+
+| REQ-020 / #426 | APP-031 / DATA-008 / ADR-0019 | selected-source transfer-batch preview/confirm/receipt, existing journal and ledger | life-capital-tool-operation.test.mjs, life-capital-import-cli.test.mjs | Synthetic local candidate; real authority and transport gated |
+| REQ-020 / #428 | APP-031 / DATA-008 / ADR-0017 | accepted receipt locator and independent owner-scoped digest lookup | life-capital-monthly-import.test.ts | Code candidate; transport and actual registration gated |
+| REQ-020 / #432 | APP-031 / DATA-008 / ADR-0020 | Proposed Sites MCP transport and first household release contract | Existing #429 core tests reused; private draft/actual transport/authority/live receipt pending | Design only; no runtime registration or activation |
+
+## #436 — REQ-004 / DATA-003 / UI-001
+#399の初回限定、既存outings.enjoyment→mvp-features GET/PATCH/DELETE/CSV→MvpFeatures 任意追記。tests/mvp-features.test.ts（local D1）とscripts/eclear-390-chromium-e2e.mjs（合成UI）。CI/実機/merge/配信未確定。#399全体の充足を意味しない。
+
+| REQ-004 / #438 | DATA-003 / optional day details | 0012, shared validator, worker local API | drink-day-optional-details.test.ts, validate-schema.py | Local candidate only; UI/analysis/retention/release separate |
+
+| #444 / #399 | REQ-004 / DATA-003 | local cross analysis GET, canonical C2 and observed-only aggregates | tests/drink-outing-cross-analysis.test.ts | local backend; UI and actual release separate |

@@ -93,6 +93,8 @@ Change Contractが合意済みなら、AIは次のHuman GateまたはStop Condit
 
 GR-004「Continue is scoped」は維持する。承認境界を減らすのではなく、**承認境界と単なる工程境界を分ける**。
 
+許可範囲内で未完了の実機能へ進む。既存のIssue / PRに次アクションを残し、非該当の独立レビュー・検証専用PR・重複した状態記録を新たなGateにしない。Repository固有の必須規約・承認・停止条件は優先する。
+
 ### 1 Issue = 1 coherent goal
 
 「1 Issue = 1変更」は、ファイル単位・微修正単位ではなく、1つのまとまった目的を基本とする。
@@ -186,8 +188,6 @@ Project固有のApplication CIでは、changed filesを `docs / design / runtime
 
 Templateは `docs/workflow-templates/risk-aware-ci.yml` を配布し、Project固有command確定後に `.github/workflows/project-ci.yml` として有効化する。
 
-CIは品質ゲートであると同時に、月次利用枠を消費する有限の実行資源として扱う。
-
 ### 実行前
 
 - 同じ変更で `push` と `pull_request` が不要に二重起動しないか確認する
@@ -196,6 +196,13 @@ CIは品質ゲートであると同時に、月次利用枠を消費する有限
 - scheduled workflowは必要な頻度か定期的に見直す
 - 使われていない旧Workflowや重複Workflowを残さない
 - Jobには用途に応じた `timeout-minutes` を設定し、無制限に近い長時間実行を避ける
+
+### 成功証跡の再利用
+
+- 同一Repository・固定head SHA・検証対象・環境/設定・依存条件が一致し、有効な成功証跡（run/check ID）がある場合は再実行せず参照する。
+- 未回収・実失敗・失効・変更影響のある検証だけを追加実行する。条件が不明、または変更されていれば必要な検証を実行する。
+- 最新head・承認状態・必須checkの適用可否は確認する。別SHAの成功を現headの成功に置き換えず、必要なmain CI、branch protection、Scope Guard、Human Gateを省略しない。
+- 再開時は既存のIssue / PR / runを参照し、確認済みの結果・未確認事項・次アクションを区別する。追加の監視や計測基盤は不要。
 
 ### 失敗時
 
@@ -316,7 +323,7 @@ Git競合と決めつけない。CI、mergeable、Draft状態、解除API、base
 
 ## Merge後
 
-main CI、Production Deploy、本番表示、主要回帰を確認する。
+既存の必須main CIを確認する。Production Deploy、本番表示、主要回帰はRelease条件とImpactに応じて確認する。docs-onlyでRuntime影響がない場合はProduction操作・確認を形式的に要求しない。
 
 設計・仕様・運用が変わった場合は、mainの確定実装に合わせてNotionの最終設計書を同期する。設計変更を伴わない修正はNotionを無理に更新せず、Issue / PRへ「Notion更新不要」と記録する。
 

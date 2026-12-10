@@ -122,3 +122,68 @@ REQ-016/018: Android HTTPS Owner/passkey may use independently configured STEP/C
 
 ### REQ-018/019 daily-first D (approved candidate)
 Mandatory daily entry, correction, calendar, 30-day history, receipts and complete stored audit retrieval; long analysis separately available. No silent fallback, no change to full MVP completion. See daily release design.
+
+## REQ-020 — LC4 external-master local adoption candidate (#373 / #397)
+Closed JST month, explicit source coverage and source-as-of, stable opaque event identity, reconciled master projection, immutable owner-scoped receipts and cancellation/correction history. Local candidate only; household and attendance first. Unknown is not zero, no automatic omission/cancellation, no duplicated outflow or work time, no real import or remote authorization. NFR-001/002/003/005/006 remain; actual performance and official UI are separate acceptance gates.
+
+### REQ-020 / #400 — remaining master counts and verified analysis
+Nine source contracts: remaining count sources require exact header arrays, explicit trusted per-row decisions, source precedence, stable opaque event identity and reconciled complete count; actual coverage and value formats remain unverified. A selected closed period must have a bounded verified read; legacy numeric-only evidence, absent, partial, zero, budget/error and stale states are distinct. The insights slot is disabled by default; no live read/API or synthetic production values. Local measured latency/row/byte evidence does not attest Worker CPU or Free feasibility.
+
+### REQ-020 / #402 — dense generation and amount correction
+For closed-period analysis exceeding a single bounded read, verify all selected immutable receipts under one manifest generation, include absent/legacy slots, reject stale or incomplete generation; no partial result. Explicit household same-month confirmed amount correction requires prior receipt/revision, V/M reconciliation, reason, authority and immutable old/new evidence. No implicit amount mutation or live source write. Measure synthetic storage growth and actual local Worker CPU without equating either with production limits.
+
+### REQ-020 / #404 — acceptance-time compact analysis
+Store verified monthly compact values atomically with the canonical receipt at acceptance. Distinguish acceptance-time verification from full re-audit, missing compact from legacy numeric-only, and absent from zero. One bounded current snapshot; no implicit backfill or older-revision fallback. Keep runtime capability disabled until actual read/write budget and transport approval.
+
+### REQ-020 / #406 — monthly import and registration
+Trusted local caller selects one source and closed JST month, uses existing exact-header reconciliation, previews changes without writes, explicitly confirms owner/command/source/month/revision, then receives exact receipt status. Missing confirmed rows require reconciliation rather than implicit cancellation. No live transport or real master ingestion. Optimize duplicate canonical validation on known successful accepted writes without weakening independent audit or uncertain-result recovery.
+
+### REQ-020 / #408 — reconstructible monthly import
+Export one source/closed JST month as bounded canonical JSON containing normalized evidence, schema/header version, reconciliation summary and mutation. No original workbook rows or private identifiers in the bundle. Explicit confirmation binds owner, bundle digest, exact command and prior receipt basis. Reconstruct preview and exact retry independently after process exit. Local synthetic CLI only; no production route or external authorization implied.
+
+### REQ-020 / #410 — master value normalization
+Accept bounded, explicitly rendered one-month source values, preserve exact header and opaque identity mapping, normalize dates/months/durations/integer values without guessing epochs or units. Explicit status review and coverage evidence, no silent promotion, omission or truncation. Reuse reconciliation and versioned bundle; no real data ingestion or live authorization.
+
+### REQ-020 / #412 — scoped source handoff
+Select a closed month from explicit paged source data. Complete requires contiguous authoritative extent, stable snapshot and independent metric reconciliation. Missing evidence stays partial/unknown or blocked, not zero. Reuse private stable opaque identity mappings, no row-position IDs or unkeyed raw-ID hash. Produce a reviewed local handoff package and extract only existing canonical bundle for registration; no live transport or real write.
+
+
+### REQ-020 / #414 — closed-month multi-source preparation
+A single local source-side request must enumerate all nine sources, with unavailable/blocked sources explicit. Reuse prior private source packages across monthly requests rather than reinitializing identities or supplying a second map. Keep prior packages for later retries; export only a successfully prepared bundle for the current source/month, never a retained older bundle. No implicit confirmation, real data change or live transport.
+
+
+### REQ-020 / #416 — native range capture
+Convert explicitly completed native spreadsheet range responses into reviewed handoff table pages without fabricating row offsets. Require contiguous physical ranges, full grid width for blank-row evidence, consistent source snapshot and explicit terminal grid coverage. Nonempty rows with invalid/missing dates block; partial coverage remains partial. Physical row coordinates locate reviews only, never define event identity.
+
+
+### REQ-020 / #418 — durable local request and identity continuity
+Persist reviewed monthly sessions in an isolated synthetic local journal, preserving private stable identity mappings across process restarts. Exact request replay must return the original generation; stale or conflicting requests fail. Read-only request status and receipt recovery must not register data. Preview and explicit confirm reuse existing canonical bundle/ledger CAS. Existing master updates and real activation remain separate.
+
+
+### REQ-020 / #420 — historical correction and delta planning
+Explicit historical correction of an already prepared closed source/month must retain the latest global stable map, immutable request history and unrelated later packages. Require target revision and explicit confirmation through the existing ledger. Generate private delta candidates from supplied reviewed source revisions/as-of; stale or ambiguous evidence is not an automatic change or zero. Do not treat prepared history as registration evidence or enable actual source watching/transport.
+
+
+### REQ-020 / #422 — ChatGPT master-update handoff and unified tool operation
+User requests ChatGPT to update the existing authoritative master as needed. Only after confirmed master update success, initiate Life-log transfer for affected source/month from the actual operation; do not detect updates through polling or metadata comparison. One local tool operation interface reuses private journal and ledger plan/prepare/correct/status/preview/confirm/receipt; explicit confirmation remains. Failed or ambiguous update blocks transfer, and failed Life-log transfer does not repeat the master update. Live transport separately gated.
+
+### REQ-020 / #424 — caller-triggered local transfer
+A successful caller-attested master update with opaque operation UUID and explicit old/new affected months initiates existing journal preparation only for a reviewed closed month and exactly its affected sources. Failed/unknown update, unknown scope or open month never prepares. Same operation UUID/month yields the same request ID; existing generation and byte-exact replay guards apply. Report master and transfer separately; confirmation and verified receipt remain separate. Synthetic only; no live authority claim.
+
+### REQ-020 / #426 — selected-source registration and results
+A caller may preview, explicitly confirm or read receipts for 1–9 unique prepared sources of an existing request in one bounded phase. Preview is never registration; confirmation requires individual saved bases and explicit true flags. Each result uses existing canonical ledger evidence; selected-source partial outcomes and unselected sources are explicit. Retry only Life-log, not the master; no cross-source atomicity or live transport claim.
+
+### REQ-020 / #428 — 確定Receiptの独立照会
+登録前の検証済みpreviewはsource/month/batch IDと予定の確定Receipt digestを含む短いversioned locatorを返す。応答喪失時は元Bundle・マスターの再取得や登録再実行なしで、信頼済みowner contextから既存D1の確定Receiptと最新revisionを読み取り照合する。一致したcurrent/supersededのみverified、未存在・不一致・取得不能は成功としない。locatorは認可証明・署名ではない。実接続・有効化は別gate。
+
+### REQ-020 / #432 — 初回実ChatGPT連携候補（設計のみ）
+独立した本人限定Sites-hosted MCPから明示依頼で既存正本更新成功後の対象閉月を連携し、既存登録・独立Receiptを再利用する。初回は家計2026-07のみの候補（実登録・範囲確定は別承認）。原本・D1正本、安定ID永続化、既存Owner認可、確認digest、CAS、欠測/不明の意味を維持。Sites公開/実接続/認証/Secrets/Remote D1/課金/実データ/配信は未承認。方式と残gateはADR-0020を参照。
+
+## #436 — REQ-004 会食の任意満足度（#399 初回）
+既存参加記録を先に通常保存し、後日でも既存イベント単位で満足度1–5を任意記録・訂正・解除できる。未入力はnull。飲酒有無/杯数・参加数とは独立。入力追加なしでも既存操作完了。残りの任意項目・分析は#399で別設計。
+
+## #438 / #399 — REQ-004 日別の任意情報
+既存飲酒・会食入力は不変。JST日別の目的、予定量、気分、自己評価、翌日影響、メモは独立した任意観測。未記録nullと明示なし/0を区別。交流満足度は既存event。ローカル保存候補のみ、UI/分析/遠隔有効化は別。
+
+## #444 / #399 — 横断分析（local）
+日別任意情報・飲酒・交流・翌日観測の集計を明示的に要求できる。7/28/90完了JST日、観測数・欠測理由、単位別・日別/会食別分離。因果・診断・安全量判定なし。月次LC4は独立。

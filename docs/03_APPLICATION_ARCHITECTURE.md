@@ -383,3 +383,65 @@ Decode originals and project independent days in bounded groups of eight; preser
 
 ### APP-029 D
 Audit index/operation JSON, 30-day/20-operation page bounds, complete immutable fields and digest validation. Analytics deferred 503, UI explicit unavailable, no stale data. Legacy availability endpoint exposes only analytics policy under existing owner auth; new audit still passkey-only. See daily release design.
+
+## APP-031 — LC4 local adoption candidate (#397)
+REQ-020; exact header extractors accept bounded, already-read value arrays and trusted reconciliation decisions, never fetch or modify masters. 0010 creates owner-scoped immutable projection/receipt ledger (DATA-008), index and downgrade guard. Enriched command contract v2 uses canonical source projection, explicit mutation operation, immutable receipt and exact current provenance verification; no HTTP route or authorization change. See design/life-capital-master-column-mapping.md, design/life-capital-provenance-ledger.md and ADR-0013. Production integration disabled/not registered; real migration and remote delivery separately approved.
+
+### APP-031 / #400 verified period slice
+Count extractor is pure, accepts exact known tab header/row arrays and trusted decisions, no connector access. Verified read uses one indexed latest-row statement, capped at 108 selected slots and 1 MiB total provenance bytes; explicit over-budget failure, no partial truncation. Canonical envelope decoder reuses ledger validation. Return compact typed slots and per-source definitions/freshness/allocation, not raw identifiers. No cross-query snapshot composition; narrow selection if over budget, full dense generation protocol deferred. App insights contains disabled panel; local fixture exercises ready and error states, no runtime route or authority change.
+
+### APP-031 / #402
+Trusted internal read session pins owner/period/manifest SHA-256 and immutable receipt metadata, orders pages <=4 rows and 128KiB, checks exact row digest/identity, then compares a new manifest including absent slots before returning compact verified period. Session is not serialized or exposed as HTTP. Enriched v2 accepts explicit amount correction with atomic prior receipt digest CAS and canonical change evidence; old receipts remain readable, older code cannot read new amount-change receipts. Local-only fixture and scoped CI profiler; no live configuration, routes, authority or schema changes.
+
+### APP-031 / #404
+0011 adds nullable accepted_receipt_digest and compact_json to DATA-008, with paired insert/binding and immutable accepted-row guard. Compact-enabled trusted command uses the same CAS INSERT as canonical receipt; readback verifies exact pair. No separate cache transaction. Read selected current slots in one SQL statement, compact metadata only, canonical owner/receipt/numeric binding and hash. No full raw transfer, no implicit promotion. Existing full-audit readers remain. Official panel labels acceptance-time evidence; disabled default.
+
+### APP-031 / #406
+Monthly import session is private process-local canonical command closure, not a serialized capability or cross-request authorization. Aggregate preview, exact confirmation, CAS and receipt/readback. Accepted registration uses one owner-scoped target/latest snapshot before insert and one after. Known successful insert compares exact persisted canonical bytes, compact bytes and numeric binding; independent verification for replay/superseded/uncertain paths. Full audit retained, no schema or route change.
+
+### APP-031 / #408
+Source-side extractor creates canonical version-1 bundle from validated source arrays. Worker-side decode revalidates projection and aggregate summary, digest and size. Confirmation binds stable prior receipt digest and preview diff (exclude mutable current/superseded indicator); registration rechecks basis/CAS, receipt lookup remains read-only. Local CLI uses unique isolated synthetic D1 state and existing migrations, no existing app DB or remote config. Hash is integrity, not signature or authorization.
+
+### APP-031 / #410
+Source-side value envelope v1 identifies display_text/sheets_serial/excel_1900 mode, exact scoped MonthlyImportInput, explicit scope basis and row review. Normalize only required cells, preserve IDs and existing decisions, pad omitted trailing blank cells, fail ambiguous dates/IDs/status. Use same nine extractors and canonical bundle/CLI. No schema, configuration or route changes.
+
+### APP-031 / #412
+Source handoff v1 privately carries exact page payloads, snapshot and extent claims, per-row status/identity reviews, independent metric targets and persistent owner/source map. Explicit scoped extraction and references, immutable random opaque keys. Existing value normalization and nine extractors produce the same canonical bundle; compare projection metrics to independent targets, only allow complete with authoritative scope evidence. Local synthetic CLI saves one private map+bundle+review package before export; export only canonical bundle, then existing preview/confirm/receipt. No network route/schema/credential changes. Claims are trusted caller evidence, not source attestation or auth.
+
+
+### APP-031 / #414
+The offline monthly session composes existing source handoff and strict bundle export, one request per closed month, nine explicit source slots. Private carry-forward holds latest successful prepared package per source (not an acceptance receipt); source unavailable or failed keeps its previous package without making it exportable. Owner/source/month match, explicit prior map and first-revision constraints, bounded input/output. `prepare-month` and `export-month` extend the synthetic-only CLI; existing independent preview/confirm/receipt remains per source. No master update, credential, endpoint, migration or live transport. Source evidence and private package authenticity remain trusted caller responsibilities.
+
+
+### APP-031 / #416
+Private native capture adapter validates existing exact mapped headers, grid bounds, requested/returned full-width range, response-completion assertion, stable modification snapshot, contiguous physical pages and explicit reviews keyed by physical row. Fully blank physical rows are omitted and counted; nonempty undated rows block. Repack logical offsets for existing #413 table contract, complete only when full grid capture claimed; bounded prefix has no authoritative extent. `capture-table` synthetic CLI writes private table+aggregate report; reuse #415 monthly session and per-source ledger gates. No connector credential, live network, actual writes, or source authority claim.
+
+
+### APP-031 / #418
+Local CLI private journal uses append-only generation files inside verified synthetic state, bounded history and bytes, hash-chain verification, exclusive atomic file publication after fsync and expected-generation CAS. No mutable pointer; recover latest contiguous verified generation and ignore unpublished temp files. Reuse previous private monthly session via #415; exact request byte hash and opaque caller request ID give replay identity. Existing bundle decoder, preview/confirm/receipt handle ledger data and difference checks; read current generation before preview/confirm, historical receipt remains read-only. No cross-filesystem/ledger atomic transaction or authentication claim; actual map/data activation excluded.
+
+
+### APP-031 / #420
+Synthetic journal owns the historical high-water month and generation CAS. Explicit correction targets an earlier previously prepared source/month, requires a higher source revision and nonzero expected ledger revision, and carries forward the latest global map; journal-mode session validates carried packages against closed as-of rather than target month. Only target prepared bundle exports. Ordinary standalone session remains strict. Local read-only delta planner compares supplied reviewed source context with latest prepared target history, builds private candidate-only request and returns aggregate statuses; no automatic confirmation, no live watcher. Ledger remains authoritative for accepted revision/receipt, not the journal.
+
+
+### APP-031 / #422
+ChatGPT master-update success is the operational trigger, not an independent watcher or modifiedTime detector. Carry actual changed source/month (old and new month for moved dates, evidence for deletion/correction) into existing reviewed monthly requests, one per affected closed month. Unknown scope or open month stays pending. Unified synthetic JSON tool dispatches existing journal and canonical bundle APIs; candidate plan output is exclusive private leaf under verified isolated synthetic state. Explicit confirm uses same basis/digest and ledger CAS. Master remains authoritative; report master and Life-log results separately, retry only failed transfer with stable request/identity. No autonomous monitoring, endpoint, auth or deployment.
+
+#424 extends the existing tool with `master-updated`: caller-attested update result, explicit source/month changes, exact affected source slots and reviewed monthly request, expected generation and historical correction flag. Directly call existing plan and journal preparation; replay through existing request digest and CAS, then existing preview/explicit confirmation/receipt. No master write, monitoring, new store, route or remote activation.
+
+#426 extends the synthetic tool with `transfer-batch`: validate the entire selected-source list and prepared journal slots before executing, use current generation for preview/confirm and allow historical read-only receipt. Invoke existing bundle preview/confirm/receipt sequentially per source using one isolated DB connection; return per-source result, selected-scope aggregate and unselected prepared sources. No new store, automatic confirmation, retry, live transport or cross-source transaction.
+
+REQ-020/#428: accepted preview derives the exact expected immutable receipt digest using the same canonical transition as registration. A versioned receipt locator carries only source/month/batch ID/digest. The independent lookup reads target and current accepted rows in one owner-scoped snapshot, verifies full provenance and compact binding, and returns verified/current or superseded; missing/mismatch/unavailable never imply success. No original bundle or mutation replay required, no new ledger, route, auth or provider. Existing confirmation basis remains unchanged; locator is not authorization.
+
+### #432 LC4 explicit Sites invocation candidate
+APP-031 / REQ-020: proposed prepare/preview/confirm/receipt MCP boundary, scoped household closed month first release, existing source handoff and previewImportBundle/executeImportBundle/lookupAcceptedReceipt unchanged. Separate trusted service identity, exact owner-approved digest-bound operation, trusted server clock, durable source-side identity and independent receipt. No registered route or actual authority; see ADR-0020 for interface, stop/recovery and activation gates.
+
+## #436 DATA-003 — outing enjoyment
+既存outings.enjoymentを再利用しschema変更なし。既存owner/source/UUID境界、GETにenjoyment追加、既存PATCHにrating-only操作（enjoyment/expectedEnjoyment/expectedDay/expectedCategory/key）。1–5整数またはnull、現値CASと日付/分類一致、同じ目標値の再送はno-op。通常訂正はratingを保持。取消はratingの競合も確認、旧clientの省略はnull時のみ許可。既存owner/private/no-store/write gate、エラーはコードのみ。既存mutable outingの履歴方針を維持（新規監査履歴なし、ABAの検出や永続operation receiptなし）。本人手動CSVは記録済みratingのみ別行、opaque key付き、同期/AIへの追加送信なし。残る#399のデータ設計・監査/保持/分析は別契約。
+
+## #438 — DATA-003 optional day details (local candidate)
+Owner/day current projection and minimal operation receipt, additive 0012. Strict patch/null clear, revision CAS and atomic D1 batch, operation UUID + internal salted request digest, replay returns original revision; independent receipt lookup. No raw answers in receipt, no automatic external transfer, no changes to existing drinks/outings. Existing authenticated owner plus trusted local flag and loopback same-origin intent; remote fail closed. See design/drink-day-optional-details.md.
+
+## #444 — cross analysis local aggregate
+既存C2整合snapshot、record-month cup evidence、analysis-metricsの正本選択を再利用。任意項目の必要列とmanual outing ratingだけを同じsnapshotで読み、集計のみ返す。Owner passkey/loopback/既存local flag/C2 gate/intent。新規永続化・remote・外部同期なし。

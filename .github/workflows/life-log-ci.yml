@@ -57,6 +57,31 @@ jobs:
           node scripts/ai-workerd-cpu-profile.mjs --self-test
           node scripts/ai-workerd-cpu-profile.mjs
 
+      - name: LC4 actual isolated Workerd CPU profiling (#402 only)
+        if: >-
+          github.event_name == 'pull_request' &&
+          contains(github.event.pull_request.body, 'Closes #402')
+        timeout-minutes: 5
+        run: |
+          node scripts/life-capital-dense-cpu-profile.mjs --self-test
+          node scripts/life-capital-dense-cpu-profile.mjs
+
+      - name: LC4 compact read/write profiling (#404 only)
+        if: >-
+          github.event_name == 'pull_request' &&
+          contains(github.event.pull_request.body, 'Closes #404')
+        timeout-minutes: 5
+        run: |
+          node scripts/life-capital-dense-cpu-profile.mjs --compact
+
+      - name: LC4 registration-only profiling (#406 only)
+        if: >-
+          github.event_name == 'pull_request' &&
+          contains(github.event.pull_request.body, 'Closes #406')
+        timeout-minutes: 5
+        run: |
+          node scripts/life-capital-dense-cpu-profile.mjs --registration
+
       - name: Validate SQLite constraints (synthetic in-memory)
         run: npm run test:schema
       - name: Apply migrations ONLY to Wrangler local D1
