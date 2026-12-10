@@ -70,6 +70,21 @@ describe("AI B1 read-only canonical D1 projection (synthetic local D1)",()=>{
    expect(a.rows.Read_Weight.every(w=>!w.record_key.includes("owner"))).toBe(true);
  });
 
+ it("B1-P1: reused epochs preserve JST day and exact fractional ISO timestamps",async()=>{
+   await weight(db,"offset-weight","2026-01-11T15:00:00.125Z",70,"manual:weight");
+   await weight(db,"jst-weight","2026-01-12T00:00:00.125+09:00",69,"eclear");
+   await drink(db,"offset-drink","2026-01-11T23:59:59.999+09:00","highball",1,1);
+   await drink(db,"utc-drink","2026-01-11T15:00:00.125Z","highball",1,1);
+   const a=await projectAiReadSnapshot(db,owner,options());
+   expect(a.rows.Read_Weight.map(w=>w.measured_at_jst)).toEqual([
+     "2026-01-12T00:00:00.125+09:00","2026-01-12T00:00:00.125+09:00"]);
+   expect(a.rows.Read_Weight.every(w=>w.local_day==="2026-01-12")).toBe(true);
+   expect(a.canonical_weight_keys["2026-01-12"]).toBe(a.rows.Read_Weight.find(w=>w.source_type==="eclear")?.record_key);
+   expect(a.rows.Read_Drinks.map(d=>d.observed_at_jst)).toEqual([
+     "2026-01-11T23:59:59.999+09:00","2026-01-12T00:00:00.125+09:00"]);
+   expect((await projectAiReadSnapshot(db,owner,options())).generation_digest).toBe(a.generation_digest);
+ });
+
  it("R02: Fit zero is observed zero; manual fallback, no CSV lifestyle promotion",async()=>{
    await step(db,"manual-12","2026-01-12",600,"manual:steps");
    await step(db,"fit-12","2026-01-12",0,"fit");

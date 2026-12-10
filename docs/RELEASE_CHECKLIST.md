@@ -413,3 +413,15 @@ Known Issue → 手順 → Template → CI の順に、再発する判断コス�
 User Testを実施した場合でも、`User Test Ready` やUser Test完了だけで正式Release完了とはしない。
 
 Production Releaseがない変更では、Production関連項目とRelease Convergenceを `Not Applicable` とし、IssueのValidationとDevelopment Convergenceで完了判定する。
+
+### D daily-first scope
+R1 is partial #31, not full MVP. Exact SHA, Development Convergence, local regression, separate authorized migration/activation and real CPU/cost/Android required. See daily release design. No gate waived.
+
+### O-L gate
+Offline validator is advisory evidence checking, not an execution permit. Missing/expired/replayed approval or backup/drain/receipt/target/version mismatch blocks. Preserve C2 reads after data exists; analytics off during R1. No O-R or Human Merge authorization.
+
+### O-R gate
+Local collector tests precede independent exact-HEAD review and Human Merge. Actual metadata dispatch, backup/drain, migration, deployment, read activation, keys/vars and limited write, real acceptance, recovery each require separate authorization. No automated remote writes or new deploy phase in O-R. Do not use existing password-only deployment to infer STEP/C2 enablement. Stop when authorized operator or safe preservation evidence is absent.
+
+## Current governance correction (2026-12-05)
+Independent review is prohibited and not applicable. No reviewer request, Copilot/Codex review or fabricated review evidence. Earlier references are historical and superseded. Development Convergence is based on scoped acceptance, exact candidate SHA and CI; Human Merge Gate is separate and remains mandatory. Operation evidence uses candidateHead (validated PR HEAD), approvedMain (resulting main SHA), convergenceVerified and humanMergeApproved, not independentReview. Daily metadata workflow uses candidate_head/CANDIDATE_HEAD. No remote or configuration authorization is implied.

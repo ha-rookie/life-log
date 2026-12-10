@@ -1,13 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import { WeightTrendPanel } from "./WeightTrend";
 import { ProgressCharts } from "./ProgressCharts";
+import {VerifiedLifeCapitalPanel} from "./LifeCapitalDashboard";
 
 import { previewCsv, MAX_BYTES, type CsvSource, type Preview } from "../shared/csv-import";
 import { normalizeOfficialCsv, decodeOfficialCsv, detectOfficialCsvSource, partitionOfficialEclearComposition, originalUtf8Proof } from "../shared/source-adapter";
 import { EclearEnrichment } from "./EclearEnrichment";
 import { ManualEntry } from "./ManualEntry";
+import { StepImageRegistration } from "./StepImageRegistration";
+import { enablePrivateShare, takePrivateShare, shareLocal } from "./private-share";
+import {RecordCalendar} from "./RecordCalendar";
+import {DrinkDayBatch} from "./DrinkDayBatch";
+import {DrinkDayAmend} from "./DrinkDayAmend";
+import {initialRecordDay,type FormGuard} from "./record-calendar";
 import { PasskeySetup } from "./PasskeySetup";
 import { MvpFeatures } from "./MvpFeatures";
+import {DrinkDayOptionalDetails} from "./DrinkDayOptionalDetails";
+import {DrinkOutingAnalysis} from "./DrinkOutingAnalysis";
+import { StepDrinkAudit } from "./StepDrinkAudit";
 
 type Page = "home" | "record" | "insights" | "data";
 type Overview = {
@@ -20,7 +30,7 @@ const PAGES:readonly {id:Page;name:string}[]=[
 ];
 function pageFromHash():Page {
   const v=window.location.hash.slice(1);
-  return PAGES.some(x=>x.id===v)?v as Page:"home";
+  return PAGES.some(x=>x.id===v)?v as Page:window.location.pathname==="/share/csv"&&shareLocal()?"data":"home";
 }
 type LoadState =
   | { kind: "loading" }
@@ -44,12 +54,20 @@ const showValue=(n:number|null)=>n===null?"欠測（NULL）":String(n);
 export function App() {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [page,setPage]=useState<Page>(pageFromHash);
+  const [recordDay,setRecordDay]=useState(initialRecordDay);
+  const manualGuard=useRef<FormGuard>({dirty:false,blocked:false}),mvpGuard=useRef<FormGuard>({dirty:false,blocked:false});
+  const batchGuard=useRef<FormGuard>({dirty:false,blocked:false}),amendGuard=useRef<FormGuard>({dirty:false,blocked:false});
+  const optionalGuard=useRef<FormGuard>({dirty:false,blocked:false});
+  function selectRecordDay(day:string){if(day===recordDay)return true;const guards=[manualGuard.current,mvpGuard.current,batchGuard.current,amendGuard.current,optionalGuard.current];if(guards.some(g=>g.blocked)){window.alert("保存中または結果未確認です。現在の記録を確認してください。");return false;}if(guards.some(g=>g.dirty)&&!window.confirm("未保存の入力を破棄して日付を変更しますか？ 保存する場合はキャンセルしてください。"))return false;setRecordDay(day);return true;}
   useEffect(()=>{
-    const changed=()=>setPage(pageFromHash());
+    const changed=()=>{const next=pageFromHash();if(next!=="record"&&(optionalGuard.current.blocked||(optionalGuard.current.dirty&&!window.confirm("未保存の任意情報を破棄しますか？")))){window.history.replaceState(null,"","#record");setPage("record");return;}setPage(next);};
     window.addEventListener("hashchange",changed);
     return ()=>window.removeEventListener("hashchange",changed);
   },[]);
   function navigate(to:Page){
+    if(to!=="record"&&optionalGuard.current.blocked){window.alert("任意情報の登録結果を確認してください。");return;}
+    if(to!=="record"&&optionalGuard.current.dirty&&!window.confirm("未保存の任意情報を破棄しますか？"))return;
+    if(to!=="record")optionalGuard.current={dirty:false,blocked:false};
     setPage(to);if(window.location.hash!=="#"+to)window.location.hash=to;
     window.scrollTo({top:0,behavior:"instant"});
   }
@@ -70,6 +88,28 @@ export function App() {
   const [importStatus, setImportStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshEpoch, setRefreshEpoch] = useState(0);
+  const emptyCaps={stepRead:false,stepWrite:false,drinkRead:false,drinkWrite:false,analyticsAvailable:null as boolean|null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30};
+  const [caps,setCaps]=useState(emptyCaps);
+  useEffect(()=>{
+    let active=true,epoch=0;const controller=new AbortController();
+    const load=async()=>{const n=++epoch;setCaps(prev=>({...prev,analyticsAvailable:null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30}));try{
+      const res=await fetch("/api/step-drink-capabilities",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+      if(res.status===403){
+        const legacy=await fetch("/api/step-drink-analytics-availability",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+        if(!legacy.ok)throw Error("CAPABILITIES");const v=await legacy.json();
+        if(v.version!==1||v.analyticsAvailable!==true||v.exportMaxDays!==366)throw Error("CAPABILITIES");
+        if(active&&n===epoch)setCaps({...emptyCaps,analyticsAvailable:true,exportMaxDays:366});return;
+      }
+      if(!res.ok)throw Error("CAPABILITIES");
+      const v=await res.json();
+      if(v.version!==1||!["stepRead","stepWrite","drinkRead","drinkWrite"].every(k=>typeof v[k]==="boolean")||(v.stepWrite&&!v.stepRead)||(v.drinkWrite&&!v.drinkRead))throw Error("CAPABILITIES");
+      const validPolicy=typeof v.analyticsAvailable==="boolean"&&v.exportMaxDays===(v.analyticsAvailable?366:30)&&typeof v.auditStepRead==="boolean"&&typeof v.auditDrinkRead==="boolean"&&(!v.auditStepRead||v.stepRead)&&(!v.auditDrinkRead||v.drinkRead);
+      if(active&&n===epoch)setCaps({stepRead:v.stepRead,stepWrite:v.stepWrite,drinkRead:v.drinkRead,drinkWrite:v.drinkWrite,analyticsAvailable:validPolicy?v.analyticsAvailable:null,exportMaxDays:validPolicy?v.exportMaxDays:30,auditStepRead:validPolicy&&v.auditStepRead,auditDrinkRead:validPolicy&&v.auditDrinkRead});
+    }catch{if(active&&n===epoch)setCaps(prev=>({...prev,stepWrite:false,drinkWrite:false,analyticsAvailable:null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30}));}};
+    if(state.kind==="ok"){void load();window.addEventListener("focus",load);}
+    else setCaps(emptyCaps);
+    return()=>{active=false;controller.abort();window.removeEventListener("focus",load);};
+  },[state.kind,refreshEpoch]);
   const selectionEpoch = useRef(0);
   const fileInputRef = useRef<HTMLInputElement|null>(null);
   const completedParts = useRef(new Map<number,{inserted:number;updated:number;skipped:number;conflicted:number;
@@ -335,7 +375,7 @@ export function App() {
                 : state.kind==="loading"?"…":"—"}</p>
               <p className="metric-meta">{state.kind==="ok"&&state.summary.stepsDay
                 ? state.summary.stepsDay.replaceAll("-","/")+
-                  (state.summary.stepsSource?.startsWith("manual:")?" · 手入力":" · Google Fit")
+                  (state.summary.stepsSource==="screenshot:steps"?" · 画像転記":state.summary.stepsSource?.startsWith("manual:")?" · 手入力":" · Google Fit")
                 : "歩数記録なし"}</p>
             </section>
           </div>
@@ -347,12 +387,18 @@ export function App() {
           <MvpFeatures mode="quick" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
         </>}
         {page==="record"&&<>
-          <ManualEntry onSaved={()=>setRefreshEpoch(n=>n+1)}/>
-          <MvpFeatures mode="record" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
+          {state.kind==="ok"&&<RecordCalendar selected={recordDay} onSelect={selectRecordDay} refreshEpoch={refreshEpoch}/>}
+          {state.kind==="ok"&&caps.drinkRead&&<DrinkDayBatch writeEnabled={caps.drinkWrite} remoteReady={true} key={"batch:"+recordDay} day={recordDay} guard={batchGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
+          {state.kind==="ok"&&caps.drinkRead&&<DrinkDayAmend writeEnabled={caps.drinkWrite} remoteReady={true} key={"amend:"+recordDay} day={recordDay} refreshEpoch={refreshEpoch} guard={amendGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
+          <ManualEntry key={"manual:"+recordDay} selectedDay={recordDay} guard={manualGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>
+          <MvpFeatures key={"mvp:"+recordDay} selectedDay={recordDay} guard={mvpGuard} refreshEpoch={refreshEpoch} mode="record" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
+          {state.kind==="ok"&&["localhost","127.0.0.1","[::1]"].includes(window.location.hostname)&&<DrinkDayOptionalDetails key={"optional:"+recordDay} day={recordDay} guard={optionalGuard}/>}
         </>}
         {page==="insights"&&<>
           <ProgressCharts view="analysis" refreshEpoch={refreshEpoch}/>
-          <MvpFeatures mode="analysis" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
+          {state.kind==="ok"&&<VerifiedLifeCapitalPanel state={{kind:"unavailable"}}/>}
+          {state.kind==="ok"&&caps.drinkRead&&caps.analyticsAvailable===true&&["localhost","127.0.0.1","[::1]"].includes(window.location.hostname)&&<DrinkOutingAnalysis/>}
+          <MvpFeatures mode="analysis" analyticsAvailable={caps.analyticsAvailable} onSaved={()=>setRefreshEpoch(n=>n+1)}/>
           <details className="advanced-group">
             <summary>体重グラフの詳細・目標設定</summary>
             <WeightTrendPanel key={refreshEpoch}/>
@@ -363,6 +409,10 @@ export function App() {
         <h2 id="csv-title">CSVを取り込む</h2>
         <p className="hint">Google Fitの歩数・ECLEARの体重を優先します。通常取込は同じ値をスキップし、異なる体重・体脂肪率を訂正します。体組成の不足項目補完とは別の操作です。</p>
         <p className="hint">ファイルを選ぶとECLEAR・Google Fit・生活記録を自動判別します。</p>
+        {state.kind==="ok"&&shareLocal()&&<div>
+          <button type="button" disabled={busy||compositionBusy} onClick={()=>void enablePrivateShare().then(()=>setImportStatus("ローカル共有を準備しました。端末のインストール可否は別途確認が必要です。")).catch(()=>setImportStatus("共有機能を有効にできません。従来のファイル選択を使用してください。"))}>共有機能を準備</button>
+          <button type="button" disabled={busy||compositionBusy} onClick={()=>void takePrivateShare().then(file=>{if(file)void selectCsv(file);else setImportStatus("受信済みCSVがありません。再共有またはファイル選択を使用してください。");}).catch(()=>setImportStatus("共有を確認できません。再共有またはファイル選択を使用してください。"))}>共有CSVを確認する</button>
+        </div>}
         <p>
           <input ref={fileInputRef} type="file" accept=".csv,text/csv" hidden
             disabled={busy||compositionBusy} aria-label="CSVファイルを選ぶ" onChange={e=>{
@@ -432,9 +482,11 @@ export function App() {
         {importStatus && <p role="status">{importStatus}</p>}
       </section>
 
+          {state.kind==="ok"&&<StepImageRegistration registrationEnabled={caps.stepWrite} receiptEnabled={caps.stepRead} remoteReady={true} onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
           <details className="advanced-group">
             <summary>CSVを書き出す</summary>
-            <MvpFeatures mode="data" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
+            <MvpFeatures mode="data" analyticsAvailable={caps.analyticsAvailable} exportMaxDays={caps.exportMaxDays} onSaved={()=>setRefreshEpoch(n=>n+1)}/>
+            {state.kind==="ok"&&(caps.auditStepRead||caps.auditDrinkRead)&&<StepDrinkAudit step={caps.auditStepRead} drink={caps.auditDrinkRead}/> }
           </details>
           <details className="advanced-group">
             <summary>取込履歴・監査の詳細</summary>

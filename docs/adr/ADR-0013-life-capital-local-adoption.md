@@ -1,0 +1,5 @@
+# ADR-0013: LC4 local adoption and immutable evidence
+
+Status: Proposed (#397, local candidate only)
+
+Use additive 0010 schema and one atomic receipt/projection insert instead of parallel mutable aggregate tables. Keep existing numeric receipts readable without fabricated provenance; reject implicit legacy adoption. Persist explicit same-month cancellation tombstones, retain prior receipt and before/after; never infer from omitted rows. Separate enriched v2 commands from numeric v1 and require verified latest provenance. Extract only reconciled, opaque-keyed evidence from master value arrays; raw IDs and data never logged or stored in repository. Alternatives rejected: overwrite history, treat Sheets acknowledgement as D1 receipt, sum household totals twice, infer zero from absence. Existing auth, transport, health routes, cloud configuration unchanged. Revert candidate code or disable capability; no destructive down migration. Isolated local restore only; live adoption, retention/erasure and performance/UI release gates separate.

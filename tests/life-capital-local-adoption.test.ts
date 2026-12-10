@@ -1,0 +1,110 @@
+import {beforeAll,afterAll,beforeEach,describe,it,expect} from "vitest";
+import {getPlatformProxy} from "wrangler";
+import initial from "../migrations/0001_initial.sql?raw";
+import adoption from "../migrations/0010_life_capital_ledger.sql?raw";
+import {HOUSEHOLD_HEADERS,HOUSEHOLD_MONTH_HEADERS,ATTENDANCE_HEADERS,extractHousehold,extractAttendance} from "../src/shared/life-capital-master-extractor";
+import {projectMasterObservation,stageRowCancellation,stageRowClassificationCorrection,type SourceProjection,type CancellationRequest,type MasterObservation} from "../src/shared/life-capital-source-adapters";
+import {applyLifeCapital,readLifeCapitalReceipt,type LedgerDb} from "../src/worker/life-capital-ledger";
+import {readCurrentProvenance,readProvenanceReceipt} from "../src/worker/life-capital-provenance-ledger";
+import {processEnrichedCommand,reconcileEnrichedCommand} from "../src/worker/life-capital-enriched-commands";
+const owner="owner",other="other",asOf="2026-12",now="2026-12-02T00:00:00.000Z",month="2026-11";
+const ctx={month,sourceRevision:1,expectedRevision:0,sourceAsOf:now,coverage:"complete" as const,definitionVersion:"v1"};
+const row=(length:number,values:Record<number,unknown>)=>Array.from({length},(_,i)=>values[i]??null);
+const detail={header:HOUSEHOLD_HEADERS,rows:[row(23,{0:1,1:"2026-11-05",8:0,9:"synthetic-id",11:month,21:1200}),row(23,{0:0,1:"2026-11-06",8:1,9:"transfer-id",11:month,21:0})]};
+const summary=(n:number)=>({header:HOUSEHOLD_MONTH_HEADERS,rows:[row(14,{0:month,12:n})]});
+const decisions=[{id:"synthetic-id",key:"expense_1",kind:"reconciled_outflow" as const,classification:{revision:1,primary:"home" as const,tags:["foundation"],ruleVersion:"v1",evidence:"source_rule" as const,reasonCode:"category"}},{id:"transfer-id",key:"transfer_1",kind:"transfer" as const}];
+const extract=()=>extractHousehold(detail,summary(1200),decisions,ctx,asOf,now);
+const cmd=(p:SourceProjection,mutation:unknown=null)=>({contract_version:2,command_id:p.batch.batchId,operation:"project_enriched_month",payload:p,mutation});
+const project=(p:SourceProjection,rows:MasterObservation["rows"],revision:number)=>projectMasterObservation({source:p.batch.source,month:p.batch.month,sourceRevision:revision,expectedRevision:revision-1,sourceAsOf:p.sourceAsOf,metrics:p.definitions,rows},asOf,now);
+describe("LC4 actual-header local adoption",()=>{
+ it("reconciles V with M, never copies raw IDs or sums reference columns",async()=>{
+  const r=await extract();expect(r.reconciliation).toEqual({observed:1200,expected:1200,difference:0,pending:0});
+  expect(r.projection.batch.metrics[0]).toMatchObject({coverage:"complete",value:1200});
+  expect(JSON.stringify(r.projection)).not.toContain("synthetic-id");
+  await expect(extractHousehold(detail,summary(1201),decisions,ctx,asOf,now)).rejects.toThrow("MONTH_NOT_RECONCILED");
+  await expect(extractHousehold({...detail,header:detail.header.slice(1)},summary(1200),decisions,ctx,asOf,now)).rejects.toThrow("INVALID_MASTER_HEADER_OR_SHAPE");
+  const negative={...detail,rows:[row(23,{0:1,1:"2026-11-05",8:0,9:"synthetic-id",11:month,21:-1})]};
+  await expect(extractHousehold(negative,summary(1200),decisions,ctx,asOf,now)).rejects.toThrow("UNRESOLVED_SIGNED_OUTFLOW");
+  const conflict={...detail,rows:[...detail.rows,row(23,{0:1,1:"2026-11-05",8:0,9:"synthetic-id",11:month,21:1300})]};
+  await expect(extractHousehold(conflict,summary(1200),decisions,ctx,asOf,now)).rejects.toThrow("MASTER_ROW_CONFLICT");
+  const partial=await extractHousehold(detail,summary(1300),decisions,{...ctx,coverage:"partial"},asOf,now);
+  expect(partial.projection.batch.metrics[0]).toMatchObject({coverage:"partial",value:1200});
+ });
+ it("attendance H:mm authority, corroborating decimal, explicit leave and absence",async()=>{
+  const table={header:ATTENDANCE_HEADERS,rows:[row(23,{2:month,3:2026,4:11,20:"10:30",21:"160:30",22:160.5})]};
+  const p=await extractAttendance(table,ctx,asOf,now,"ordinary",false);
+  expect(p.batch.metrics.map(m=>m.value)).toEqual([9630,630]);
+  expect(p.definitions.find(d=>d.metric==="overtime_minutes")?.regime).toBe("ordinary");
+  await expect(extractAttendance({...table,rows:[row(23,{2:month,3:2026,4:11,20:"10:30",21:"160:30",22:160})]},ctx,asOf,now,"ordinary",false)).rejects.toThrow("WORK_TIME_MISMATCH");
+  const absent={header:ATTENDANCE_HEADERS,rows:[]};
+  expect((await extractAttendance(absent,ctx,asOf,now,"ordinary",false)).batch.metrics.map(m=>m.value)).toEqual([null,null]);
+  expect((await extractAttendance(absent,ctx,asOf,now,"ordinary",true)).batch.metrics.map(m=>m.value)).toEqual([0,0]);
+ });
+});
+describe("LC4 0010 real local D1 schema and enriched command",()=>{
+ let platform:Awaited<ReturnType<typeof getPlatformProxy<{DB:LedgerDb}>>>|undefined,db:LedgerDb;
+ beforeAll(async()=>{
+  platform=await getPlatformProxy<{DB:LedgerDb}>({configPath:"wrangler.jsonc",remoteBindings:false,persist:false});db=platform.env.DB;
+  const clean=(s:string)=>s.split("\n").filter(l=>!l.trimStart().startsWith("--")).join("\n");
+  for(const q of clean(initial).split(";").map(s=>s.trim()).filter(Boolean))await db.prepare(q).run();
+  const [head,trigger]=adoption.split("-- next-statement");
+  for(let i=0;i<2;i++){
+   for(const q of clean(head).split(";").map(s=>s.trim()).filter(Boolean))await db.prepare(q).run();
+   await db.prepare(clean(trigger).trim()).run();
+  }
+  await db.prepare("INSERT INTO owners(id,created_at) VALUES ('owner','2026-01-01'),('other','2026-01-01')").run();
+ },60000);
+ afterAll(async()=>{await platform?.dispose()},60000);
+ beforeEach(async()=>{await db.prepare("DELETE FROM life_capital_ledger").run()});
+ const process=(p:SourceProjection,mutation:unknown=null,who=owner)=>processEnrichedCommand(db,who,asOf,now,cmd(p,mutation));
+ const count=async()=> (await db.prepare("SELECT COUNT(*) AS n FROM life_capital_ledger").first<{n:number}>())!.n;
+ it("canonical receipt, exact replay, correction and cancellation with immutable history",async()=>{
+  const {projection:p}=await extract();
+  expect(await process(p)).toMatchObject({status:"applied",evidence:{revision:1,visibility:"current"}});
+  expect(await process(p)).toMatchObject({status:"duplicate"});
+  const original=p.rows.find(r=>r.key==="expense_1")!;
+  const correction={key:original.key,metric:original.metric,expectedRevision:1,primary:"hobby" as const,tags:["foundation"],ruleVersion:"v2",reasonCode:"owner_review"};
+  const changed=stageRowClassificationCorrection(original,correction);
+  const q=await project(p,p.rows.map(r=>r.key===original.key?changed.after:r),2);
+  expect(await process(q,correction)).toMatchObject({status:"applied",evidence:{revision:2}});
+  const cancel:CancellationRequest={operation:"cancel",source:"household",month,key:original.key,metric:original.metric,expectedProjectionRevision:2,expectedRevision:2,reasonCode:"reversal",authority:"owner_confirmed"};
+  const tomb=stageRowCancellation(changed.after,cancel);
+  const z=await project(q,q.rows.map(r=>r.key===original.key?tomb.after:r),3);
+  expect(await process(z)).toMatchObject({status:"conflict"});
+  expect(await process(z,{...cancel,expectedProjectionRevision:1})).toMatchObject({status:"rejected"});
+  expect(await process(z,cancel)).toMatchObject({status:"applied",evidence:{revision:3}});
+  expect(await process(z,cancel)).toMatchObject({status:"duplicate"});
+  expect(await process(z,{...cancel,reasonCode:"other"})).toMatchObject({status:"conflict"});
+  const receipt=await readCurrentProvenance(db,owner,asOf,now,"household",month);
+  expect(receipt?.numeric.metrics[0]).toMatchObject({coverage:"complete",value:0});
+  expect(receipt?.body.change).toEqual(tomb);
+  expect((await readProvenanceReceipt(db,owner,asOf,now,p.batch.batchId))?.numeric.metrics[0].value).toBe(1200);
+  expect(await reconcileEnrichedCommand(db,owner,asOf,now,cmd(p))).toMatchObject({status:"duplicate",evidence:{visibility:"superseded",currentRevision:3}});
+  const resurrection=await project(z,q.rows,4);expect(await process(resurrection)).toMatchObject({status:"conflict"});
+  const omitted=await project(z,z.rows.filter(r=>!r.cancellation),4);expect(await process(omitted)).toMatchObject({status:"conflict"});
+  expect(await readProvenanceReceipt(db,other,asOf,now,z.batch.batchId)).toBeNull();
+  expect(await count()).toBe(3);
+ });
+ it("legacy numeric remains readable, no implicit adoption or silent downgrade",async()=>{
+  const {projection:p}=await extract();
+  const legacy={...p.batch,batchId:"legacy001"};
+  await applyLifeCapital(db,owner,asOf,legacy);
+  expect(await readLifeCapitalReceipt(db,owner,asOf,legacy.batchId)).not.toBeNull();
+  expect(await process(await project(p,p.rows,2))).toMatchObject({status:"rejected",code:"LEGACY_PROVENANCE_UNAVAILABLE"});
+  expect(await process(p,null,other)).toMatchObject({status:"applied"});
+  const partial=await projectMasterObservation({source:"household",month,sourceRevision:2,expectedRevision:1,sourceAsOf:now,metrics:[{metric:"outflow_yen",coverage:"partial",definitionVersion:"v1"}],rows:p.rows},asOf,now);
+  expect(await process(partial,null,other)).toMatchObject({status:"conflict",code:"COVERAGE_DOWNGRADE"});
+  expect(await count()).toBe(2);
+ });
+ it("lost ACK recovered by exact immutable receipt without duplicate insert",async()=>{
+  const {projection:p}=await extract();
+  const faulty:LedgerDb={prepare(sql){const st=db.prepare(sql);if(!sql.startsWith("INSERT INTO life_capital_ledger"))return st;
+    const wrap=(bound:ReturnType<LedgerDb["prepare"]>):ReturnType<LedgerDb["prepare"]>=>({bind(...args:unknown[]){return wrap(bound.bind(...args))},first<T>(){return bound.first<T>()},all<T>(){return bound.all<T>()},async run(){await bound.run();throw Error("SYNTHETIC_ACK_LOST")}});
+    return wrap(st);
+  }};
+  expect(await processEnrichedCommand(faulty,owner,asOf,now,cmd(p))).toMatchObject({status:"duplicate",evidence:{revision:1}});
+  expect(await count()).toBe(1);
+  expect(await process(p,null,"missing-owner")).toMatchObject({status:"retryable_failure"});
+  expect(await count()).toBe(1);
+ });
+});

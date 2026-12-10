@@ -1,3 +1,4 @@
+import type {DateBatch} from "../shared/drink-day-evidence";
 import { HypothesisDashboard } from "./HypothesisDashboard";
 import { redirectOnExpiredOwnerSession } from "./auth-recovery";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -11,7 +12,7 @@ type Kind=DrinkKind;
 type Drink=DrinkRecord;
 type MealKind="home"|"restaurant"|"takeout"|null;
 type Meal={day:string;lunchKind:MealKind;dinnerKind:MealKind;lateMeal:0|1|null};
-type Outing={key:string;day:string;category:"work"|"bar"|"other"};
+type Outing={key:string;day:string;category:"work"|"bar"|"other";enjoyment?:number|null};
 const mealLabel:Record<Exclude<MealKind,null>,string>={home:"自炊",restaurant:"外食",takeout:"中食"};
 const venueLabel={work:"会社・接待",bar:"居酒屋・バー",other:"その他"};
 type Experiment={id:string;statement:string;supportText:string|null;counterText:string|null;unknownText:string|null;
@@ -27,7 +28,7 @@ type Period={from:string;to:string;calendarDays:number;
   drinking:{observedDays:number;drinkingDays:number;nondrinkingDays:number;missingDays:number;
     recordedAlcoholCups:number;recordedNonAlcoholCups:number;cupEntryCount:number;
   knownAlcoholG:number;estimatedAlcoholG:number;estimatedAlcoholCups:number;
-    unknownAlcoholCups:number;assumptionVersion:string};
+    unknownAlcoholCups:number;dateOnlyUnknownCount?:number;dateOnlyConflictDays?:number;dateOnlyKnownCups?:number;assumptionVersion:string};
   outings:{visits:number;work:number;bar:number;other:number};
   meals:{lateMealDays:number;lateMealObservedDays:number;observedLunchDays:number;observedDinnerDays:number;
     restaurantLunchDays:number;restaurantDinnerDays:number;takeoutLunchDays:number;takeoutDinnerDays:number}};
@@ -63,10 +64,11 @@ async function mutate(path:string,method:"POST"|"PUT"|"PATCH"|"DELETE",value:Rec
     "処理できませんでした（"+(data.error??res.status)+"）");
   return data;
 }
-export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"quick"|"record"|"analysis"|"data"}){
+export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoch=0,analyticsAvailable=true,exportMaxDays=366}:{onSaved:()=>void;analyticsAvailable?:boolean|null;exportMaxDays?:number;refreshEpoch?:number;mode?:"quick"|"record"|"analysis"|"data";selectedDay?:string;guard?:{current:{dirty:boolean;blocked:boolean}}}){
   const [drinks,setDrinks]=useState<Drink[]>([]);
-  const [historyTo,setHistoryTo]=useState(jstDay);
+  const [historyTo,setHistoryTo]=useState(()=>selectedDay??jstDay());
   const [historyDrinks,setHistoryDrinks]=useState<Drink[]>([]);
+  const [dateOnly,setDateOnly]=useState<DateBatch[]>([]);
   const [historyError,setHistoryError]=useState("");
   const [historyBusy,setHistoryBusy]=useState(false);
   const historySequence=useRef(0);
@@ -76,7 +78,7 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
   const [drinkKind,setDrinkKind]=useState<Kind>("highball");
   const [drinkSize,setDrinkSize]=useState<DrinkSize>("custom");
   const [drinkCups,setDrinkCups]=useState("1");
-  const [drinkDay,setDrinkDay]=useState(()=>mode==="quick"?jstDay():defaultCompletedDay());
+  const [drinkDay,setDrinkDay]=useState(()=>mode==="quick"?jstDay():selectedDay??defaultCompletedDay());
   // Do not invent an exact time for a drink entered after the day is complete.
   const [drinkClock,setDrinkClock]=useState(()=>mode==="quick"?jstNow().slice(11,16):"");
   const drinkTime=drinkClock?drinkDay+"T"+drinkClock:"";
@@ -90,18 +92,19 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
   const [editKind,setEditKind]=useState<Kind>("highball");
   const [editTime,setEditTime]=useState("");
   const [meals,setMeals]=useState<Meal[]>([]);
-  const [mealDay,setMealDay]=useState(defaultCompletedDay);
+  const [mealDay,setMealDay]=useState(()=>selectedDay??defaultCompletedDay());
   const [mealLunch,setMealLunch]=useState("");
   const [mealDinner,setMealDinner]=useState("");
   const [mealLate,setMealLate]=useState("");
   const [mealsError,setMealsError]=useState("");
   const [mealBusy,setMealBusy]=useState(false);
   const [outings,setOutings]=useState<Outing[]>([]);
-  const [outingDay,setOutingDay]=useState(defaultCompletedDay);
+  const [outingDay,setOutingDay]=useState(()=>selectedDay??defaultCompletedDay());
   const [outingKind,setOutingKind]=useState<Outing["category"]>("bar");
   const [outingEdit,setOutingEdit]=useState<Outing|null>(null);
   const [outingError,setOutingError]=useState("");
   const [outingBusy,setOutingBusy]=useState(false);
+  const [ratingEdit,setRatingEdit]=useState<{row:Outing;value:string}|null>(null);
   const pendingOuting=useRef<string|null>(null);
   const [experimentList,setExperimentList]=useState<Experiment[]>([]);
   const [experimentError,setExperimentError]=useState("");
@@ -134,6 +137,9 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
   const [exportTo,setExportTo]=useState(jstDay);
   const [exportError,setExportError]=useState("");
   const [exportBusy,setExportBusy]=useState(false);
+  const exportRequest=useRef<{controller:AbortController;days:number}|null>(null);
+  useEffect(()=>{const active=exportRequest.current;if(active&&active.days>exportMaxDays)active.controller.abort();},[exportMaxDays]);
+  useEffect(()=>()=>exportRequest.current?.controller.abort(),[]);
   const loadDrinks=useCallback(async()=>{
     try{
       const r=await jsonGet<{entries:Drink[]}>("/api/mvp/drinks");
@@ -145,16 +151,16 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
     const sequence=++historySequence.current;
     if(!range){
       setHistoryError("終了日を確認してください。未来の日付は指定できません。");
-      setHistoryDrinks([]);setHistoryBusy(false);return;
+      setHistoryDrinks([]);setDateOnly([]);setHistoryBusy(false);return;
     }
     setHistoryBusy(true);setHistoryError("");
     try{
       const query=new URLSearchParams(range).toString();
-      const r=await jsonGet<{entries:Drink[]}>("/api/mvp/drinks?"+query);
-      if(sequence===historySequence.current)setHistoryDrinks(r.entries);
+      const r=await jsonGet<{entries:Drink[];dateOnly?:DateBatch[]}>("/api/mvp/drinks?"+query);
+      if(sequence===historySequence.current){setHistoryDrinks(r.entries);setDateOnly(r.dateOnly??[]);}
     }catch(e){
       if(sequence===historySequence.current){
-        setHistoryDrinks([]);
+        setHistoryDrinks([]);setDateOnly([]);
         setHistoryError(e instanceof Error?e.message:"選択した期間の飲酒履歴を取得できません。");
       }
     }finally{if(sequence===historySequence.current)setHistoryBusy(false);}
@@ -169,27 +175,33 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
   useEffect(()=>{
     if(mode==="record")void loadHistory();
     return ()=>{historySequence.current+=1;};
-  },[mode,loadHistory]);
+  },[mode,loadHistory,refreshEpoch]);
+  const mealSeq=useRef(0),outingSeq=useRef(0);
+  const [mealLoaded,setMealLoaded]=useState(""),[outingLoaded,setOutingLoaded]=useState("");
   const loadMeals=useCallback(async()=>{
-    try{
-      const res=await jsonGet<{entries:Meal[]}>("/api/mvp/meals");
-      setMeals(res.entries);setMealsError("");
-    }catch(err){setMealsError(err instanceof Error?err.message:"食事履歴を取得できません。");}
-  },[]);
+    const seq=++mealSeq.current;setMealLoaded("");const range=drinkHistoryRange(mealDay,jstDay());if(!range)return;
+    try{const res=await jsonGet<{entries:Meal[]}>("/api/mvp/meals?"+new URLSearchParams(range));
+      if(seq===mealSeq.current){setMeals(res.entries);setMealLoaded(mealDay);setMealsError("");}
+    }catch(err){if(seq===mealSeq.current)setMealsError(err instanceof Error?err.message:"食事履歴を取得できません。");}
+  },[mealDay]);
   const loadOutings=useCallback(async()=>{
-    try{
-      const res=await jsonGet<{entries:Outing[]}>("/api/mvp/outings");
-      setOutings(res.entries);setOutingError("");
-    }catch(err){setOutingError(err instanceof Error?err.message:"飲みの場を取得できません。");}
-  },[]);
-  useEffect(()=>{if(mode==="record"){void loadMeals();void loadOutings();}},[loadMeals,loadOutings,mode]);
+    const seq=++outingSeq.current;setOutingLoaded("");const range=drinkHistoryRange(outingDay,jstDay());if(!range)return;
+    try{const res=await jsonGet<{entries:Outing[]}>("/api/mvp/outings?"+new URLSearchParams(range));
+      if(seq===outingSeq.current){setOutings(res.entries);setOutingLoaded(outingDay);setOutingError("");}
+    }catch(err){if(seq===outingSeq.current)setOutingError(err instanceof Error?err.message:"飲みの場を取得できません。");}
+  },[outingDay]);
+  useEffect(()=>{if(mode==="record")void loadMeals();return()=>{mealSeq.current++;};},[loadMeals,mode]);
+  useEffect(()=>{if(mode==="record")void loadOutings();return()=>{outingSeq.current++;};},[loadOutings,mode]);
   useEffect(()=>{
+    if(mealLoaded!==mealDay)return;
     const row=meals.find(x=>x.day===mealDay);
     setMealLunch(row?.lunchKind??"");
     setMealDinner(row?.dinnerKind??"");
     setMealLate(row?.lateMeal===null||row?.lateMeal===undefined?"":String(row.lateMeal));
-  },[meals,mealDay]);
+  },[meals,mealDay,mealLoaded]);
 
+  useEffect(()=>{const current=meals.find(x=>x.day===mealDay);if(guard)guard.current={blocked:drinksBusy||mealBusy||outingBusy||pending.current!==null||pendingOuting.current!==null,dirty:!!(editing||outingEdit||ratingEdit||drinkClock||drinkCups!=="1"||drinkKind!=="highball"||drinkSize!=="custom"||drinkVolume||drinkAbv||mealLunch!==(current?.lunchKind??"")||mealDinner!==(current?.dinnerKind??"")||mealLate!==(current?.lateMeal==null?"":String(current.lateMeal))||outingKind!=="bar")};},[guard,drinksBusy,mealBusy,outingBusy,editing,outingEdit,ratingEdit,drinkClock,drinkCups,drinkKind,drinkSize,drinkVolume,drinkAbv,mealLunch,mealDinner,mealLate,mealDay,meals,outingKind]);
+  useEffect(()=>()=>{if(guard)guard.current={dirty:false,blocked:false};},[guard]);
   const historyRange=drinkHistoryRange(historyTo,jstDay());
   // The default GET is bounded to recent days. An explicitly selected older
   // day may only be present in the separately loaded history window.
@@ -278,7 +290,7 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
     finally{setDrinksBusy(false);}
   }
   async function saveMeal(){
-    if(mealBusy)return;setMealBusy(true);setMealsError("");
+    if(mealBusy||mealLoaded!==mealDay)return;setMealBusy(true);setMealsError("");
     const old=meals.find(m=>m.day===mealDay)??null;
     try{
       await mutate("/api/mvp/meals","PUT",{
@@ -300,7 +312,7 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
     finally{setMealBusy(false);}
   }
   async function saveOuting(){
-    if(outingBusy)return;setOutingBusy(true);setOutingError("");
+    if(outingBusy||outingLoaded!==outingDay)return;setOutingBusy(true);setOutingError("");
     const key=outingEdit?.key??(pendingOuting.current??=crypto.randomUUID());
     try{
       await mutate("/api/mvp/outings",outingEdit?"PATCH":"POST",{
@@ -310,13 +322,27 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
     }catch(err){await loadOutings();setOutingError(err instanceof Error?err.message:"飲みの場を保存できません。");}
     finally{setOutingBusy(false);}
   }
+  async function saveRating(){
+    if(!ratingEdit||outingBusy||outingLoaded!==outingDay)return;
+    const {row,value}=ratingEdit;
+    setOutingBusy(true);setOutingError("");
+    try{
+      await mutate("/api/mvp/outings","PATCH",{
+        key:row.key,expectedDay:row.day,expectedCategory:row.category,
+        expectedEnjoyment:row.enjoyment??null,enjoyment:value===""?null:Number(value)});
+      setRatingEdit(null);await loadOutings();onSaved();
+    }catch(err){
+      setRatingEdit(null);await loadOutings();setOutingError(err instanceof Error?err.message:"満足度を確認できません。再取得してください。");
+    }finally{setOutingBusy(false);}
+  }
   async function cancelOuting(row:Outing){
     if(outingBusy||!window.confirm("この参加記録を取り消しますか？"))return;
     setOutingBusy(true);setOutingError("");
     try{
       await mutate("/api/mvp/outings","DELETE",{
-        key:row.key,expectedDay:row.day,expectedCategory:row.category});
+        key:row.key,expectedDay:row.day,expectedCategory:row.category,expectedEnjoyment:row.enjoyment??null});
       if(outingEdit?.key===row.key)setOutingEdit(null);
+      if(ratingEdit?.row.key===row.key)setRatingEdit(null);
       await loadOutings();onSaved();
     }catch(err){await loadOutings();setOutingError(err instanceof Error?err.message:"取り消せませんでした。");}
     finally{setOutingBusy(false);}
@@ -327,8 +353,9 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
     compareEpoch.current+=1;
     setter(next);setComparison(null);setCompareError("");setCompareBusy(false);
   }
+  useEffect(()=>{if(analyticsAvailable!==true){compareEpoch.current++;evidenceSequence.current++;setComparison(null);setEvidence(null);setCompareError("");setEvidenceError("");setCompareBusy(false);setEvidenceBusy(false);}},[analyticsAvailable]);
   async function compare(){
-    if(compareBusy)return;
+    if(compareBusy||analyticsAvailable!==true)return;
     const epoch=++compareEpoch.current;
     setCompareBusy(true);setCompareError("");setComparison(null);
     try{
@@ -342,6 +369,7 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
     }finally{if(epoch===compareEpoch.current)setCompareBusy(false);}
   }
   async function loadExperimentEvidence(id:string){
+    if(analyticsAvailable!==true)return;
     const sequence=++evidenceSequence.current;
     setEvidenceBusy(true);setEvidenceError("");setEvidence(null);
     try{
@@ -391,27 +419,32 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
     finally{setPlanBusy(false);}
   }
   async function downloadCsv(){
-    if(exportBusy)return;setExportBusy(true);setExportError("");
+    if(exportBusy)return;setExportError("");
+    if(Date.parse(exportTo)-Date.parse(exportFrom)>(exportMaxDays-1)*86400000){setExportError("現在は "+exportMaxDays+" 日以内のCSV出力を利用できます。期間を変更してください。");return;}
+    const controller=new AbortController();exportRequest.current={controller,days:(Date.parse(exportTo)-Date.parse(exportFrom))/86400000+1};
+    setExportBusy(true);
     try{
       const q=new URLSearchParams({from:exportFrom,to:exportTo});
-      const res=await fetch("/api/mvp/export?"+q,{credentials:"same-origin",cache:"no-store"});
+      const res=await fetch("/api/mvp/export?"+q,{credentials:"same-origin",cache:"no-store",signal:controller.signal});
       if(res.status===403 && await redirectOnExpiredOwnerSession(res))throw Error("ログインが必要です");
       if(!res.ok)throw Error("CSVを出力できません（HTTP "+res.status+"）");
       const blob=await res.blob();
+      if(controller.signal.aborted)return;
       const url=URL.createObjectURL(blob);
       try{
         const a=document.createElement("a");a.href=url;a.download="life-log-"+exportFrom+"-"+exportTo+".csv";
         document.body.appendChild(a);a.click();a.remove();
       }finally{URL.revokeObjectURL(url);}
-    }catch(err){setExportError(err instanceof Error?err.message:"CSV出力に失敗しました。");}
-    finally{setExportBusy(false);}
+    }catch(err){setExportError(controller.signal.aborted?"利用条件が変わったため出力を中断しました。":err instanceof Error?err.message:"CSV出力に失敗しました。");}
+    finally{if(exportRequest.current?.controller===controller){exportRequest.current=null;setExportBusy(false);}}
   }
 
   return <>
-    {mode==="analysis"&&<HypothesisDashboard/>}
+    {mode==="analysis"&&analyticsAvailable===true&&<HypothesisDashboard/>}
+    {mode==="analysis"&&analyticsAvailable!==true&&<p role="status">{analyticsAvailable===null?"分析の利用可否を確認中です。":"長期分析は現在利用停止中です。日常入力・履歴・行動計画は利用できます。"}</p>}
     {(mode==="quick"||mode==="record")&&<section className="panel drinks-panel" aria-labelledby="drink-title">
       <h2 id="drink-title">{mode==="quick"?"今日の飲酒":"飲酒を記録・訂正"}</h2>
-      <p className="metric" aria-live="polite">{mode==="quick"?"今日":"選択日"}の注文杯数：お酒 {todayAlcohol} 杯 ／ ノンアル {todayNoAlcohol} 杯</p>
+      <p className="metric" aria-live="polite">{mode==="quick"?"今日":"選択日"}の注文杯数：お酒 {todayAlcohol} 杯 ／ ノンアル {todayNoAlcohol} 杯</p>{dateOnly.some(b=>b.day===drinkDay)&&<p className="hint">上記は時刻付き記録のみです。日付のみの追加記録と重複判定は下の履歴・カレンダーを参照してください。</p>}
       <p className="hint" aria-live="polite">参考純アルコール量：入力値からの計算 {Math.round(todayKnownG*10)/10}g
         ／ 簡易推定 約{Math.round(todayEstimatedG*10)/10}g
         {todayUnknownCups>0?` ／ 推定できないお酒 ${todayUnknownCups}杯`:""}。
@@ -486,7 +519,8 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
         {historyRange&&<p className="hint">表示期間：{historyRange.from} 〜 {historyRange.to}（30日間）</p>}
         {historyBusy&&<p role="status">履歴を取得中…</p>}
         {historyError&&<p role="alert">{historyError}</p>}
-        {!historyBusy&&!historyError&&historyDrinks.length===0&&<p className="hint">選択した期間に飲酒記録はありません。</p>}
+        {!historyBusy&&!historyError&&historyDrinks.length===0&&dateOnly.length===0&&<p className="hint">選択した期間に飲酒記録はありません。</p>}
+        {dateOnly.length>0&&<><h4>日付のみの追加記録（時刻不明）</h4><ul>{dateOnly.map(b=><li key={b.operationId}>{b.day}：{b.state==="none"?"飲酒なし（明示）":b.rows.map(x=>drinkNames[x.kind]+" "+(x.cups===null?"杯数不明":x.cups+"杯")).join("、")} ／ revision {b.revision}{b.projection&&<><br/>原本：{b.projection.original.rows.map(x=>drinkNames[x.kind]+" "+(x.cups===null?"不明":x.cups+"杯")).join("、")||"飲酒なし"} ／ {b.projection.active?"訂正後":"取消済み"} ／ {b.projection.coverage==="included"?"CSVに含む":b.projection.coverage==="additional"?"追加分":"未解決"}{b.projection.sourceChanged?"（出典変更・再確認必要）":""}</>}</li>)}</ul><p className="hint">重複・競合の判定は月間カレンダーを参照してください。</p></>}
         <ul>{historyDrinks.map(d=><li key={d.key} className="mvp-entry">
           <span>{localTime(d.observedAt).replace("T"," ")} · {names[d.kind]} {d.cups}杯
             {d.size?" · "+sizeNames[d.size]:""}
@@ -548,20 +582,20 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
       <div className="mvp-grid">
         <label>日付（JST）<input id="meal-day" type="date" value={mealDay} max={jstDay()}
           onChange={e=>setMealDay(e.target.value)}/></label>
-        <label>昼食<select value={mealLunch} onChange={e=>setMealLunch(e.target.value)}>
+        <label>昼食<select disabled={mealLoaded!==mealDay||mealBusy} value={mealLunch} onChange={e=>setMealLunch(e.target.value)}>
           <option value="">不明・未入力</option>
           {Object.entries(mealLabel).map(([k,v])=><option key={k} value={k}>{v}</option>)}
         </select></label>
-        <label>夕食<select value={mealDinner} onChange={e=>setMealDinner(e.target.value)}>
+        <label>夕食<select disabled={mealLoaded!==mealDay||mealBusy} value={mealDinner} onChange={e=>setMealDinner(e.target.value)}>
           <option value="">不明・未入力</option>
           {Object.entries(mealLabel).map(([k,v])=><option key={k} value={k}>{v}</option>)}
         </select></label>
-        <label>夜食<select value={mealLate} onChange={e=>setMealLate(e.target.value)}>
+        <label>夜食<select disabled={mealLoaded!==mealDay||mealBusy} value={mealLate} onChange={e=>setMealLate(e.target.value)}>
           <option value="">不明・未入力</option><option value="0">なし</option><option value="1">あり</option>
         </select></label>
       </div>
-      <button type="button" disabled={mealBusy} onClick={()=>void saveMeal()}>食事区分を保存・訂正</button>
-      <button type="button" disabled={mealBusy||!meals.some(x=>x.day===mealDay)}
+      <button type="button" disabled={mealBusy||mealLoaded!==mealDay} onClick={()=>void saveMeal()}>食事区分を保存・訂正</button>
+      <button type="button" disabled={mealBusy||mealLoaded!==mealDay||!meals.some(x=>x.day===mealDay)}
         onClick={()=>void cancelMeal()}>この日の手入力を取消</button>
       {mealsError&&<p role="alert">{mealsError}</p>}
       <p className="hint">直近の本人手入力：{meals.length}日。CSV由来の食事記録は上書きしません。</p>
@@ -571,26 +605,36 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
       <p className="hint">前日までに確定した参加を入力しやすい日付にしています。参加回数は飲酒杯数とは別に記録し、飲酒しない会食も残せます。</p>
       <div className="mvp-grid">
         <label>日付（JST）<input id="outing-day" type="date" value={outingDay} max={jstDay()}
-          onChange={e=>setOutingDay(e.target.value)}/></label>
+          disabled={outingBusy||!!ratingEdit} onChange={e=>setOutingDay(e.target.value)}/></label>
         <label>場の種類<select value={outingKind} onChange={e=>setOutingKind(e.target.value as Outing["category"])}>
           {Object.entries(venueLabel).map(([k,v])=><option key={k} value={k}>{v}</option>)}
         </select></label>
       </div>
-      <button type="button" disabled={outingBusy} onClick={()=>void saveOuting()}>
+      <button type="button" disabled={outingBusy||!!ratingEdit} onClick={()=>void saveOuting()}>
         {outingEdit?"参加記録を訂正":"参加を記録"}</button>
       {outingEdit&&<button type="button" disabled={outingBusy} onClick={()=>{
         setOutingEdit(null);setOutingDay(defaultCompletedDay());setOutingKind("bar");
       }}>訂正をやめる</button>}
       {outingError&&<p role="alert">{outingError}</p>}
       <ul>{outings.map(row=><li className="mvp-entry" key={row.key}>
-        <span>{row.day} · {venueLabel[row.category]}</span>
-        <button type="button" disabled={outingBusy} onClick={()=>{
+        <span>{row.day} · {venueLabel[row.category]}{row.enjoyment!=null?" · 満足度 "+row.enjoyment+"/5":""}</span>
+        <button type="button" disabled={outingBusy||!!outingEdit||!!ratingEdit} aria-expanded={ratingEdit?.row.key===row.key}
+          onClick={()=>setRatingEdit({row,value:row.enjoyment==null?"":String(row.enjoyment)})}>追加情報（任意）</button>
+        {ratingEdit?.row.key===row.key&&<fieldset style={{width:"100%",minWidth:0}}><legend>交流満足度</legend>
+          <label>満足度（1〜5）<select aria-label="交流満足度" disabled={outingBusy} value={ratingEdit.value}
+            onChange={e=>setRatingEdit({...ratingEdit,value:e.target.value})}>
+            <option value="">未記録（解除）</option>{[1,2,3,4,5].map(n=><option key={n} value={n}>{n}</option>)}
+          </select></label>
+          <button type="button" disabled={outingBusy||outingLoaded!==outingDay} onClick={()=>void saveRating()}>満足度を保存</button>
+          <button type="button" disabled={outingBusy} onClick={()=>setRatingEdit(null)}>追加情報を閉じる</button>
+        </fieldset>}
+        <button type="button" disabled={outingBusy||!!ratingEdit} onClick={()=>{
           setOutingEdit(row);setOutingDay(row.day);setOutingKind(row.category);
         }}>訂正</button>
-        <button type="button" disabled={outingBusy} onClick={()=>void cancelOuting(row)}>取消</button>
+        <button type="button" disabled={outingBusy||!!ratingEdit} onClick={()=>void cancelOuting(row)}>取消</button>
       </li>)}</ul>
     </section>}
-    {mode==="analysis"&&<section className="panel" aria-labelledby="compare-title">
+    {mode==="analysis"&&analyticsAvailable===true&&<section className="panel" aria-labelledby="compare-title">
       <h2 id="compare-title">2期間の体重・生活比較</h2>
       <p className="hint">両期間は重ならないよう指定してください。測定数が少ない場合、変化や原因を断定しません。</p>
       <div className="mvp-grid">
@@ -618,7 +662,7 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
               <dt>平均歩数</dt><dd>{render(p.steps.mean," 歩")}（観測 {p.steps.observedDays}日／{p.calendarDays}日、欠測 {p.steps.missingDays}日、実測0歩 {p.steps.zeroDays}日）</dd>
               <dt>歩数の出典</dt><dd>{p.steps.sources.length?p.steps.sources.join("・"):"観測なし"}</dd>
               <dt>飲酒日数（あり・なし・不明）</dt><dd>飲酒あり {p.drinking.drinkingDays}日／飲酒なし {p.drinking.nondrinkingDays}日／不明 {p.drinking.missingDays}日（観測 {p.drinking.observedDays}日／{p.calendarDays}日）</dd>
-              <dt>実際に記録したお酒</dt><dd>{p.drinking.recordedAlcoholCups}杯（ノンアル {p.drinking.recordedNonAlcoholCups}杯）</dd>
+              <dt>実際に記録したお酒</dt><dd>{p.drinking.recordedAlcoholCups}杯（ノンアル {p.drinking.recordedNonAlcoholCups}杯）{p.drinking.dateOnlyUnknownCount?` ／ 杯数不明 ${p.drinking.dateOnlyUnknownCount}記録`:""}{p.drinking.dateOnlyConflictDays?` ／ 競合 ${p.drinking.dateOnlyConflictDays}日・追加分除外`:""}</dd>
               <dt>参考純アルコール（度数・容量が分かる分）</dt>
               <dd>{p.drinking.knownAlcoholG}g
                 {p.drinking.unknownAlcoholCups>0?` ／ 未算出 ${p.drinking.unknownAlcoholCups}杯`:""}
@@ -688,11 +732,11 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
                 expectedTargetAction:x.targetAction,expectedStartsOn:x.startsOn,expectedEndsOn:x.endsOn
               });}}>計画・期間を訂正</button>}
         </div>}
-        <button type="button" disabled={evidenceBusy}
+        <button type="button" disabled={evidenceBusy||analyticsAvailable!==true}
           onClick={()=>void loadExperimentEvidence(x.id)}>この実験の前後を比較</button>
         {evidenceBusy&&<p role="status">実測記録を照合中…</p>}
         {evidenceError&&<p role="alert">{evidenceError}</p>}
-        {evidence?.id===x.id&&<section className="mvp-experiment-evidence" aria-label="行動実験の比較根拠">
+        {analyticsAvailable===true&&evidence?.id===x.id&&<section className="mvp-experiment-evidence" aria-label="行動実験の比較根拠">
           <h4>開始前と実行期間の比較</h4>
           <p className="hint">状態：{evidence.status==="not_started"?"開始前":evidence.status==="in_progress"?"実行中（途中経過）":"予定期間終了"} ／ 基準日 {evidence.asOf}</p>
           <p className="hint">{evidence.disclaimer}</p>
@@ -736,6 +780,7 @@ export function MvpFeatures({onSaved,mode="record"}:{onSaved:()=>void;mode?:"qui
     </section>}
     {mode==="data"&&<section className="panel" aria-labelledby="export-title">
       <h2 id="export-title">本人データのCSV再出力</h2>
+      <p className="hint">現在の出力上限：{exportMaxDays}日。長期分析停止中も短期間の出力は利用できます。</p>
       <p className="hint">体重、歩数、飲酒、食事、飲みの場を元の出典とともにCSVへ出力します。欠測は空欄です。</p>
       <div className="mvp-grid">
         <label>開始日<input type="date" value={exportFrom} max={jstDay()}

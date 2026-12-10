@@ -269,6 +269,18 @@ describe("MVP: Owner drinks, periods, experiments and private CSV (local D1)",()
   expect(result.a.steps).toMatchObject({mean:500,observedDays:2,zeroDays:1});
   expect(result.a.steps.sources).toEqual(["google_fit","fit"]);
  });
+ it("includes screenshot fallback in comparison, not unrelated sources or sums",async()=>{
+   const a=day(10),b=day(9),c=day(8);
+   const step=async(id:string,date:string,n:number,source:string)=>db.prepare("INSERT INTO activity_daily(id,owner_id,local_day,steps,source_id,source_row_key) VALUES(?,?,?,?,?,?)").bind(id,"owner",date,n,source,id).run();
+   await step("s1",a,0,"screenshot:steps");await step("s2",b,9000,"screenshot:steps");
+   await step("m2",b,4000,"manual:steps");await step("s3",c,9999,"screenshot:other");
+   const q=new URLSearchParams({aFrom:day(11),aTo:c,bFrom:day(7),bTo:day(5)});
+   const res=await call(db,"/api/mvp/compare?"+q);
+   expect(res.status).toBe(200);expect(await res.json()).toMatchObject({a:{steps:{mean:2000,observedDays:2,zeroDays:1,sources:expect.arrayContaining(["screenshot:steps","manual:steps"])}}});
+   await step("f1",a,6000,"fit");
+   const later=await call(db,"/api/mvp/compare?"+q);
+   expect(await later.json()).toMatchObject({a:{steps:{mean:5000,observedDays:2,zeroDays:0}}});
+ });
  it("keeps one-observation and empty comparison endpoints null without leaking another Owner",async()=>{
   await db.prepare("INSERT INTO body_measurements(id,owner_id,measured_at,weight_kg,source_id,source_row_key,source_kind) "+
     "VALUES(?,?,?,?,?,?,?)").bind("one-owner","owner",time(3),75,"manual:weight","single","measured").run();
@@ -569,6 +581,33 @@ describe("MVP: Owner drinks, periods, experiments and private CSV (local D1)",()
   expect((await call(db,"/api/mvp/meals","DELETE",{day:d,expected:corrected})).status).toBe(200);
   expect((await db.prepare("SELECT COUNT(*) n FROM lifestyle_days WHERE owner_id='owner' AND source_id='csv'").first<{n:number}>())?.n).toBe(1);
   expect((await db.prepare("SELECT COUNT(*) n FROM lifestyle_days WHERE owner_id='owner' AND source_id='manual:meals'").first<{n:number}>())?.n).toBe(0);
+ });
+ it("records optional outing enjoyment on the existing event with owner CAS and explicit clear",async()=>{
+  const d=day(0),path="/api/mvp/outings";
+  const initial={key:one,day:d,category:"bar"};
+  expect((await call(db,path,"POST",initial)).status).toBe(200);
+  const list=async()=>((await (await call(db,path)).json()) as {entries:{key:string;enjoyment:number|null}[]}).entries;
+  expect((await list())[0].enjoyment).toBeNull();
+  const p={key:one,expectedDay:d,expectedCategory:"bar",expectedEnjoyment:null,enjoyment:4};
+  for(const v of [0,6,1.5,"4",undefined]){
+    expect((await call(db,path,"PATCH",{...p,enjoyment:v})).status).toBe(422);
+  }
+  expect((await call(db,path,"PATCH",p,"https://evil.invalid")).status).toBe(403);
+  const other=await handleMvpFeatures(new Request(site+path,{method:"PATCH",headers:{"Origin":site,"Sec-Fetch-Site":"same-origin","Content-Type":"application/json","X-Life-Log-Intent":"manual-write-v1"},body:JSON.stringify(p)}),db,"other",env);
+  expect(other.status).toBe(404);
+  expect((await call(db,path,"PATCH",p)).status).toBe(200);
+  expect((await call(db,path,"PATCH",p)).status).toBe(200);
+  expect((await list())[0].enjoyment).toBe(4);
+  expect((await call(db,path,"PATCH",{...p,enjoyment:5})).status).toBe(409);
+  expect((await call(db,path,"DELETE",{key:one,expectedDay:d,expectedCategory:"bar"})).status).toBe(409);
+  const csv=await (await call(db,"/api/mvp/export?"+new URLSearchParams({from:d,to:d}))).text();
+  expect(csv).toContain('"outing_enjoyment","'+d+'","4","rating_1_5"');
+  expect((await call(db,path,"PATCH",{...initial,category:"work",expectedDay:d,expectedCategory:"bar"})).status).toBe(200);
+  expect((await list())[0].enjoyment).toBe(4);
+  expect((await call(db,path,"PATCH",{...p,enjoyment:null,expectedEnjoyment:4})).status).toBe(409);
+  expect((await call(db,path,"PATCH",{...p,expectedCategory:"work",enjoyment:null,expectedEnjoyment:4})).status).toBe(200);
+  expect((await list())[0].enjoyment).toBeNull();
+  expect((await call(db,path,"DELETE",{key:one,expectedDay:d,expectedCategory:"work",expectedEnjoyment:null})).status).toBe(200);
  });
  it("records outing participation separately from drink cups, with idempotence and source-scoped cancellation",async()=>{
   const d=day(0);

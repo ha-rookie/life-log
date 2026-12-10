@@ -2,6 +2,7 @@ import { verifyOwner, type AccessEnv } from "./auth";
 import { localPreview } from "./local-preview";
 import { loginScreen } from "./login-screen";
 import { authRoute, sessionOwner, sessionIsPasskey } from "./password-auth";
+import { privateShareAssetAllowed, privateShareSession } from "./private-share-auth";
 import { getSummary, getDashboard, type Database } from "./summary";
 import { handleImport, isSafeLocalImport, type ImportDb } from "./import";
 import { handleEclearEnrichment, isSafeRemoteEclear } from "./eclear-enrichment-route";
@@ -11,6 +12,14 @@ import { handleWeightTrend, type TrendDb } from "./weight-trend";
 import { handleStepsTrend, type StepsTrendDb } from "./steps-trend";
 import { handleManualEntry, type ManualDb } from "./manual-entry";
 import { handleMvpFeatures, type MvpDb } from "./mvp-features";
+import { handleStepImage } from "./step-image-import";
+import {handleRecordMonth,type MonthDb} from "./record-month";
+import {handleDrinkDayBatch} from "./drink-day-batch";
+import {handleDrinkDayAmend} from "./drink-day-amend";
+import {featureRead,featureWrite,c2Consumers,analyticsAvailable,type FeatureConfig} from "./step-drink-capabilities";
+import {handleStepDrinkAudit} from "./step-drink-audit";
+import {handleOptionalDetails,type OptionalDetailsDb} from "./drink-day-optional-details";
+import {handleDrinkOutingAnalysis} from "./drink-outing-cross-analysis";
 
 export interface Env extends AccessEnv {
   DB: Database;
@@ -19,6 +28,9 @@ export interface Env extends AccessEnv {
   AUTH_RATE_LIMITER?: { limit(input: { key: string }): Promise<{ success: boolean }> };
   // Opt-in must be set only in a trusted loopback-local runtime, never deployed.
   IMPORT_LOCAL_ONLY?: string;
+  PRIVATE_SHARE_LOCAL_ONLY?: string;
+  DRINK_DAY_LOCAL_ONLY?: string;
+  DRINK_DAY_REVIEW_KEY?: string;
   // v2 enrichment is an independent local-only feature; never set on UAT/Production.
   ECLEAR_ENRICHMENT_LOCAL_ONLY?: string;
   ECLEAR_ENRICHMENT_REVIEW_KEY?: string;
@@ -32,6 +44,17 @@ export interface Env extends AccessEnv {
   MANUAL_REMOTE_WRITE_ENABLED?: string;
   MANUAL_REMOTE_TARGET?: string;
   MANUAL_REMOTE_ORIGIN?: string;
+  // Test-local only. Never configure these on a deployed Worker.
+  STEP_IMAGE_LOCAL_ONLY?: string;
+  STEP_IMAGE_REVIEW_KEY?: string;
+  // Dedicated remote UAT opt-ins. No deployed binding is changed by #372.
+  STEP_DRINK_REMOTE_TARGET?: string;
+  STEP_DRINK_REMOTE_ORIGIN?: string;
+  STEP_IMAGE_REMOTE_READ_ENABLED?: string;
+  STEP_IMAGE_REMOTE_WRITE_ENABLED?: string;
+  DRINK_DAY_REMOTE_READ_ENABLED?: string;
+  DRINK_DAY_REMOTE_WRITE_ENABLED?: string;
+  DRINK_DAY_REMOTE_ANALYTICS_ENABLED?: string;
   ASSETS: { fetch(input: Request): Promise<Response> };
 }
 
@@ -70,11 +93,47 @@ export function createHandler(authorize: Authorizer = verifyOwner) {
       }
 
       const path = new URL(request.url).pathname;
+      if(path==="/api/private-share/session")return privateShareSession(request,env.DB as unknown as Parameters<typeof privateShareSession>[1],env.PRIVATE_SHARE_LOCAL_ONLY,ownerSession);
+      if((path==="/manifest.webmanifest"||path==="/share-sw.js")&&!await privateShareAssetAllowed(request,env.DB as unknown as Parameters<typeof privateShareAssetAllowed>[1],env.PRIVATE_SHARE_LOCAL_ONLY,ownerSession))return new Response("Forbidden",{status:403,headers:privateHeaders});
       if (path.startsWith("/api/")) {
+        const remote={target:env.STEP_DRINK_REMOTE_TARGET,origin:env.STEP_DRINK_REMOTE_ORIGIN};
+        const sharedKey=!!env.STEP_IMAGE_REVIEW_KEY&&env.STEP_IMAGE_REVIEW_KEY===env.DRINK_DAY_REVIEW_KEY;
+        const step:FeatureConfig={enabled:env.STEP_IMAGE_LOCAL_ONLY,reviewKey:sharedKey&&env.STEP_IMAGE_REMOTE_WRITE_ENABLED==="true"?undefined:env.STEP_IMAGE_REVIEW_KEY,remote:{...remote,read:env.STEP_IMAGE_REMOTE_READ_ENABLED,write:env.STEP_IMAGE_REMOTE_WRITE_ENABLED}};
+        const drink:FeatureConfig={enabled:env.DRINK_DAY_LOCAL_ONLY,reviewKey:sharedKey&&env.DRINK_DAY_REMOTE_WRITE_ENABLED==="true"?undefined:env.DRINK_DAY_REVIEW_KEY,remote:{...remote,read:env.DRINK_DAY_REMOTE_READ_ENABLED,write:env.DRINK_DAY_REMOTE_WRITE_ENABLED}};
+        const passkey=async()=>ownerSession&&await sessionIsPasskey(request,env.DB as unknown as Parameters<typeof sessionIsPasskey>[1]).catch(()=>false);
+        const denied=()=>Response.json({error:"PASSKEY_REQUIRED"},{status:403,headers:privateHeaders});
+        const configured=env.DRINK_DAY_REMOTE_READ_ENABLED==="true"||env.DRINK_DAY_REMOTE_WRITE_ENABLED==="true";
+        const analytics=analyticsAvailable(request,drink,configured,env.DRINK_DAY_REMOTE_ANALYTICS_ENABLED);
+        if(path==="/api/step-drink-analytics-availability"){
+          if(request.method!=="GET"||new URL(request.url).search||request.headers.get("Sec-Fetch-Site")!=="same-origin"||configured||featureRead(request,drink))return denied();
+          return Response.json({version:1,analyticsAvailable:true,exportMaxDays:366},{headers:privateHeaders});
+        }
+        if(path==="/api/step-drink-capabilities"){
+          if(request.method!=="GET"||new URL(request.url).search||request.headers.get("Sec-Fetch-Site")!=="same-origin"||!await passkey())return denied();
+          return Response.json({version:1,stepRead:featureRead(request,step),stepWrite:featureWrite(request,step),drinkRead:featureRead(request,drink),drinkWrite:featureWrite(request,drink),analyticsAvailable:analytics,exportMaxDays:analytics?366:30,auditStepRead:featureRead(request,step),auditDrinkRead:featureRead(request,drink)},{headers:privateHeaders});
+        }
+        if(path.startsWith("/api/step-drink-audit/")){
+          if(!await passkey())return denied();
+          return handleStepDrinkAudit(request,env.DB as unknown as ImportDb,ownerId,step,drink);
+        }
+        if (path.startsWith("/api/steps-image/")) {
+          if(!ownerSession)return Response.json({error:"PASSKEY_REQUIRED"},{status:403,headers:privateHeaders});
+          return handleStepImage(request,env.DB as unknown as ImportDb,ownerId,step);
+        }
+        let c2=false;
+        if(request.method==="GET"&&c2Consumers.has(path)){
+          if(configured&&!featureRead(request,drink))return Response.json({error:"C2_UNAVAILABLE"},{status:503,headers:privateHeaders});
+          if(featureRead(request,drink)){if(!await passkey())return denied();c2=true;}
+        }
         if (path === "/api/weight/trend") return handleWeightTrend(request, env.DB as unknown as TrendDb, ownerId);
         if (path === "/api/steps/trend") return handleStepsTrend(request,env.DB as unknown as StepsTrendDb,ownerId);
+        if(path==="/api/drink-outing-analysis")return handleDrinkOutingAnalysis(request,env.DB as unknown as Parameters<typeof handleDrinkOutingAnalysis>[1],ownerId,env.MANUAL_ENTRY_LOCAL_ONLY,featureRead(request,drink)&&analytics,await passkey());
+        if(path==="/api/drink-day-optional"||path==="/api/drink-day-optional/receipt")return handleOptionalDetails(request,env.DB as unknown as OptionalDetailsDb,ownerId,env.MANUAL_ENTRY_LOCAL_ONLY);
+        if (path === "/api/mvp/record-month") return handleRecordMonth(request,env.DB as unknown as MonthDb,ownerId,Date.now(),c2);
+        if(path.startsWith("/api/drink-day-amend/")){if(!ownerSession)return Response.json({error:"PASSKEY_REQUIRED"},{status:403,headers:privateHeaders});return handleDrinkDayAmend(request,env.DB as unknown as ImportDb,ownerId,drink);}
+        if(path.startsWith("/api/drink-day/")){if(!ownerSession)return Response.json({error:"PASSKEY_REQUIRED"},{status:403,headers:privateHeaders});return handleDrinkDayBatch(request,env.DB as unknown as ImportDb,ownerId,drink);}
         if (path.startsWith("/api/mvp/")) return handleMvpFeatures(request,env.DB as unknown as MvpDb,ownerId,{
-          local:env.MANUAL_ENTRY_LOCAL_ONLY,
+          local:env.MANUAL_ENTRY_LOCAL_ONLY,c2,analyticsAvailable:analytics,
           remote:{
             enabled:env.PASSWORD_ONLY_UAT === "true" && !ownerSession ? "false" : env.MANUAL_REMOTE_WRITE_ENABLED,
             target:env.MANUAL_REMOTE_TARGET,origin:env.MANUAL_REMOTE_ORIGIN

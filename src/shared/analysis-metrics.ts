@@ -1,3 +1,4 @@
+import {groupDateBatches,resolveDateEvidence,type DateBatch} from "./drink-day-evidence";
 /** Read-only, observed-only analysis primitives. No medical scores or causal inference. */
 import { assessDrinkAlcohol, isDrinkKind, personalAlcoholRule, publicDrinkKind,
   type StoredDrinkKind } from "./drink-measures";
@@ -17,7 +18,7 @@ export type MetricDrinkRow = {
 };
 export type MetricInput={
   bodies:readonly MetricBodyRow[]; steps:readonly MetricStepRow[];
-  lifestyles:readonly MetricLifestyleRow[]; drinks:readonly MetricDrinkRow[]
+  lifestyles:readonly MetricLifestyleRow[]; drinks:readonly MetricDrinkRow[];dateOnly?:readonly DateBatch[]
 };
 const DAY=86400000;
 const rounded=(n:number)=>Math.round((n+Number.EPSILON)*100)/100;
@@ -26,7 +27,7 @@ const fit=(s:string)=>s==="fit"||s==="google_fit"||s==="google-fit"||
   s.startsWith("fit:")||s.startsWith("google_fit:")||s.startsWith("google-fit:")||
   s.startsWith("csv:fit")||s.startsWith("csv:google_fit")||s.startsWith("csv:google-fit");
 const bodyRank=(s:string)=>isEclearWeightSource(s)?0:s.startsWith("manual:")?1:9;
-const stepRank=(s:string)=>fit(s)?0:s.startsWith("manual:")?1:9;
+const stepRank=(s:string)=>fit(s)?0:s.startsWith("manual:")?1:s==="screenshot:steps"?2:9;
 const valid=(n:number|null,min:number,max:number):n is number=>
   typeof n==="number"&&Number.isFinite(n)&&n>=min&&n<=max;
 const fields=["weight_kg","body_fat_pct","skeletal_muscle_pct","bmi",
@@ -76,7 +77,7 @@ export function buildAnalysisMetrics(input:MetricInput,asOf:string){
   for(const row of input.steps){
     if(parseDay(row.local_day)===null||row.local_day<first||row.local_day>asOf||
       !Number.isInteger(row.steps)||row.steps===null||row.steps<0||
-      stepRank(row.source_id)>1)continue;
+      stepRank(row.source_id)>2)continue;
     const current=steps.get(row.local_day);
     if(!current||stepRank(row.source_id)<stepRank(current.source_id)||
       (stepRank(row.source_id)===stepRank(current.source_id)&&row.source_id<current.source_id))
@@ -98,6 +99,7 @@ export function buildAnalysisMetrics(input:MetricInput,asOf:string){
     if(day<first||day>asOf)continue;
     const existing=drinks.get(day)??[];existing.push(row);drinks.set(day,existing);
   }
+  const c2=new Map([...groupDateBatches(input.dateOnly??[])].filter(([day])=>day>=first&&day<=asOf).map(([day,b])=>[day,resolveDateEvidence(b,(drinks.get(day)??[]).filter(x=>x.alcohol===1).reduce((n,x)=>n+x.cups,0),input.lifestyles.filter(x=>x.local_day===day))]));
   const windows=([7,14,28] as const).map(n=>{
     const from=dayBefore(asOf,n-1);
     const selectedBody=[...bodies].filter(([day])=>day>=from)
@@ -128,7 +130,10 @@ export function buildAnalysisMetrics(input:MetricInput,asOf:string){
       ...[...stated].filter(([d,r])=>d>=from&&r.drinking_presence===1).map(([d])=>d),
       ...dayDrinks.filter(([,rows])=>rows.some(r=>r.alcohol===1)).map(([d])=>d)
     ]);
-    const explicitNo=[...stated].filter(([d,r])=>d>=from&&r.drinking_presence===0&&!explicitYes.has(d)).length;
+    const noDays=new Set([...stated].filter(([d,r])=>d>=from&&r.drinking_presence===0&&!explicitYes.has(d)).map(([d])=>d));
+    const overlays=[...c2].filter(([d])=>d>=from);for(const [d,e] of overlays){if(e.conflict){evidenceDays.delete(d);explicitYes.delete(d);noDays.delete(d);}else if(e.yes){evidenceDays.add(d);explicitYes.add(d);noDays.delete(d);}else if(e.none){evidenceDays.add(d);explicitYes.delete(d);noDays.add(d);}}
+    const safe=overlays.filter(([,e])=>!e.conflict).map(([,e])=>e),sum=(f:(e:typeof safe[number])=>number)=>safe.reduce((n,e)=>n+f(e),0);
+    const explicitNo=noDays.size;
     return {
       days:n,from,to:asOf,
       weight:{
@@ -154,9 +159,10 @@ export function buildAnalysisMetrics(input:MetricInput,asOf:string){
       drinking:{
         observedDays:evidenceDays.size,missingDays:n-evidenceDays.size,
         drinkingDays:explicitYes.size,explicitNondrinkingDays:explicitNo,
-        recordedAlcoholCups:entries.filter(r=>r.alcohol===1).reduce((a,r)=>a+r.cups,0),
-        recordedNonAlcoholCups:entries.filter(r=>r.alcohol===0).reduce((a,r)=>a+r.cups,0),
-        enteredG:rounded(enteredG),estimatedG:rounded(estimatedG),unknownCups,
+        recordedAlcoholCups:entries.filter(r=>r.alcohol===1).reduce((a,r)=>a+r.cups,0)+sum(e=>e.knownCups),
+        recordedNonAlcoholCups:entries.filter(r=>r.alcohol===0).reduce((a,r)=>a+r.cups,0)+sum(e=>e.nonAlcoholKnownCups),
+        enteredG:rounded(enteredG+sum(e=>e.enteredG)),estimatedG:rounded(estimatedG),unknownCups:unknownCups+sum(e=>e.unknownGramsCups),
+        ...(input.dateOnly?{dateOnlyKnownCups:sum(e=>e.knownCups),dateOnlyUnknownCount:sum(e=>e.unknownCount),dateOnlyConflictDays:overlays.filter(([,e])=>e.conflict).length}:{}),
         assumptionVersion:personalAlcoholRule,
         gramsAre:"entered_or_personal_estimate_not_lab_verified" as const
       }
@@ -176,15 +182,16 @@ export function buildAnalysisMetrics(input:MetricInput,asOf:string){
     });
     const unknownCups=assessed.reduce((n,a,i)=>n+(a?.unknownCups??
       (Number.isInteger(alcoholEntries[i].cups)?alcoholEntries[i].cups:0)),0);
-    const drinkingStatus=(alcoholEntries.length>0||statedDrinks?.drinking_presence===1
+    let drinkingStatus=(alcoholEntries.length>0||statedDrinks?.drinking_presence===1
       ?"yes":statedDrinks?.drinking_presence===0||
         (entries.length>0&&entries.every(r=>r.alcohol===0))?"no":"unknown") as
         "yes"|"no"|"unknown";
     const fullyQuantified=alcoholEntries.length>0&&unknownCups===0&&
       assessed.every(a=>a!==null&&typeof a.grams==="number"&&Number.isFinite(a.grams));
-    const alcoholG=drinkingStatus==="no"?0:
+    let alcoholG=drinkingStatus==="no"?0:
       drinkingStatus==="yes"&&fullyQuantified
         ?rounded(assessed.reduce((n,a)=>n+(a?.grams??0),0)):null;
+    const e=c2.get(localDay);if(e){if(e.conflict){drinkingStatus="unknown";alcoholG=null;}else if(e.aggregate){drinkingStatus="yes";alcoholG=null;}else if(e.yes){drinkingStatus="yes";alcoholG=e.fullyQuantified&&(alcoholEntries.length===0||fullyQuantified)?rounded((alcoholEntries.length?assessed.reduce((n,a)=>n+(a?.grams??0),0):0)+e.enteredG):null;}else if(e.none){drinkingStatus="no";alcoholG=0;}else if(drinkingStatus==="no"&&statedDrinks?.drinking_presence!==0){drinkingStatus="unknown";alcoholG=null;}}
     const bodyValues=body?composition(body):null;
     return {
       day:localDay,
@@ -194,12 +201,12 @@ export function buildAnalysisMetrics(input:MetricInput,asOf:string){
       stepsSource:step?.source_id??null,
       estimatedFatMassKg:bodyValues?.estimatedFatMassKg??null,
       estimatedSkeletalMuscleKg:bodyValues?.estimatedSkeletalMuscleKg??null,
-      drinkingStatus,alcoholG,unknownCups
+      drinkingStatus,alcoholG,unknownCups:unknownCups+(e&&!e.conflict?e.unknownGramsCups:0),...(input.dateOnly?{dateOnlyKnownCups:e?.knownCups??0,dateOnlyUnknownCount:e?.unknownCount??0,dateOnlyConflict:e?.conflict??false}:{})
     };
   });
   return {
-    asOf,timezone:"Asia/Tokyo" as const,ruleVersion:"metrics-2026-11-15-v1" as const,
-    sourcePriority:{weight:"ECLEAR_then_manual",steps:"Google_Fit_then_manual"},
+    asOf,timezone:"Asia/Tokyo" as const,ruleVersion:input.dateOnly?"metrics-2026-12-05-step-c2-v1" as const:"metrics-2026-12-04-v2" as const,
+    sourcePriority:{weight:"ECLEAR_then_manual",steps:"Google_Fit_then_manual_then_screenshot"},
     excluded:{anomalyRows:excludedAnomalies,unsupportedBodyRows:excludedUnsupported},
     windows,daily,
     disclaimer:"欠測は0ではありません。体組成は家庭用計測器の推定値、アルコール量は入力値または個人用の簡易推定です。原因・将来の体重を断定しません。"

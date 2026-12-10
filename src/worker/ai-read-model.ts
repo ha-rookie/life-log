@@ -75,8 +75,7 @@ const keyFor=(owner:string,kind:string,id:string)=>
   kind+":"+marker(JSON.stringify([owner,kind,id]));
 const revision=(id:string,values:readonly CellValue[])=>
   marker(JSON.stringify([id,...values]));
-function toJstIso(input:string):string {
-  const ms=Date.parse(input);
+function toJstIso(ms:number):string {
   if(!Number.isFinite(ms))throw Error("INVALID_TIMESTAMP");
   return new Date(ms+JST).toISOString().replace("Z","+09:00");
 }
@@ -155,7 +154,7 @@ export async function projectAiReadSnapshot(
     const type=isEclearWeightSource(w.source_id)?"eclear" as const:"manual" as const;
     const record_key=keyFor(owner,"weight",w.id);
     const row:WeightRow={generation_id,record_key,local_day:day,
-      measured_at_jst:toJstIso(w.measured_at),weight_kg:w.weight_kg,
+      measured_at_jst:toJstIso(timestamp),weight_kg:w.weight_kg,
       source_type:type,measurement_kind:"measured",value_state:"present",
       revision:revision(record_key,[w.source_id,w.source_kind,w.anomaly_flag,w.measured_at,w.weight_kg,type])};
     Read_Weight.push(row);
@@ -198,7 +197,7 @@ export async function projectAiReadSnapshot(
       abvPct:entry.abv_pct,alcohol:entry.alcohol
     });
     const record_key=keyFor(owner,"drink",entry.id);
-    Read_Drinks.push({generation_id,record_key,observed_at_jst:toJstIso(entry.observed_at),
+    Read_Drinks.push({generation_id,record_key,observed_at_jst:toJstIso(ms),
       drink_kind:publicKind,cups:entry.cups,pure_alcohol_g:a.grams,
       alcohol_value_kind:a.basis,source_type:sourceType(entry.source_id),value_state:"present",
       revision:revision(record_key,[entry.id,entry.source_id,entry.observed_at,entry.drink_kind,

@@ -376,3 +376,89 @@ footer{color:#7a8c8f;font-size:.74rem;margin:36px 0 0}
  .hypothesis-controls>div button{flex:1}
 }
 @media(max-width:340px){.hypothesis-kpis{grid-template-columns:minmax(0,1fr)}}
+
+.calendar-nav{display:flex;align-items:center;justify-content:space-between;gap:6px;margin:10px 0;flex-wrap:wrap}.calendar-nav button{min-height:40px}
+
+/* #379: mobile daily UI — isolated from shared panel button padding and nav wrapping. */
+.panel.record-calendar .calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center;align-items:stretch}
+.panel.record-calendar .calendar-grid>span{font-size:.82rem;line-height:1.4}
+.panel.record-calendar .calendar-grid button:not(.trend-granularity button):not(.trend-period-nav button):not(.manual-entry button):not(.mvp-buttons button){position:relative;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;min-width:0;width:100%;height:56px;min-height:56px;max-height:56px;padding:2px 1px;border-radius:9px;font-size:.9rem;line-height:1.2;white-space:nowrap;overflow-wrap:normal}
+.panel.record-calendar .calendar-grid button strong{font-variant-numeric:tabular-nums}
+.panel.record-calendar .calendar-grid .calendar-status{display:block;max-width:100%;white-space:nowrap;overflow-wrap:normal;font-size:10px;line-height:1.2;letter-spacing:-.02em}
+.panel.record-calendar .calendar-grid button[aria-pressed=true]{outline:2px solid #246c79;outline-offset:0;background:#d9eef1;color:#173e46}
+.panel.record-calendar .calendar-grid button:disabled{background:transparent;opacity:.48}
+.calendar-record-dot,.calendar-legend-dot{display:inline-block;width:5px;height:5px;border-radius:50%;background:#176c65;flex:none}
+.calendar-record-dot{position:absolute;right:3px;top:4px}
+.calendar-legend{margin:8px 0 4px;color:var(--muted);font-size:.7rem;line-height:1.5}
+.panel.drink-day-batch .drink-batch-grid{display:grid;gap:0;margin:12px 0 4px;min-width:0}
+.panel.drink-day-batch .drink-batch-row{display:grid;grid-template-columns:minmax(0,1fr) 44px 48px 44px 44px;gap:4px;align-items:center;min-width:0;min-height:52px;border-bottom:1px solid var(--line);padding:3px 0}
+.panel.drink-day-batch .drink-batch-row>strong{font-size:.84rem;line-height:1.35;min-width:0;overflow-wrap:anywhere;font-weight:650}
+.panel.drink-day-batch .drink-batch-heading{min-height:26px;font-size:.72rem;text-align:center;color:var(--muted);padding:0 0 4px}
+.drink-batch-heading>span:first-child{text-align:left}
+.drink-batch-count-heading{grid-column:2/5}
+.panel.drink-day-batch .drink-batch-row button:not(.trend-granularity button):not(.trend-period-nav button):not(.manual-entry button):not(.mvp-buttons button){width:44px;min-width:0;height:44px;min-height:44px;padding:0;font-size:1.1rem;line-height:1}
+.panel.drink-day-batch .drink-batch-row input:not([type=file]):not([type=checkbox]){width:100%;min-width:0;height:44px;min-height:44px;padding:4px 2px;text-align:center;font-size:16px;font-variant-numeric:tabular-nums}
+.panel.drink-day-batch .drink-batch-unknown{display:grid;place-items:center;width:44px;min-height:44px;cursor:pointer}
+.panel.drink-day-batch .drink-batch-unknown input{width:20px;height:20px;margin:0;accent-color:var(--brand)}
+.drink-batch-legend{margin:6px 0 12px}
+@media(max-width:480px){.panel.record-calendar,.panel.drink-day-batch{padding:14px 12px}.panel.record-calendar .calendar-grid{gap:3px}.panel.record-calendar h2{margin-bottom:8px}.panel.record-calendar .calendar-nav{margin:7px 0}}
+@media(max-width:340px){.panel.drink-day-batch .drink-batch-row{grid-template-columns:minmax(0,1fr) 40px 42px 40px 40px;gap:3px}.panel.drink-day-batch .drink-batch-row button:not(.trend-granularity button):not(.trend-period-nav button):not(.manual-entry button):not(.mvp-buttons button),.panel.drink-day-batch .drink-batch-unknown{width:40px}}
+
+/* #434: shared geometry for evenly inset segmented controls, not independent buttons. */
+:root{--segment-radius:13px;--segment-inset:4px;--segment-border:0px}
+.trend-granularity,.progress-period,.progress-switch{
+  border:var(--segment-border) solid transparent;border-radius:var(--segment-radius);
+  padding:var(--segment-inset);min-width:0;max-width:100%
+}
+.trend-granularity>button,
+.panel.progress-section .progress-period>button:not(.trend-granularity button):not(.trend-period-nav button):not(.manual-entry button):not(.mvp-buttons button),
+.panel.progress-section .progress-switch>button:not(.trend-granularity button):not(.trend-period-nav button):not(.manual-entry button):not(.mvp-buttons button){
+  border-radius:max(0px,calc(var(--segment-radius) - var(--segment-inset) - var(--segment-border)));
+  min-width:0;min-height:44px;white-space:normal;overflow-wrap:anywhere;line-height:1.35
+}
+.panel.record-calendar .calendar-nav button{min-height:44px}
+
+/* #440 local optional day form: no impact on ordinary input controls. */
+.optional-day-panel h2 button{min-height:44px;text-align:left;width:100%;white-space:normal}
+.optional-day-fields,.optional-day-fields fieldset{min-width:0;max-width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:12px;padding:12px;margin:12px 0}
+.optional-day-fields label{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:44px;margin:6px 0;overflow-wrap:anywhere}
+.optional-day-fields select,.optional-day-fields input[type=number],.optional-day-fields textarea{width:100%;max-width:100%;box-sizing:border-box;min-height:44px;font:inherit;font-size:16px}
+.optional-day-fields input[type=radio],.optional-day-fields input[type=checkbox]{width:20px;height:20px;flex:none}
+.optional-day-panel button{min-height:44px;white-space:normal;max-width:100%}
+
+/* #446: independent read-only analysis panel, no changes to record forms. */
+.cross-analysis-panel h2 button,.cross-analysis-panel select{width:100%;min-width:0;max-width:100%;min-height:44px;white-space:normal}
+.cross-analysis-panel select{font-size:max(16px,1rem);margin:8px 0 12px}
+.cross-analysis-panel .cross-coverage,.cross-analysis-panel .cross-comparison{min-width:0;overflow-wrap:anywhere;border-top:1px solid var(--line);padding:8px 0}
+.cross-analysis-panel .cross-results p{overflow-wrap:anywhere;margin:8px 0}
+
+/* #441: native controls and actions in existing daily record forms. */
+.manual-fields input,.drinks-panel .mvp-grid :is(input,select),
+.panel[aria-labelledby="meals-title"] .mvp-grid :is(input,select),
+.panel[aria-labelledby="outings-title"] .mvp-grid :is(input,select),
+.panel[aria-labelledby="outings-title"] .mvp-entry fieldset select {
+  width:100%;min-width:0;max-width:100%;box-sizing:border-box;
+  min-height:44px;font-size:max(16px,1rem);
+}
+.panel.drinks-panel input.drink-cups-input{min-height:48px}
+.panel[aria-labelledby="outings-title"] .mvp-entry fieldset {
+  flex:1 1 100%;min-width:0;max-width:100%;border:1px solid var(--line);
+  border-radius:12px;padding:12px;box-sizing:border-box;
+}
+.panel[aria-labelledby="outings-title"] .mvp-entry fieldset label {
+  display:flex;flex-direction:column;gap:6px;min-width:0;margin-bottom:10px;
+}
+@media(max-width:480px){
+  .manual-fields,.drinks-panel .mvp-grid,.panel[aria-labelledby="meals-title"] .mvp-grid,
+  .panel[aria-labelledby="outings-title"] .mvp-grid{grid-template-columns:minmax(0,1fr)}
+  .manual-fields label,.drinks-panel .mvp-grid label,.panel[aria-labelledby="meals-title"] .mvp-grid label,
+  .panel[aria-labelledby="outings-title"] .mvp-grid label{min-width:0;overflow-wrap:anywhere}
+  .drinks-panel button,.manual-entry button,.panel[aria-labelledby="meals-title"] button,
+  .panel[aria-labelledby="outings-title"] button{
+    min-width:0;max-width:100%;min-height:44px;white-space:normal;overflow-wrap:anywhere;
+  }
+  .panel[aria-labelledby="outings-title"] ul,.drinks-panel ul{padding-inline-start:0}
+  .panel[aria-labelledby="outings-title"] .mvp-entry span,.drinks-panel .mvp-entry span{
+    flex:1 1 100%;min-width:0;overflow-wrap:anywhere;
+  }
+}
