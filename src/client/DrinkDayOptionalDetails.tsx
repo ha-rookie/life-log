@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from "react";
+import {jstDay} from "../shared/weight-trend";
 import {emptyDetails,normalizePatch,purposes,type Details,type Patch,type Plan,type Purpose} from "../shared/drink-day-optional-details";
 type Guard={dirty:boolean;blocked:boolean};
 type Snapshot={day:string;revision:number;details:Details};
@@ -78,7 +79,7 @@ export function DrinkDayOptionalDetails({day,guard}:{day:string;guard:{current:G
   }catch{if(alive.current)setMessage("登録結果を特定できません。操作ID・選択日・権限を確認してください。未登録とは断定できません。")}
   finally{if(alive.current)setBusy(false)}
  }
- function save(){if(!snapshot||busy||pending||stale||!dirty)return;const patch=normalizePatch(changes);if(!patch){setMessage("入力範囲・予定量・メモを確認してください。");return}
+ function save(){if(!snapshot||busy||pending||stale||!dirty)return;const patch=normalizePatch(changes);if(!patch){setMessage("入力範囲・予定量・メモを確認してください。");return}if(patch.plan?.timing==="prospective"&&day!==jstDay(Date.now())){setMessage("過去日の計画変更は事後入力または事前か不明を選択してください。");return}
   const p={operationId:crypto.randomUUID(),day,expectedRevision:snapshot.revision,patch};guard.current.blocked=true;setPending(p);void resolve(p,false)}
  const disabled=busy||!!pending||stale;
  const scales=[["moodBefore","飲酒前の気分",1,5],["moodAfter","飲酒後の気分",1,5],["control","飲酒量の自己評価",1,5],["hangover","二日酔いの程度",0,3],["nextDayImpact","翌日の生活・仕事への影響",0,3]] as const;
@@ -95,7 +96,7 @@ export function DrinkDayOptionalDetails({day,guard}:{day:string;guard:{current:G
     <fieldset><legend>予定飲酒量</legend>
      <label>単位<select aria-label="予定飲酒量の単位" value={draft.unit} onChange={e=>update("unit",e.target.value as Draft["unit"])}><option value="">未記録（解除）</option><option value="cups">杯</option><option value="g">純アルコール g</option></select></label>
      {draft.unit&&<><label>予定量<input aria-label="予定飲酒量" type="number" min={0} max={draft.unit==="cups"?1000:10000} step={draft.unit==="cups"?1:"any"} value={draft.quantity} onChange={e=>update("quantity",e.target.value)}/></label>
-      <label>記録のタイミング<select value={draft.timing} onChange={e=>update("timing",e.target.value as Plan["timing"])}><option value="unknown">事前か不明</option><option value="retrospective">事後入力</option></select></label></>}
+      <label>記録のタイミング<select value={draft.timing} onChange={e=>update("timing",e.target.value as Plan["timing"])}><option value="unknown">事前か不明</option><option value="retrospective">事後入力</option>{(day===jstDay(Date.now())||draft.timing==="prospective")&&<option value="prospective">事前計画として登録（本人申告）</option>}</select></label><p className="hint">事前計画は当日のみ新規登録・変更できます。実際の飲酒開始前であることを保証しません。</p></>}
     </fieldset>
     {scales.map(([key,label,min,max])=><label key={key}>{label}<select aria-label={label} value={draft[key]??""} onChange={e=>update(key,e.target.value===""?null:Number(e.target.value))}><option value="">未記録（解除）</option>{Array.from({length:max-min+1},(_,i)=>min+i).map(n=><option key={n} value={n}>{n===0?"0：なし":n===max?n+"：高い／強い":n===1&&min===1?"1：低い":n}</option>)}</select></label>)}
     <label>自由メモ<textarea aria-label="日別自由メモ" value={draft.memo??""} onChange={e=>update("memo",e.target.value.trim()===""?null:e.target.value)} rows={3} maxLength={2000}/></label>

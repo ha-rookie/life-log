@@ -1,6 +1,6 @@
 export const purposes=["social","work","relaxation","celebration","meal","other"] as const;
 export type Purpose=typeof purposes[number];
-export type Plan={unit:"cups"|"g";quantity:number;timing:"unknown"|"retrospective"};
+export type Plan={unit:"cups"|"g";quantity:number;timing:"unknown"|"retrospective"|"prospective"};
 export type Details={purposes:Purpose[]|null;plan:(Plan&{recordedAt:string})|null;
  moodBefore:number|null;moodAfter:number|null;control:number|null;hangover:number|null;nextDayImpact:number|null;memo:string|null};
 export type Patch=Partial<Omit<Details,"plan">&{plan:Plan|null}>;
@@ -23,7 +23,7 @@ export function normalizePatch(v:unknown):Patch|null{
    if(!object(x)||!exact(x,["unit","quantity","timing"])||!(x.unit==="cups"||x.unit==="g")||
       typeof x.quantity!=="number"||!Number.isFinite(x.quantity)||x.quantity<0||
       (x.unit==="cups"? !Number.isInteger(x.quantity)||x.quantity>1000:x.quantity>10000)||
-      !(x.timing==="unknown"||x.timing==="retrospective"))return null;
+      !(x.timing==="unknown"||x.timing==="retrospective"||x.timing==="prospective"))return null;
    out[k]={unit:x.unit,quantity:x.quantity,timing:x.timing};continue;
   }
   if(k==="memo"){

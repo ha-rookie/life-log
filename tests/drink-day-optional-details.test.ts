@@ -17,7 +17,7 @@ describe("optional day details local D1",()=>{
  },60000);
  afterAll(async()=>{await platform?.dispose()},60000);
  beforeEach(async()=>{await db.prepare("DELETE FROM drink_day_optional_receipts").run();await db.prepare("DELETE FROM drink_day_optional_details").run()});
- const call=(p:string,body?:unknown,owner="owner",flag="true",origin=site,base=site,metadata="same-origin",target:OptionalDetailsDb=db)=>handleOptionalDetails(new Request(base+p,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","Origin":origin,"Sec-Fetch-Site":metadata,"X-Life-Log-Intent":"day-optional-v1"},...(body===undefined?{}:{body:JSON.stringify(body)})}),target,owner,flag);
+ const call=(p:string,body?:unknown,owner="owner",flag="true",origin=site,base=site,metadata="same-origin",target:OptionalDetailsDb=db,clock:()=>number=Date.now)=>handleOptionalDetails(new Request(base+p,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","Origin":origin,"Sec-Fetch-Site":metadata,"X-Life-Log-Intent":"day-optional-v1"},...(body===undefined?{}:{body:JSON.stringify(body)})}),target,owner,flag,clock);
  const get=()=>call(path+"?day="+day);
  const save=(n:number,r:number,p:unknown)=>call(path,data(n,r,p));
  it("distinguishes missing, explicit none and zero; patches only specified fields and clears",async()=>{
@@ -51,6 +51,30 @@ describe("optional day details local D1",()=>{
   expect((await call(path,data(3,1,{memo:"synthetic"}),"owner","true",site,site,"same-origin",broken)).status).toBe(503);
   expect((await call(path+"/receipt?operationId="+op(3))).status).toBe(404);
   expect(await (await get()).json()).toEqual(current);
+ });
+ it("accepts only current JST prospective changes and replays across midnight without changing historical plan",async()=>{
+  let ms=Date.parse("2026-01-02T14:59:00Z");
+  const send=(n:number,rev:number,patch:unknown,d="2026-01-02")=>call(path,{operationId:op(n),day:d,expectedRevision:rev,patch},"owner","true",site,site,"same-origin",db,()=>ms);
+  const readDay=()=>call(path+"?day=2026-01-02",undefined,"owner","true",site,site,"same-origin",db,()=>ms);
+  const plan={unit:"cups",quantity:0,timing:"prospective"};
+  expect((await send(9,0,{plan},"2026-01-01")).status).toBe(422);
+  const first=await send(1,0,{plan});expect(first.status).toBe(200);const receipt=await first.json();
+  expect(await (await readDay()).json()).toMatchObject({revision:1,details:{plan:{...plan,recordedAt:"2026-01-02T14:59:00.000Z"}}});
+  ms+=120000;
+  expect(await (await send(1,0,{plan})).json()).toEqual(receipt);
+  expect((await send(1,0,{plan:{...plan,quantity:2}})).status).toBe(409);
+  expect((await send(2,1,{plan,moodBefore:2})).status).toBe(200);
+  expect(await (await readDay()).json()).toMatchObject({revision:2,details:{plan:{recordedAt:"2026-01-02T14:59:00.000Z"}}});
+  expect((await send(3,2,{plan:{...plan,quantity:2}})).status).toBe(422);
+  expect((await send(3,2,{plan:{...plan,timing:"retrospective",quantity:2}})).status).toBe(200);
+  expect(await (await readDay()).json()).toMatchObject({revision:3,details:{plan:{timing:"retrospective",recordedAt:"2026-01-02T15:01:00.000Z"}}});
+  expect((await send(4,3,{plan:null})).status).toBe(200);
+  expect(await (await readDay()).json()).toMatchObject({revision:4,details:{plan:null}});
+  expect(await (await call(path+"/receipt?operationId="+op(1))).json()).toEqual(receipt);
+  expect((await send(5,0,{plan},"2026-01-03")).status).toBe(200);
+  ms+=1000;
+  expect((await send(6,1,{plan:{...plan,quantity:3}},"2026-01-03")).status).toBe(200);
+  expect(await (await call(path+"?day=2026-01-03",undefined,"owner","true",site,site,"same-origin",db,()=>ms)).json()).toMatchObject({revision:2,details:{plan:{quantity:3,recordedAt:"2026-01-02T15:01:01.000Z"}}});
  });
  it("denies non-owner, remote and malformed before mutation; rejects invalid day and fields",async()=>{
   const payload=data(1,0,{hangover:0});
