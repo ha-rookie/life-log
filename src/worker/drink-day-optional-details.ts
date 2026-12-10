@@ -9,7 +9,7 @@ const headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nos
 const json=(data:unknown,status=200)=>Response.json(data,{status,headers});
 const fail=(error:string,status=422)=>json({error},status);
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const validDay=(v:unknown):v is string=>typeof v==="string"&&parseDay(v)!==null&&v<=jstDay(Date.now());
+const validDay=(v:unknown,now:number):v is string=>typeof v==="string"&&parseDay(v)!==null&&v<=jstDay(now);
 const digest=async(s:string)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(s))),b=>b.toString(16).padStart(2,"0")).join("");
 const receiptView=(r:Receipt)=>({status:"saved",operationId:r.operation_id,day:r.local_day,revision:r.revision,recordedAt:r.recorded_at});
 const receipt=(db:OptionalDetailsDb,o:string,op:string)=>db.prepare("SELECT operation_id,local_day,revision,recorded_at,salt,request_digest FROM drink_day_optional_receipts WHERE owner_id=? AND operation_id=?").bind(o,op).first<Receipt>();
@@ -22,7 +22,7 @@ async function parseBody(req:Request):Promise<unknown>{
  const raw=await req.text();if(new TextEncoder().encode(raw).length>8192)return null;
  try{return JSON.parse(raw)}catch{return null}
 }
-export async function handleOptionalDetails(req:Request,db:OptionalDetailsDb,owner:string,flag?:string):Promise<Response>{
+export async function handleOptionalDetails(req:Request,db:OptionalDetailsDb,owner:string,flag?:string,clock:()=>number=Date.now):Promise<Response>{
  const u=new URL(req.url),path=u.pathname,method=req.method;
  if(owner!=="owner"||flag!=="true"||!["localhost","127.0.0.1","[::1]"].includes(u.hostname)||
   !["http:","https:"].includes(u.protocol)||req.headers.get("Sec-Fetch-Site")!=="same-origin"||
@@ -35,21 +35,24 @@ export async function handleOptionalDetails(req:Request,db:OptionalDetailsDb,own
    if([...u.searchParams.keys()].length!==1||!u.searchParams.has(key))return fail("QUERY");
    const v=u.searchParams.get(key)!;
    if(key==="operationId"){if(!uuid.test(v))return fail("OPERATION");const r=await receipt(db,owner,v);return r?json(receiptView(r)):fail("NOT_FOUND",404);}
-   if(!validDay(v))return fail("DAY");
+   if(!validDay(v,clock()))return fail("DAY");
    const row=await read(db,owner,v);return json({day:v,revision:row?.revision??0,details:details(row)});
   }
   if(method!=="POST"||path.endsWith("/receipt"))return fail("METHOD",405);
   if(u.search)return fail("QUERY");
   const p=await parseBody(req);
   if(!isObject(p)||!exact(p,["operationId","day","expectedRevision","patch"])||typeof p.operationId!=="string"||
-    !uuid.test(p.operationId)||!validDay(p.day)||typeof p.expectedRevision!=="number"||!Number.isSafeInteger(p.expectedRevision)||
+    !uuid.test(p.operationId)||typeof p.day!=="string"||parseDay(p.day)===null||typeof p.expectedRevision!=="number"||!Number.isSafeInteger(p.expectedRevision)||
     p.expectedRevision<0||p.expectedRevision>=Number.MAX_SAFE_INTEGER)return fail("PAYLOAD");
   const patch=normalizePatch(p.patch);if(!patch)return fail("PATCH");
   const op=p.operationId,day=p.day,rev=p.expectedRevision,canonical=JSON.stringify([day,rev,patch]);
   const replay=async(r:Receipt)=>await digest(JSON.stringify([r.salt,canonical]))===r.request_digest?json(receiptView(r)):fail("OPERATION_CONFLICT",409);
   const prior=await receipt(db,owner,op);if(prior)return replay(prior);
   const current=await read(db,owner,day);if((current?.revision??0)!==rev)return fail("STALE_REVISION",409);
-  const at=new Date().toISOString(),next=applyPatch(details(current),patch,at),salt=crypto.randomUUID(),hash=await digest(JSON.stringify([salt,canonical]));
+  const now=clock(),at=new Date(now).toISOString(),old=details(current),next=applyPatch(old,patch,at);
+  if(!validDay(day,now))return fail("DAY");
+  if(next.plan?.timing==="prospective"&&next.plan!==old.plan&&day!==jstDay(now))return fail("PLAN_DAY");
+  const salt=crypto.randomUUID(),hash=await digest(JSON.stringify([salt,canonical]));
   // CHECK(revision>0) fails inside the atomic batch if another operation moved the revision.
   // A conflicting operation UUID also aborts the entire batch; no raw payload in receipt.
   try{await db.batch([
