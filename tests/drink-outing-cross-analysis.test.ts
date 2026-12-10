@@ -27,6 +27,27 @@ describe("cross analysis observed-only",()=>{
   expect(r.plan.groups).toMatchObject([{unit:"cups",timing:"unknown",observed:0},{unit:"cups",timing:"retrospective",observed:1,median:null},{unit:"g",timing:"unknown",observed:1,median:null},{unit:"g",timing:"retrospective",observed:0}]);
   expect(r.outings).toMatchObject({recordedEvents:4,ratedEvents:3,missingRatings:1,allRatedDays:1,partialRatingDays:1,ratingVolume:{lowerThan4VsAtLeast4:{cups:{qualified:false,right:{observed:1,median:null}}}}});
  });
+ it("classifies prospective declarations against known timed evidence, not actual drinking start",()=>{
+  const plan=(d:string,unit="cups")=>({unit,quantity:1,timing:"prospective",recordedAt:d+"T10:00:00.000Z"});
+  const opts=Array.from({length:7},(_,i)=>optional(day(i),plan(day(i),i===6?"g":"cups")));
+  const early={...timed(day(1)),observed_at:day(1)+"T18:00:00+09:00"},equal={...timed(day(2)),observed_at:day(2)+"T19:00:00+09:00"};
+  const drinks=[timed(day(0)),early,equal,timed(day(3)),timed(day(4)),timed(day(6))];
+  const dateOnly=[batch(day(3),"additional"),{...batch(day(6),"unresolved"),projection:{...batch(day(6),"unresolved").projection!,active:false}}];
+  const r=buildCrossAnalysis({...empty,drinks,optional:opts,dateOnly,lifestyles:[life(day(4),1,2)]},from,to,drinkStatus);
+  expect(r.version).toBe(2);
+  expect(r.plan.groups.every(g=>g.eligible===0)).toBe(true);
+  expect(r.plan.prospectiveGroups).toMatchObject([{unit:"cups",precedence:"before_known_timed",eligible:1,observed:1,median:null},{unit:"cups",precedence:"not_before_known_timed",eligible:2,observed:2},{unit:"cups",precedence:"unknown",eligible:3},{unit:"g",precedence:"before_known_timed",eligible:1},{unit:"g",precedence:"not_before_known_timed",eligible:0},{unit:"g",precedence:"unknown",eligible:0}]);
+  expect(r.plan.prospectiveGroups.reduce((n,g)=>n+g.eligible,0)+r.plan.unrecordedDays).toBe(7);
+  const late=buildCrossAnalysis({...empty,drinks:[...drinks,{...timed(day(0)),observed_at:day(0)+"T17:00:00+09:00"}],optional:opts,dateOnly,lifestyles:[life(day(4),1,2)]},from,to,drinkStatus);
+  expect(late.plan.prospectiveGroups[0].eligible).toBe(0);expect(late.plan.prospectiveGroups[1].eligible).toBe(3);
+  const uncertain=buildCrossAnalysis({...empty,drinks:[timed(day(0)),timed(day(1)),{...timed(day(2)),observed_at:day(2)+"T20:00:00"}],optional:[optional(day(0),{...plan(day(0)),recordedAt:"invalid"}),optional(day(1),plan(day(1))),optional(day(2),plan(day(2)))],lifestyles:[life(day(1),0,0)]},from,to,drinkStatus);
+  expect(uncertain.plan.prospectiveGroups[2]).toMatchObject({eligible:3,conflict:1});
+ });
+ it("suppresses prospective medians below five observed pairs",()=>{
+  const input={...empty,drinks:Array.from({length:5},(_,i)=>timed(day(i))),optional:Array.from({length:5},(_,i)=>optional(day(i),{unit:"cups",quantity:1,timing:"prospective",recordedAt:day(i)+"T10:00:00.000Z"}))};
+  expect(buildCrossAnalysis(input,from,to,drinkStatus).plan.prospectiveGroups[0]).toMatchObject({observed:5,median:1});
+  expect(buildCrossAnalysis({...input,drinks:input.drinks.slice(0,4)},from,to,drinkStatus).plan.prospectiveGroups[0]).toMatchObject({observed:4,median:null});
+ });
  it("uses strict next completed JST day across month and excludes today",()=>{
   const r=buildCrossAnalysis({...empty,lifestyles:[life(day(3),0,0),life(day(5),0,0),life(day(6),0,0)],steps:[{local_day:day(4),steps:0,source_id:"fit"},{local_day:day(4),steps:999,source_id:"manual:steps"},{local_day:day(7),steps:100,source_id:"fit"}],optional:[optional(day(3),null,0)]},from,to,drinkStatus);
   expect(r.outcomes.find(x=>x.metric==="nextSteps")).toMatchObject({outside:1,right:{eligible:2,observed:1,missing:1,median:null}});

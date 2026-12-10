@@ -97,7 +97,7 @@ async function intercept(p){
  else if(path==="/api/drink-outing-analysis"){
   crossCalls++;assert.equal(p.request.method,"GET");
   const n=Number(url.searchParams.get("days"));const c={eligible:1,observed:1,missing:0,partial:0,conflict:0,median:null},z={eligible:1,observed:0,missing:1,partial:0,conflict:0,median:null},pair={qualified:false,left:c,right:z};
-  data={version:1,from:"2026-01-01",to:"2026-01-28",timezone:"Asia/Tokyo",days:n,minimumPairs:5,drinking:{yes:1,no:1,unknown:n-2,conflict:0,cups:c,enteredGrams:z},plan:{unrecordedDays:n-1,groups:["cups","g"].flatMap(unit=>["unknown","retrospective"].map(timing=>({unit,timing,...z})))},outings:{recordedEvents:2,ratedEvents:1,missingRatings:1,distribution:[1,2,3,4,5].map(score=>({score,count:score===4?1:0})),daysWithRecordedEvents:1,allRatedDays:0,partialRatingDays:1,ratingVolume:{lowerThan4VsAtLeast4:{cups:pair,enteredGrams:pair}}},outcomes:["moodChange","control","hangover","impact","nextSteps","nextWeightDelta"].map(metric=>({metric,outside:0,drinkingStatusMissing:n-2,drinkingStatusConflict:0,...pair})),monthly:"separate_existing_LC4"};
+  data={version:2,from:"2026-01-01",to:"2026-01-28",timezone:"Asia/Tokyo",days:n,minimumPairs:5,drinking:{yes:1,no:1,unknown:n-2,conflict:0,cups:c,enteredGrams:z},plan:{unrecordedDays:n-1,groups:["cups","g"].flatMap(unit=>["unknown","retrospective"].map(timing=>({unit,timing,...z,eligible:0,missing:0}))),prospectiveGroups:["cups","g"].flatMap(unit=>["before_known_timed","not_before_known_timed","unknown"].map(precedence=>({unit,precedence,...(unit==="cups"&&precedence==="before_known_timed"?c:{...z,eligible:0,missing:0})})))},outings:{recordedEvents:2,ratedEvents:1,missingRatings:1,distribution:[1,2,3,4,5].map(score=>({score,count:score===4?1:0})),daysWithRecordedEvents:1,allRatedDays:0,partialRatingDays:1,ratingVolume:{lowerThan4VsAtLeast4:{cups:pair,enteredGrams:pair}}},outcomes:["moodChange","control","hangover","impact","nextSteps","nextWeightDelta"].map(metric=>({metric,outside:0,drinkingStatusMissing:n-2,drinkingStatusConflict:0,...pair})),monthly:"separate_existing_LC4"};
   if(crossFail){crossFail=false;code=503;data={error:"DATA_UNAVAILABLE"};}
  }
  else if(path==="/api/mvp/export"){data={synthetic:"CSV response"};}
@@ -666,6 +666,26 @@ try{
  await wait(()=>contains("過去の登録Receiptを確認しました"),"historical receipt recovered");
  assert.equal(await js("document.querySelector('select[aria-label=二日酔いの程度]').value"),"","historical receipt does not overwrite cleared current value");
  await click("日別の追加情報（任意）");
+ // #450: current day prospective is opt-in; historical day never offers a new declaration.
+ await click("日別の追加情報（任意）");await wait(()=>js("!!document.querySelector('select[aria-label=予定飲酒量の単位]')"),"past plan opened");
+ await js("(()=>{const e=document.querySelector('select[aria-label=予定飲酒量の単位]');e.value='cups';e.dispatchEvent(new Event('change',{bubbles:true}))})()");
+ assert.equal(await js("!!document.querySelector('.optional-day-panel option[value=prospective]')"),false);
+ await js("(()=>{const e=document.querySelector('select[aria-label=予定飲酒量の単位]');e.value='';e.dispatchEvent(new Event('change',{bubbles:true}))})()");
+ await click("日別の追加情報（任意）");
+ await js("[...document.querySelectorAll('.calendar-nav button')].find(b=>b.textContent==='翌日').click()");
+ const planToday=new Date(Date.now()+9*3600000).toISOString().slice(0,10);
+ await wait(()=>js("document.querySelector('[data-selected-day]').dataset.selectedDay==="+JSON.stringify(planToday)),"current plan day");
+ await click("日別の追加情報（任意）");await wait(()=>js("!!document.querySelector('select[aria-label=予定飲酒量の単位]')"),"today plan opened");
+ await js("(()=>{const e=document.querySelector('select[aria-label=予定飲酒量の単位]');e.value='cups';e.dispatchEvent(new Event('change',{bubbles:true}))})()");
+ await wait(()=>js("!!document.querySelector('.optional-day-panel option[value=prospective]')"),"prospective choice");
+ assert.equal(await js("document.querySelector('.optional-day-panel option[value=unknown]').parentElement.value"),"unknown");
+ await js("(()=>{const e=document.querySelector('.optional-day-panel option[value=prospective]').parentElement;e.value='prospective';e.dispatchEvent(new Event('change',{bubbles:true}));const q=document.querySelector('input[aria-label=予定飲酒量]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(q,'0');q.dispatchEvent(new Event('input',{bubbles:true}));})()");
+ await click("任意情報を保存");await wait(()=>contains("登録結果を確認しました"),"prospective plan saved");
+ assert.equal(optionalRows.get(planToday).details.plan.timing,"prospective");assert.equal(optionalRows.get(planToday).details.plan.quantity,0);
+ await click("日別の追加情報（任意）");
+ await js("[...document.querySelectorAll('.calendar-nav button')].find(b=>b.textContent==='前日').click()");
+ await wait(()=>js("document.querySelector('#steps-day').value==="+JSON.stringify(jstYesterday)),"restore yesterday");
+ console.log("PASS #450 PROSPECTIVE_PLAN_UI: opt-in, current day, zero, historical choice blocked");
  console.log("PASS #448 OPTIONAL_RECEIPT_RECOVERY: manual UUID, unknown and historical vs current state");
  console.log("PASS #440 OPTIONAL_DAY_UI: collapsed, 360/390/430, explicit zero, uncertain receipt, conflict, clear");
  // A fresh one-cup tequila shot is estimated as 9.6g; no ml/ABV entered.
@@ -805,7 +825,7 @@ try{
  await wait(()=>contains("飲酒・交流の横断分析"),"cross panel enabled");assert.equal(crossCalls,0);
  await click("飲酒・交流の横断分析");assert.equal(crossCalls,0);
  await click("横断分析を取得");await wait(()=>contains("明示的な非飲酒 1日"),"cross result");
- assert(await contains("各群5件以上"));assert(await contains("未記録 26日"));
+ assert(await contains("各群5件以上"));assert(await contains("未記録 26日"));assert(await contains("既知の時刻付き飲酒記録より先に登録処理"));assert(await contains("先行していない既知の記録あり"));assert(await contains("先行性不明"));
  for(const width of [360,390,430]){
   await cmd("Emulation.setDeviceMetricsOverride",{width,height:844,deviceScaleFactor:2,mobile:true});
   await wait(()=>js("window.innerWidth==="+width),"cross viewport");
