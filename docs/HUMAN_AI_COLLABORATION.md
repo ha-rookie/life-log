@@ -185,6 +185,18 @@ Template backflow may be considered when evidence shows at least one of the foll
 
 **STOP:** If Template backflow would require carrying tester identity or other unnecessary personal information into the Template Repository, remove or anonymize that information before proceeding.
 
+## GR-010 Evidence minimization / Human-readable progress
+
+Keep raw evidence and Human-facing reports separate. The Human needs decisions, verified outcomes, remaining work and approval boundaries, not a transcript of tool calls.
+
+- Prefer exact repository, path, SHA, run/job ID, fields and bounded ranges when the operation supports them. If a complete tree or log is needed for correctness, fetch it once, compare/filter/aggregate it within the tool execution where possible, and return only the necessary fields, counts, differences and evidence links. Do not print the entire result merely to inspect it.
+- Do not echo recursive tree listings, raw API JSON, base64, full logs or unrelated records into progress/final replies, Notion, or the development portal. Never include secrets, credentials, raw personal data or unnecessary sensitive values. For a failure, show only a minimal redacted excerpt if needed to explain the cause.
+- Report completed changes, exact required SHA/IDs, CI pass/fail/skip/pending counts, blockers and unverified items, evidence URLs, next action and Human Gate when applicable. A successful fetch is not proof of successful execution. Reuse existing evidence under GR-008; do not omit a required complete comparison, mandatory check or approval to shorten the report.
+- Example: for a recursive Git tree comparison, verify completeness and compare every non-tree path, mode and blob SHA in the tool execution. Report only whether the tree was complete, number of changed paths, unexpected paths, planned blob matches and relevant commit/tree SHA. Do not display the complete tree.
+- If a connector or client surfaces raw tool output outside AI-controlled reporting, state that limitation and use a narrower or filtered operation when available. Do not claim that this policy fixes the client, guarantees hidden tool output or reduces billed usage; actual cause and savings require separate evidence. Do not introduce a new log store, monitoring loop or verification-only PR.
+
+**STOP:** Before returning a tool result to the Human, filter it to the minimum evidence needed for the current decision. If redaction cannot preserve safety and correctness, do not reproduce the raw result; provide the safe summary, evidence reference and limitation instead.
+
 ## Recurrence handling
 
 When the Human reports a repeated violation:
