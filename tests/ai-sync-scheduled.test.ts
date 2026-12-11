@@ -2,6 +2,7 @@ import {beforeAll,describe,expect,it} from "vitest";
 import {projectAiReadSnapshot,type AiReadDb,type AiReadOptions} from "../src/worker/ai-read-model";
 import {
   FakeSheets,buildAtomicBatch,prepareSheetSnapshot,verifyReadSnapshot,
+  initialDailyWindow,INITIAL_DAILY_PROFILE,
   type Prepared,type Layout,type Tab
 } from "../src/worker/ai-sheet-snapshot";
 import {
@@ -140,6 +141,17 @@ async function setup(days=30,gen="synthetic_b3_001",script:Scenario[]=[200]){
   return {source,original,prepared,ly,fake,api,delays,context};
 }
 
+async function dailySetup(now=NOW,gen="synthetic_a2_daily_01",
+  source=new FakeOwnerD1(),fake=new FakeSheets(),script:Scenario[]=[200]){
+  const options={...initialDailyWindow(now),generatedAtUtc:new Date(now).toISOString(),generationId:gen};
+  const ly=layout(),original=await projectAiReadSnapshot(source.db,OWNER,options);
+  const prepared=await prepareSheetSnapshot(original),api=gateway(fake,prepared,ly,[...script]);
+  const context:ScheduledReadContext={db:source.db,trustedOwner:OWNER,options,
+    profile:INITIAL_DAILY_PROFILE,spreadsheetId:"synthetic_sheet_1234567890",layout:ly,
+    identity:identity(),tokenTransport:token(),sheet:api.gateway,cpuMeter:cpu,trustedNowMs:now,
+    pause:async()=>{}};
+  return {source,original,prepared,ly,fake,api,context};
+}
 describe("B3 scheduled-only pipeline, no actual network/D1/Google/Cron",()=>{
   beforeAll(async()=>{
     keypair=await crypto.subtle.generateKey({
@@ -147,6 +159,85 @@ describe("B3 scheduled-only pipeline, no actual network/D1/Google/Cron",()=>{
       publicExponent:new Uint8Array([1,0,1]),hash:"SHA-256"
     },true,["sign","verify"]) as CryptoKeyPair;
   },60000);
+
+  it("A2-01: exact completed JST window from trusted clock across midnight/year/leap day",()=>{
+    expect(initialDailyWindow(Date.parse("2026-12-11T14:59:59.999Z")))
+      .toEqual({from:"2026-11-11",to:"2026-12-10"});
+    expect(initialDailyWindow(Date.parse("2026-12-11T15:00:00.000Z")))
+      .toEqual({from:"2026-11-12",to:"2026-12-11"});
+    expect(initialDailyWindow(Date.parse("2025-12-31T15:00:00.000Z")))
+      .toEqual({from:"2025-12-02",to:"2025-12-31"});
+    expect(initialDailyWindow(Date.parse("2024-02-29T15:00:00.000Z")))
+      .toEqual({from:"2024-01-31",to:"2024-02-29"});
+    expect(()=>initialDailyWindow(NaN)).toThrow("INVALID_DAILY_CLOCK");
+  });
+  it("A2-01: wrong range, today, backdated or future generation time reject before D1 or transport",async()=>{
+    for(const changed of [{from:date(-30)},{to:date(1)},{to:date(-1)},
+      {generatedAtUtc:new Date(NOW-1000).toISOString()},
+      {generatedAtUtc:new Date(NOW+1000).toISOString()}]){
+      const s=await dailySetup(),before=s.source.batches;
+      Object.assign(s.context.options,changed);
+      s.context.sheet.probe=async()=>{throw Error("UNEXPECTED_PROBE");};
+      s.context.tokenTransport={exchange:async()=>{throw Error("UNEXPECTED_TOKEN");}};
+      expect(await scheduled(s.context)).toMatchObject({status:"rejected",reason:"INVALID_DAILY_WINDOW",subrequests:0});
+      expect(s.source.batches).toBe(before);
+      expect(s.api.calls).toHaveLength(0);
+    }
+  });
+  it("A2-02/03: rollover replaces current 30-day generation, applies late correction and excludes expired events",async()=>{
+    const source=new FakeOwnerD1(),fake=new FakeSheets();
+    source.weights.push({id:"expired",owner_id:OWNER,measured_at:date(-29)+"T08:00:00+09:00",
+      weight_kg:71,source_id:"eclear",source_kind:"measured",anomaly_flag:0});
+    const first=await dailySetup(NOW,"synthetic_daily_first",source,fake);
+    expect((await scheduled(first.context)).status).toBe("sheet_copy_verified");
+    expect(first.original.rows.Read_Weight.some(w=>w.local_day===date(-29))).toBe(true);
+    expect(first.original.rows.Read_Steps.at(-1)?.steps).toBe(0);
+    source.steps[0].steps=123;
+    const next=await dailySetup(NOW+86400000,"synthetic_daily_next",source,fake);
+    expect((await scheduled(next.context)).status).toBe("sheet_copy_verified");
+    expect(next.api.calls).toHaveLength(1);
+    expect(next.api.calls[0].body.requests).toHaveLength(7);
+    for(const request of next.api.calls[0].body.requests)
+      expect(request.updateCells.range.endRowIndex).toBe(1100);
+    for(const tab of ["Read_Steps","Read_Meals","Read_DrinkDays"] as const){
+      expect(next.original.rows[tab]).toHaveLength(30);
+      expect(next.original.rows[tab][0].local_day).toBe(date(-28));
+      expect(next.original.rows[tab].at(-1)?.local_day).toBe(date(1));
+    }
+    expect(next.original.rows.Read_Weight.some(w=>w.local_day===date(-29))).toBe(false);
+    expect(next.original.rows.Read_Steps.at(-2)?.steps).toBe(123);
+    expect(next.original.rows.Read_Steps.at(-1)?.steps).toBeNull();
+    expect(source.writes).toBe(0);
+    expect((await fake.readTab("Read_Weight",next.original.generation_id))).toHaveLength(3);
+    expect(await verifyReadSnapshot(fake,new Date(NOW+86400000).toISOString(),undefined,INITIAL_DAILY_PROFILE))
+      .toMatchObject({consistency:"consistent",coverageStatus:"matches",coverage:{
+        from_jst:date(-28),to_jst:date(1),data_through_jst:date(1),incomplete_day_jst:null}});
+  });
+  it("A2-04: same-window second generation, stale occupied copy and wrong-width prior copy stop",async()=>{
+    const first=await dailySetup();
+    expect((await scheduled(first.context)).status).toBe("sheet_copy_verified");
+    expect((await scheduled(first.context)).status).toBe("already");
+    const same=await dailySetup(NOW,"synthetic_daily_second",first.source,first.fake);
+    expect(await scheduled(same.context)).toMatchObject({status:"rejected",reason:"DAILY_WINDOW_ALREADY_PUBLISHED"});
+    expect(same.api.calls).toHaveLength(0);
+    const stale=await dailySetup(NOW+2*86400000,"synthetic_daily_stale",first.source,first.fake);
+    expect(await scheduled(stale.context)).toMatchObject({status:"rejected",reason:"UNVERIFIED_PREVIOUS_COPY"});
+    expect(stale.api.calls).toHaveLength(0);
+    const wide=await setup(90,"synthetic_daily_wide");
+    expect((await scheduled(wide.context)).status).toBe("sheet_copy_verified");
+    const blocked=await dailySetup(NOW,"synthetic_daily_blocked",wide.source,wide.fake);
+    expect(await scheduled(blocked.context)).toMatchObject({status:"rejected",reason:"UNVERIFIED_PREVIOUS_COPY"});
+    expect(blocked.api.calls).toHaveLength(0);
+  });
+  it("A2-04: budget rejection and lost acknowledgement stay bounded",async()=>{
+    const capped=await dailySetup();
+    capped.context.cpuMeter={usedMs:()=>11};
+    expect(await scheduled(capped.context)).toMatchObject({status:"rejected",reason:"CPU_BUDGET"});
+    expect(capped.api.calls).toHaveLength(0);
+    const lost=await dailySetup(NOW,"synthetic_daily_lost",new FakeOwnerD1(),new FakeSheets(),["after-apply-timeout"]);
+    expect(await scheduled(lost.context)).toMatchObject({status:"unknown",reason:"SHEETS_RESPONSE_UNKNOWN"});
+    expect(lost.api.calls).toHaveLength(1);
+  });
 
   it("S01: real B1 producer through B2 one-request manifest to Fake Sheets and readback",async()=>{
     const s=await setup();

@@ -2,7 +2,7 @@ import { describe,it,expect } from "vitest";
 import type { AiReadSnapshot, AiReadRows } from "../src/worker/ai-read-model";
 import {
   HEADERS,READ_TABS,FakeSheets,prepareSheetSnapshot,readModelDigest,
-  verifyReadSnapshot,buildAtomicBatch,publishFake,
+  verifyReadSnapshot,buildAtomicBatch,publishFake,INITIAL_DAILY_PROFILE,
   type Layout,type Tab
 } from "../src/worker/ai-sheet-snapshot";
 
@@ -62,6 +62,47 @@ const fresh=async(days=30,gen="synthetic_g001",weight=false)=>
   prepareSheetSnapshot(await synthetic(days,gen,weight));
 
 describe("Phase B2 offline fake Sheets snapshot publication / validation",()=>{
+ it("A2-03: verified coverage and freshness are separate; lagging daily window not current",async()=>{
+   const s=await synthetic(30);
+   s.generated_at_utc=new Date(Date.parse(utc)).toISOString();
+   s.generation_digest=await readModelDigest(s);
+   const fake=new FakeSheets(),p=await prepareSheetSnapshot(s);
+   await fake.publishAtomic(p,layout());
+   const check=(ms:number)=>verifyReadSnapshot(fake,new Date(ms).toISOString(),undefined,INITIAL_DAILY_PROFILE);
+   const now=Date.parse(utc);
+   expect(await check(now)).toMatchObject({consistency:"consistent",coverageStatus:"matches",
+     freshness:"claimed_fresh",authority:"sheet-copy-only",coverage:{
+       from_jst:s.coverage_from_jst,to_jst:s.coverage_to_jst,data_through_jst:s.coverage_to_jst,
+       incomplete_day_jst:null,generated_at_utc:s.generated_at_utc}});
+   expect(await check(now+DAY)).toMatchObject({consistency:"unverified",reason:"COVERAGE_LAGGING",
+     coverageStatus:"lagging",freshness:"claimed_fresh"});
+   expect(await check(now+2*DAY)).toMatchObject({consistency:"unverified",reason:"STALE_SNAPSHOT",
+     coverageStatus:"lagging",freshness:"stale"});
+   expect(await verifyReadSnapshot(fake,undefined,undefined,INITIAL_DAILY_PROFILE))
+     .toMatchObject({consistency:"unverified",reason:"INVALID_FRESHNESS_REFERENCE"});
+   expect(await verifyReadSnapshot(fake)).toMatchObject({consistency:"consistent",coverageStatus:"not_checked"});
+ });
+ it("A2-03: valid digest with wrong width or through date is not a valid initial profile",async()=>{
+   for(const s of [await synthetic(90),await synthetic(30)]){
+     s.generated_at_utc=new Date(Date.parse(utc)).toISOString();
+     if(s.rows.Read_Steps.length===30)s.data_through_jst=dayAt(28,30);
+     s.generation_digest=await readModelDigest(s);
+     const fake=new FakeSheets();
+     await fake.publishAtomic(await prepareSheetSnapshot(s),layout());
+     expect(await verifyReadSnapshot(fake,s.generated_at_utc,undefined,INITIAL_DAILY_PROFILE))
+       .toMatchObject({consistency:"unverified",reason:"COVERAGE_MISMATCH",coverageStatus:"mismatch",
+         freshness:"claimed_fresh"});
+   }
+ });
+ it("A2-03: tampered coverage never exposed as verified metadata",async()=>{
+   const s=await synthetic(30);
+   const fake=new FakeSheets(),p=await prepareSheetSnapshot(s);
+   await fake.publishAtomic(p,layout());
+   const row=p.workbook.Meta.findIndex(r=>r[0]==="coverage_to_jst");
+   fake.tamperActive("Meta",row,1,"2026-11-21");
+   expect(await verifyReadSnapshot(fake,utc,undefined,INITIAL_DAILY_PROFILE))
+     .toMatchObject({consistency:"unverified",coverage:null,coverageStatus:"not_checked"});
+ });
  it("B01: exact A1 header order, explicit zero/NULL, no Commands/Results, no owner PII",async()=>{
    const p=await fresh(30,"synthetic_g001",true);
    expect(Object.keys(p.workbook).sort()).toEqual([...tabNames].sort());
