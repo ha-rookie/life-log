@@ -21,8 +21,8 @@ function budgetedDb(db:AiReadDb&HealthDb,charge:()=>void):AiReadDb&HealthDb{
   const w:Bound={first<T>(){charge();return stmt.first<T>()},all<T>(){charge();return stmt.all<T>()},run(){charge();return stmt.run()}};
   originals.set(w,stmt);return w;
  };
- const facade={prepare(sql:string){return {bind(...args:unknown[]){return wrap(db.prepare(sql).bind(...args))}}},async batch(stmts:Bound[]){
-  const actual=stmts.map(s=>{const raw=originals.get(s);if(!raw)throw Error("DB_SCOPE");return raw});charge();return db.batch(actual);
+ const facade={prepare(sql:string){return {bind(...args:unknown[]){return wrap((db as HealthDb).prepare(sql).bind(...args))}}},async batch(stmts:Bound[]){
+  const actual=stmts.map(s=>{const raw=originals.get(s);if(!raw)throw Error("DB_SCOPE");return raw});charge();return (db as HealthDb).batch(actual);
  }};
  return facade as unknown as AiReadDb&HealthDb;
 }
@@ -30,7 +30,7 @@ type RunnerResult={status:"sheet_copy_verified"|"already"|"rejected"|"unknown";r
 const exact=(v:unknown,ks:readonly string[]):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v)&&Object.keys(v).length===ks.length&&ks.every(k=>Object.hasOwn(v,k));
 const int=(v:unknown,min:number,max:number):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=min&&v<=max;
 const hash=async(v:unknown)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(v)))),b=>b.toString(16).padStart(2,"0")).join("");
-const clock=(n:number)=>int(n,Date.UTC(2020,0,1),Date.UTC(2100,0,1)-1);
+const clock=(n:unknown):n is number=>int(n,Date.UTC(2020,0,1),Date.UTC(2100,0,1)-1);
 const dailyAfter=(n:number)=>Math.floor((n+3*3600000)/DAY)*DAY-3*3600000+DAY; // 06:00 JST
 const pollAfter=(n:number)=>Math.floor(n/POLL)*POLL+POLL;
 function config(raw:string|undefined,id:string,now:number):Config{
