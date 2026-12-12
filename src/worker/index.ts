@@ -23,6 +23,7 @@ import {handleDrinkOutingAnalysis} from "./drink-outing-cross-analysis";
 import {handleFirstHouseholdImport,firstHouseholdCapabilities} from "./life-capital-first-import-route";
 import {PERSONAL_PREFIX,handlePersonalCapital,type PersonalDb} from "./life-capital-personal";
 import {LC_BROWSER_PREFIX,handleLifeCapitalBrowser} from "./life-capital-browser-route";
+import {HEALTH_OWNER_PREFIX,healthOwnerCapabilities,handleHealthOwner} from "./ai-health-owner-route";
 import {FIRST_MCP_PREFIX,handleFirstHouseholdMcp,householdMcpCapabilities,type HouseholdMcpConfig} from "./life-capital-first-mcp-route";
 
 export interface Env extends AccessEnv {
@@ -68,6 +69,11 @@ export interface Env extends AccessEnv {
   LC_FIRST_WRITE_ENABLED?: string;
   LC_FIRST_REMOTE_TARGET?: string;
   LC_FIRST_REMOTE_ORIGIN?: string;
+  AI_HEALTH_LOCAL_ONLY?: string;
+  AI_HEALTH_READ_ENABLED?: string;
+  AI_HEALTH_WRITE_ENABLED?: string;
+  AI_HEALTH_WORKBOOK_ID?: string;
+  AI_HEALTH_PAUSE_CUTOFF?: string;
   LC_BROWSER_LOCAL_ONLY?: string;
   LC_BROWSER_READ_ENABLED?: string;
   LC_BROWSER_WRITE_ENABLED?: string;
@@ -135,6 +141,11 @@ export function createHandler(authorize: Authorizer = verifyOwner) {
         const firstConfig={localOnly:env.LC_FIRST_LOCAL_ONLY,read:env.LC_FIRST_READ_ENABLED,write:env.LC_FIRST_WRITE_ENABLED,
           target:env.LC_FIRST_REMOTE_TARGET,origin:env.LC_FIRST_REMOTE_ORIGIN,passkey:true};
         const browserConfig={localOnly:env.LC_BROWSER_LOCAL_ONLY,read:env.LC_BROWSER_READ_ENABLED,write:env.LC_BROWSER_WRITE_ENABLED,target:env.LC_FIRST_REMOTE_TARGET,origin:env.LC_FIRST_REMOTE_ORIGIN,passkey:true};
+        const healthConfig={localOnly:env.AI_HEALTH_LOCAL_ONLY,read:env.AI_HEALTH_READ_ENABLED,write:env.AI_HEALTH_WRITE_ENABLED,target:env.LC_FIRST_REMOTE_TARGET,origin:env.LC_FIRST_REMOTE_ORIGIN,workbookId:env.AI_HEALTH_WORKBOOK_ID,pauseCutoff:env.AI_HEALTH_PAUSE_CUTOFF,passkey:true};
+        if(path.startsWith(HEALTH_OWNER_PREFIX)){
+          if(!await passkey())return denied();
+          return handleHealthOwner(request,env.DB as unknown as Parameters<typeof handleHealthOwner>[1],ownerId,healthConfig);
+        }
         if(path.startsWith(LC_BROWSER_PREFIX)){
           if(!await passkey())return denied();
           return handleLifeCapitalBrowser(request,env.DB as unknown as Parameters<typeof handleLifeCapitalBrowser>[1],ownerId,browserConfig);
@@ -159,7 +170,8 @@ export function createHandler(authorize: Authorizer = verifyOwner) {
           const first=firstHouseholdCapabilities(request,firstConfig);
           const optional=optionalDrinkCapabilities(request,optionalRemote);
           const browser=firstHouseholdCapabilities(request,browserConfig);
-          return Response.json({version:1,stepRead:featureRead(request,step),stepWrite:featureWrite(request,step),drinkRead:featureRead(request,drink),drinkWrite:featureWrite(request,drink),analyticsAvailable:analytics,exportMaxDays:analytics?366:30,auditStepRead:featureRead(request,step),auditDrinkRead:featureRead(request,drink),...(first.read?{firstHouseholdRead:true,firstHouseholdWrite:first.write,firstHouseholdMcp:first.write&&householdMcpCapabilities(request,householdMcp).write}:{}),...(optional.read?{optionalDrinkRead:true,optionalDrinkWrite:optional.write,optionalDrinkAnalysis:optionalAnalysis}:{}),...(browser.read?{lcBrowserRead:true,lcBrowserWrite:browser.write}:{})},{headers:privateHeaders});
+          const health=healthOwnerCapabilities(request,healthConfig);
+          return Response.json({version:1,stepRead:featureRead(request,step),stepWrite:featureWrite(request,step),drinkRead:featureRead(request,drink),drinkWrite:featureWrite(request,drink),analyticsAvailable:analytics,exportMaxDays:analytics?366:30,auditStepRead:featureRead(request,step),auditDrinkRead:featureRead(request,drink),...(first.read?{firstHouseholdRead:true,firstHouseholdWrite:first.write,firstHouseholdMcp:first.write&&householdMcpCapabilities(request,householdMcp).write}:{}),...(optional.read?{optionalDrinkRead:true,optionalDrinkWrite:optional.write,optionalDrinkAnalysis:optionalAnalysis}:{}),...(browser.read?{lcBrowserRead:true,lcBrowserWrite:browser.write}:{}),...(health.read?{aiHealthRead:true,aiHealthWrite:health.write}:{})},{headers:privateHeaders});
         }
         if(path.startsWith("/api/step-drink-audit/")){
           if(!await passkey())return denied();
