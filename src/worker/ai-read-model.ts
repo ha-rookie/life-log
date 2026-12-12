@@ -71,9 +71,9 @@ function marker(input:string):string {
   }
   return (a>>>0).toString(16).padStart(8,"0")+(b>>>0).toString(16).padStart(8,"0");
 }
-const keyFor=(owner:string,kind:string,id:string)=>
+export const keyFor=(owner:string,kind:string,id:string)=>
   kind+":"+marker(JSON.stringify([owner,kind,id]));
-const revision=(id:string,values:readonly CellValue[])=>
+export const revision=(id:string,values:readonly CellValue[])=>
   marker(JSON.stringify([id,...values]));
 function toJstIso(ms:number):string {
   if(!Number.isFinite(ms))throw Error("INVALID_TIMESTAMP");

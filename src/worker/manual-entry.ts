@@ -65,17 +65,17 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const SOURCE_WEIGHT = "manual:weight";
 const SOURCE_STEPS = "manual:steps";
 const JST_DATE_TIME = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d):00\+09:00$/;
-const stepValid = (n: unknown): n is number =>
+export const stepValid = (n: unknown): n is number =>
   typeof n === "number" && Number.isSafeInteger(n) && n >= 0 && n <= 300000;
-const weightValid = (n: unknown): n is number =>
+export const weightValid = (n: unknown): n is number =>
   typeof n === "number" && Number.isFinite(n) && n > 0 && n < 500;
 const validDay = (day: unknown): day is string =>
   typeof day === "string" && parseDay(day) !== null && day <= jstDay(Date.now());
-const validTime = (time: unknown): time is string => {
+export const validTime = (time: unknown, now=Date.now()): time is string => {
   if (typeof time !== "string") return false;
   const match = JST_DATE_TIME.exec(time);
   return !!match && parseDay(match[1]) !== null &&
-    Number.isFinite(Date.parse(time)) && Date.parse(time) <= Date.now() + 60000;
+    Number.isFinite(Date.parse(time)) && Date.parse(time) <= now + 60000;
 };
 const validKey = (key: unknown): key is string => typeof key === "string" && UUID.test(key);
 async function payload(request: Request): Promise<Record<string, unknown> | null> {
@@ -110,7 +110,7 @@ async function conflictingSteps(db: ManualDb, owner: string, day: string): Promi
   ).bind(owner, day, SOURCE_STEPS, owner, day).first<{ found: number }>();
   return result !== null;
 }
-const NO_OTHER_STEPS =
+export const NO_OTHER_STEPS =
   "NOT EXISTS(SELECT 1 FROM activity_daily WHERE owner_id=? AND local_day=? "
   + "AND source_id<>? AND steps IS NOT NULL) AND "
   + "NOT EXISTS(SELECT 1 FROM lifestyle_days WHERE owner_id=? AND local_day=? AND steps IS NOT NULL)";
