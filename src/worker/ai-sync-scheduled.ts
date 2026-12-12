@@ -87,6 +87,10 @@ const empty=(reason:string):SyncReport=>({
  * All provider calls below are to mandatory caller-supplied fakes.
  */
 export async function scheduled(context:ScheduledReadContext):Promise<SyncReport>{
+  return runScheduled(context);
+}
+type StrictSubmit = (intent:OperationalIntent)=>Promise<void>;
+async function runScheduled(context:ScheduledReadContext,beforeSubmit?:StrictSubmit):Promise<SyncReport>{
   let n=0,bytes=0,used=0,generation:string|null=null,digest:string|null=null;
   // Anchor a verified starting state; after a 429 never overwrite a third-party generation.
   let baseline:{generation:string;digest:string}|null=null;
@@ -200,6 +204,15 @@ export async function scheduled(context:ScheduledReadContext):Promise<SyncReport
         if(attempt>1)return result("unknown","RETRY_PREFLIGHT_UNKNOWN");
         throw e;
       }
+      if(beforeSubmit){
+        // Commit exact intent before crossing the transport boundary.
+        try{
+          await beforeSubmit({generationId:source.generation_id,digest:source.generation_digest,
+            from:source.coverage_from_jst,to:source.coverage_to_jst,generatedAtUtc:source.generated_at_utc,
+            prior:baseline});
+          checkCpu();
+        }catch{return result("unknown","INTENT_OR_CPU_UNKNOWN");}
+      }
       charge(1);
       let response:{status:number};
       try{
@@ -221,6 +234,8 @@ export async function scheduled(context:ScheduledReadContext):Promise<SyncReport
           return result("sheet_copy_verified","SHEET_INTERNAL_CONSISTENCY_ONLY");
         return result("unknown","UNVERIFIED_POST_WRITE");
       }
+      // Operational profile never retries after a possible POST, even on 429.
+      if(beforeSubmit)return result("unknown","OPERATIONAL_SUBMIT_UNKNOWN");
       if(response?.status===401||response?.status===403)
         return result("rejected","SHEETS_ACCESS_DENIED");
       if(response?.status===429){
@@ -294,5 +309,178 @@ export async function scheduled(context:ScheduledReadContext):Promise<SyncReport
       "INCOMPLETE_DAY_COVERAGE:Read_DrinkDays"
     ];
     return result("rejected",allowed.includes(reason)?reason:"SYNTHETIC_PIPELINE_ERROR");
+  }
+}
+
+/** Unregistered A2 operational boundary. No default coordination implementation. */
+export type OperationalIntent={
+  generationId:string;digest:string;from:string;to:string;generatedAtUtc:string;
+  prior:{generation:string;digest:string}|null;
+};
+export type OperationalAuthority={
+  /** Opaque stable identifier bound by a trusted adapter to this exact owner and target. */
+  scopeKey:string;owner:string;spreadsheetId:string;scheduledAtMs:number;
+};
+export type OperationalRecord={
+  scopeKey:string;slot:string;generationId:string;attempt:number;version:number;fence:string;
+  phase:"claimed"|"submit-possible"|"verified"|"definitive-no-submit";
+  intent:OperationalIntent|null;
+};
+export type OperationalClaimRequest={
+  scopeKey:string;slot:string;mode:"publish"|"reconcile";generationId:string|null;maxAttempts:number;
+};
+/**
+ * Trusted port contract, NOT a runtime adapter. Each operation costs at most one
+ * accounted subrequest. Atomically exclude all writers for this target across
+ * slots. Publish claims may only start a new slot or a definitive-no-submit
+ * attempt within that slot; enforce attempt ceiling and never reuse generation.
+ * Reconcile claims must retain prior intent and prove earlier execution drained;
+ * expiry alone is insufficient. No release on unknown or uncertain CAS response.
+ * Transition is conditional on the whole record/version/fence, increments version
+ * by one; only verified or definitive-no-submit may release with drain proof.
+ */
+export interface OperationalCoordinationPort{
+  claim(request:OperationalClaimRequest):Promise<OperationalRecord|null>;
+  transition(expected:OperationalRecord,next:OperationalRecord):Promise<boolean>;
+}
+export type OperationalReport=SyncReport&{
+  slot:string|null;currentFreshness:"current"|"historical"|"not_checked";
+};
+const opaque=/^[A-Za-z0-9_-]{8,80}$/u;
+const sha256=/^[a-f0-9]{64}$/u;
+const isOpaque=(value:unknown):value is string=>typeof value==="string"&&opaque.test(value);
+const isDigest=(value:unknown):value is string=>typeof value==="string"&&sha256.test(value);
+export function operationalSlot(scopeKey:string,scheduledAtMs:number):string{
+  if(!isOpaque(scopeKey))throw Error("INVALID_OPERATIONAL_SCOPE");
+  initialDailyWindow(scheduledAtMs);
+  const day=new Date(scheduledAtMs+9*3600000).toISOString().slice(0,10);
+  return "a2-ops-v1:"+scopeKey+":"+day;
+}
+function validIntent(i:OperationalIntent|null,r:OperationalRecord,now:number):i is OperationalIntent{
+  if(!i||i.generationId!==r.generationId||!isDigest(i.digest))return false;
+  const generated=Date.parse(i.generatedAtUtc);
+  try{
+    if(generated>now||new Date(generated).toISOString()!==i.generatedAtUtc||
+       operationalSlot(r.scopeKey,generated)!==r.slot)return false;
+    const range=initialDailyWindow(generated);
+    return i.from===range.from&&i.to===range.to&&
+      (i.prior===null||!!i.prior&&isOpaque(i.prior.generation)&&isDigest(i.prior.digest));
+  }catch{return false;}
+}
+function exactReadback(seen:Verified,i:OperationalIntent):boolean{
+  const c=seen.coverage;
+  return seen.consistency==="consistent"&&seen.coverageStatus==="matches"&&
+    seen.generation_id===i.generationId&&seen.generation_digest===i.digest&&
+    c!==null&&c.from_jst===i.from&&c.to_jst===i.to&&c.data_through_jst===i.to&&
+    c.incomplete_day_jst===null&&c.generated_at_utc===i.generatedAtUtc;
+}
+/**
+ * Code-only orchestration. The injected port must supply durable exclusion and
+ * intent semantics; an unconfigured caller cannot execute. No stale overwrite.
+ */
+export async function operationalDaily(context:ScheduledReadContext,authority:OperationalAuthority,
+  port:OperationalCoordinationPort|undefined,mode:"publish"|"reconcile"="publish"):Promise<OperationalReport>{
+  let slot:string|null=null,coordCalls=0,readCalls=0,used=0;
+  let record:OperationalRecord|null=null,possible=false;
+  let report:SyncReport|null=null;
+  const out=(status:SyncStatus,reason:string,freshness:OperationalReport["currentFreshness"]="not_checked"):OperationalReport=>({
+    ...empty(reason),status,reason,slot,currentFreshness:freshness,
+    generationId:record?.generationId??null,
+    digest:status==="sheet_copy_verified"?record?.intent?.digest??null:null,
+    payloadBytes:report?.payloadBytes??0,
+    subrequests:coordCalls+readCalls+(report?.subrequests??0),cpuSampleMs:used
+  });
+  try{
+    if(!context||!authority||!port||typeof port.claim!=="function"||
+       typeof port.transition!=="function"||(mode!=="publish"&&mode!=="reconcile")||
+       context.profile!==INITIAL_DAILY_PROFILE||
+       typeof authority.owner!=="string"||!authority.owner||authority.owner!==context.trustedOwner||
+       typeof authority.spreadsheetId!=="string"||authority.spreadsheetId!==context.spreadsheetId||
+       !/^[A-Za-z0-9_-]{20,128}$/u.test(context.spreadsheetId)||
+       authority.owner.length>256||/\s/u.test(authority.owner)||
+       !context.cpuMeter||typeof context.cpuMeter.usedMs!=="function"||
+       !context.sheet||!context.sheet.reader)return out("rejected","INVALID_OPERATIONAL_CONTEXT");
+    const now=context.trustedNowMs,range=initialDailyWindow(now);
+    slot=operationalSlot(authority.scopeKey,authority.scheduledAtMs);
+    if(authority.scheduledAtMs>now||slot!==operationalSlot(authority.scopeKey,now))
+      return out("rejected","INVALID_OPERATIONAL_SLOT");
+    const gen=mode==="publish"?context.options?.generationId:null;
+    if(mode==="publish"&&(!gen||!isOpaque(gen)||context.options.from!==range.from||
+       context.options.to!==range.to||context.options.generatedAtUtc!==new Date(now).toISOString()))
+      return out("rejected","INVALID_DAILY_WINDOW");
+    const limits=caps(context.limits);
+    // Claim + intent + final CAS reserved before entering existing B3 budget.
+    // Reconcile uses one claim, eight reads and one final CAS.
+    const reserved=mode==="publish"?3:2;
+    if(limits.requests< (mode==="publish"?15+reserved:8+reserved))
+      return out("rejected","SUBREQUEST_BUDGET");
+    const checkCpu=()=>{
+      const measured=context.cpuMeter.usedMs();
+      if(!Number.isFinite(measured)||measured<used)throw Error("INVALID_CPU_METER");
+      used=measured;
+      if(used>limits.cpu)throw Error("CPU_BUDGET");
+      return used;
+    };
+    checkCpu();
+    coordCalls++;
+    const granted=await port.claim({scopeKey:authority.scopeKey,slot,mode,generationId:gen,maxAttempts:limits.attempts});
+    if(!granted)return out("rejected","OPERATIONAL_CLAIM_BLOCKED");
+    if(granted.scopeKey!==authority.scopeKey||!isOpaque(granted.generationId)||
+       !isOpaque(granted.fence)||!Number.isSafeInteger(granted.version)||granted.version<1||
+       granted.version>=Number.MAX_SAFE_INTEGER||
+       !Number.isSafeInteger(granted.attempt)||granted.attempt<1||granted.attempt>limits.attempts||
+       (mode==="publish"&&(granted.slot!==slot||granted.generationId!==gen||
+          granted.phase!=="claimed"||granted.intent!==null))||
+       (mode==="reconcile"&&(granted.phase!=="submit-possible"||
+          !validIntent(granted.intent,granted,now)||granted.slot>slot)))
+      return out("unknown","INVALID_COORDINATION_RECORD");
+    record={...granted,intent:granted.intent?{...granted.intent,
+      prior:granted.intent.prior?{...granted.intent.prior}:null}:null};
+    possible=mode==="reconcile";
+    const transition=async(phase:OperationalRecord["phase"],intent:OperationalIntent|null)=>{
+      if(!record)throw Error("NO_OPERATIONAL_CLAIM");
+      checkCpu();
+      if(coordCalls+readCalls+(report?.subrequests??0)>=limits.requests)throw Error("SUBREQUEST_BUDGET");
+      const next:OperationalRecord={...record,version:record.version+1,phase,intent};
+      coordCalls++;
+      if(await port.transition(record,next)!==true)throw Error("COORDINATION_TRANSITION_UNKNOWN");
+      record=next;
+      checkCpu();
+    };
+    checkCpu();
+    if(mode==="reconcile"){
+      const intent=record.intent!;
+      // Historical reference is used only to validate the exact original copy.
+      // It does not relax actual current freshness or authorize any publication.
+      readCalls+=8;
+      const seen=await verifyReadSnapshot(context.sheet.reader,intent.generatedAtUtc,undefined,INITIAL_DAILY_PROFILE);
+      checkCpu();
+      if(!exactReadback(seen,intent))return out("unknown","RECONCILIATION_UNVERIFIED");
+      await transition("verified",intent);
+      const fresh=now-Date.parse(intent.generatedAtUtc)<=36*3600_000&&intent.to===range.to;
+      return out("sheet_copy_verified",fresh?"RECONCILED_CURRENT_COPY":"RECONCILED_HISTORICAL_COPY",fresh?"current":"historical");
+    }
+    const strictContext:ScheduledReadContext={...context,
+      limits:{...context.limits,maxSubrequests:limits.requests-reserved},
+      cpuMeter:{usedMs:checkCpu}};
+    report=await runScheduled(strictContext,async intent=>{
+      if(!record||!validIntent(intent,record,now))throw Error("INVALID_OPERATIONAL_INTENT");
+      // Even a lost CAS acknowledgement may have persisted the intent.
+      possible=true;
+      await transition("submit-possible",intent);
+    });
+    if(possible){
+      if(report.status!=="sheet_copy_verified"||record.phase!=="submit-possible"||
+         report.generationId!==record.intent?.generationId||report.digest!==record.intent?.digest)
+        return out("unknown","OPERATIONAL_SUBMIT_UNRESOLVED");
+      await transition("verified",record.intent);
+      return out("sheet_copy_verified","OPERATIONAL_COPY_VERIFIED","current");
+    }
+    // Core stopped before the intent hook: positively no POST was attempted.
+    await transition("definitive-no-submit",null);
+    return out("rejected",report.status==="already"?"CURRENT_COPY_WITHOUT_OPERATIONAL_INTENT":report.reason);
+  }catch{
+    // Ambiguous claim/transition or post-submit failure never releases a claim.
+    return out(possible||coordCalls>0?"unknown":"rejected","OPERATIONAL_BOUNDARY_STOP");
   }
 }
