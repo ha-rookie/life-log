@@ -419,19 +419,58 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
     }catch(err){setExperimentError(err instanceof Error?err.message:"本人判定を保存できません。");}
     finally{setPlanBusy(false);}
   }
+  async function collectOwnerArchive(signal:AbortSignal):Promise<Blob>{
+    const names=["body_measurements","activity_daily","lifestyle_days","outings","drink_entries","analysis_periods","behavior_hypotheses","behavior_experiments","drink_day_batches","drink_day_batch_rows","drink_day_amendments","drink_day_optional_details","drink_day_optional_receipts","life_capital_ledger","life_capital_personal_records","life_capital_personal_receipts","import_jobs","import_row_audit","import_job_target_manifest","import_target_audit","eclear_enrichment_jobs","eclear_enrichment_row_audit","eclear_enrichment_cell_audit","step_image_receipts","step_image_receipt_rows"];
+    const invalid=()=>Error("一括出力の件数・ページ整合性を確認できません。ファイルは保存していません。");
+    const get=async(q:Record<string,string>)=>{
+      const r=await fetch("/api/mvp/export?"+new URLSearchParams(q),{credentials:"same-origin",cache:"no-store",signal,headers:{"X-Life-Log-Intent":"owner-export-v1"}});
+      if(r.status===403&&await redirectOnExpiredOwnerSession(r))throw Error("ログインが必要です");
+      if(!r.ok)throw Error("一括出力できません（HTTP "+r.status+"）。データは変更されていません。");
+      if(!r.headers.get("Content-Type")?.startsWith("application/json"))throw invalid();
+      return await r.json();
+    };
+    const manifest=async()=>{
+      const m=await get({format:"archive-manifest"});
+      if(m?.format!=="life-log-owner-archive-manifest-v1"||!m.counts||Object.keys(m.counts).length!==names.length||names.some(n=>!Number.isSafeInteger(m.counts[n])||m.counts[n]<0))throw invalid();
+      return m.counts as Record<string,number>;
+    };
+    const counts=await manifest(),tables:Record<string,{count:number;rows:unknown[]}>={};
+    let totalRows=0;
+    for(const table of names){
+      const rows:unknown[]=[];let after:string|null=null;
+      do{
+        const page=await get({format:"archive-page",table,...(after===null?{}:{after})});
+        if(page?.format!=="life-log-owner-archive-page-v1"||page.table!==table||!Array.isArray(page.rows)||page.rows.length>100||page.rows.some((r:unknown)=>!r||typeof r!=="object"||Array.isArray(r)))throw invalid();
+        if(page.next!==null&&(typeof page.next!=="string"||! /^(?:0|-?[1-9][0-9]{0,18})$/.test(page.next)||page.rows.length!==100||(after!==null&&BigInt(page.next)<=BigInt(after))))throw invalid();
+        rows.push(...page.rows);
+        if(rows.length>counts[table]||(page.next!==null&&rows.length>=counts[table]))throw invalid();
+        after=page.next;
+      }while(after!==null);
+      if(rows.length!==counts[table])throw invalid();
+      tables[table]={count:rows.length,rows};totalRows+=rows.length;
+    }
+    const final=await manifest();
+    if(names.some(n=>counts[n]!==final[n])||!Number.isSafeInteger(totalRows))throw invalid();
+    return new Blob([JSON.stringify({format:"life-log-owner-archive-v1",exportedAt:new Date().toISOString(),timezone:"Asia/Tokyo",complete:true,totalRows,
+      scope:"retained owner business data and selected source audit metadata; not a full DB backup",
+      exclusions:["auth/session/credentials","owner identity table","cryptographic hashes, salts and fingerprints","sync control and temporary assertions","records no longer retained","code-only built-in defaults"],
+      consistency:"paged read; counts checked before and after; no global transactional snapshot",tables})],{type:"application/json"});
+  }
   async function downloadCsv(archive=false){
     if(exportBusy)return;setExportError("");
     if(!archive&&Date.parse(exportTo)-Date.parse(exportFrom)>(exportMaxDays-1)*86400000){setExportError("現在は "+exportMaxDays+" 日以内のCSV出力を利用できます。期間を変更してください。");return;}
     const controller=new AbortController();exportRequest.current={controller,days:archive?0:(Date.parse(exportTo)-Date.parse(exportFrom))/86400000+1};
     setExportBusy(true);
     try{
-      const q=new URLSearchParams(archive?{format:"archive"}:{from:exportFrom,to:exportTo});
-      const res=await fetch("/api/mvp/export?"+q,{credentials:"same-origin",cache:"no-store",signal:controller.signal,
-        ...(archive?{headers:{"X-Life-Log-Intent":"owner-export-v1"}}:{})});
-      if(res.status===403 && await redirectOnExpiredOwnerSession(res))throw Error("ログインが必要です");
-      if(!res.ok)throw Error(archive?"一括出力できません（HTTP "+res.status+"）。データは変更されていません。":"CSVを出力できません（HTTP "+res.status+"）");
-      if(archive&&(!res.headers.get("Content-Type")?.startsWith("application/json")||!res.headers.get("Content-Disposition")?.startsWith("attachment;")))throw Error("完全な一括出力ファイルを確認できません。");
-      const blob=await res.blob();
+      let blob:Blob;
+      if(archive)blob=await collectOwnerArchive(controller.signal);
+      else{
+        const q=new URLSearchParams({from:exportFrom,to:exportTo});
+        const res=await fetch("/api/mvp/export?"+q,{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+        if(res.status===403 && await redirectOnExpiredOwnerSession(res))throw Error("ログインが必要です");
+        if(!res.ok)throw Error("CSVを出力できません（HTTP "+res.status+"）");
+        blob=await res.blob();
+      }
       if(controller.signal.aborted)return;
       const url=URL.createObjectURL(blob);
       try{
@@ -793,7 +832,7 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
       </div>
       <button type="button" disabled={exportBusy} onClick={()=>void downloadCsv()}>CSVを書き出す</button>
       <h3>移行用・全期間の生活データ</h3>
-      <p className="hint">体組成、飲酒の予定・訂正、活動・店舗、勤怠、行動実験など、保存済みの生活記録をJSONでまとめて出力します。認証情報は含みません。ダウンロードしたファイルは本人限定で保管してください。</p>
+      <p className="hint">体組成、飲酒の予定・訂正、活動・店舗、勤怠、行動実験など、保存済みの生活記録をJSONでまとめて出力します。認証情報は含みません。出力中は記録を変更せず、画面を開いたままにしてください。ダウンロードしたファイルは本人限定で保管してください。</p>
       <button type="button" disabled={exportBusy} onClick={()=>void downloadCsv(true)}>既存データを一括ダウンロード（JSON）</button>
       {exportError&&<p role="alert">{exportError}</p>}
     </section>}

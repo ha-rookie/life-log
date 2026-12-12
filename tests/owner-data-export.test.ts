@@ -57,6 +57,38 @@ describe("owner migration archive on isolated D1",()=>{
   expect(data.tables.import_jobs.rows[0]).not.toHaveProperty("file_sha256");expect(data.tables.drink_day_amendments.rows[0]).not.toHaveProperty("receipt_digest");
   for(const marker of ["other-body","other-memo","other-audit"])expect(JSON.stringify(data)).not.toContain(marker);
  });
+ it("paged read on real isolated D1 preserves owner scope and exact counts",async()=>{
+  const m=await (await call(db,{query:"format=archive-manifest"})).json();
+  expect(m.counts.body_measurements).toBe(1);expect(m.counts.import_row_audit).toBe(1);
+  const body=await (await call(db,{query:"format=archive-page&table=body_measurements"})).json();
+  expect(body.rows).toEqual([expect.objectContaining({id:"owner-body"})]);expect(body.next).toBeNull();
+  const audit=await (await call(db,{query:"format=archive-page&table=import_row_audit"})).json();
+  expect(audit.rows).toEqual([expect.objectContaining({id:"owner-audit"})]);expect(audit.next).toBeNull();
+ });
+});
+describe("paged archive",()=>{
+ it("returns all 5,201 owner rows in bounded pages with counts and no cursor leakage",async()=>{
+  const prepare=(sql:string)=>({bind:(...args:unknown[])=>({sql,args})});
+  const db={prepare,batch:async(statements:unknown[])=>statements.map(s=>{
+   const {sql,args}=s as {sql:string;args:unknown[]};expect(args[0]).toBe("owner");
+   const activity=sql.includes(" FROM activity_daily ");
+   if(sql.startsWith("SELECT COUNT"))return {results:[{n:activity?5201:0}]};
+   expect(sql).toContain("ORDER BY rowid LIMIT 101");
+   const fields=sql.split(",CAST(rowid")[0].slice(7).split(",");
+   const from=args.length===1?1:Number(args[1])+1;
+   return {results:activity?Array.from({length:Math.max(0,Math.min(101,5202-from))},(_,i)=>({...Object.fromEntries(fields.map(k=>[k,k==="id"?String(from+i):null])),__archive_cursor:String(from+i)})):[]};
+  })};
+  const manifest=await (await call(db,{query:"format=archive-manifest"})).json();
+  expect(Object.keys(manifest.counts)).toEqual(expected);expect(manifest.counts.activity_daily).toBe(5201);
+  let after:string|null=null,total=0;
+  do{
+   const p=await (await call(db,{query:"format=archive-page&table=activity_daily"+(after===null?"":"&after="+after)})).json();
+   expect(p.rows.length).toBeLessThanOrEqual(100);expect(p.rows[0]).not.toHaveProperty("__archive_cursor");total+=p.rows.length;after=p.next;
+  }while(after!==null);
+  expect(total).toBe(5201);
+  for(const query of ["format=archive-page&table=owners","format=archive-page&table=activity_daily&after=1e3","format=archive-page&table=activity_daily&after=9223372036854775808","format=archive-page&table=activity_daily&table=activity_daily","format=archive-manifest&x=1"])expect((await call(db,{query})).status).toBe(400);
+  expect((await call(db,{query:"format=archive-manifest",passkey:false})).status).toBe(403);
+ });
 });
 describe("archive fails closed",()=>{
  const noRead=()=>({prepare:vi.fn(()=>{throw Error("must not read")}),batch:vi.fn()});

@@ -88,12 +88,9 @@ describe("archive-only release",()=>{
   const ps=archiveProjections(source),ns=ps.map(p=>p.table);
   expect(ps.length).toBe(25);expect(ps.find(p=>p.table==="body_measurements").required).toContain("owner_id");expect(ps.find(p=>p.table==="import_row_audit").where).toContain("SELECT id FROM import_jobs WHERE owner_id='owner'");
   const fake=(sql)=>sql.startsWith("PRAGMA")?ps.find(p=>sql.includes("'"+p.table+"'")).required.map(name=>({name})):[{n:1,bytes:100}];
-  expect(checkArchiveInventory(ps,ns,fake)).toEqual({total:25,bytes:6596});
+  expect(checkArchiveInventory(ps,ns,fake)).toEqual({tables:25});
   expect(()=>checkArchiveInventory(ps,ns.slice(1),fake)).toThrow("ARCHIVE_TABLE_MISSING");
   expect(()=>checkArchiveInventory(ps,ns,sql=>sql.startsWith("PRAGMA")?[]:fake(sql))).toThrow("ARCHIVE_COLUMN_MISSING");
-  expect(()=>checkArchiveInventory(ps,ns,sql=>sql.startsWith("PRAGMA")?fake(sql):[{n:5001,bytes:1}])).toThrow("ARCHIVE_TABLE_LIMIT");
-  expect(()=>checkArchiveInventory(ps,ns,sql=>sql.startsWith("PRAGMA")?fake(sql):[{n:1000,bytes:1}])).toThrow("ARCHIVE_SIZE_LIMIT");
-  expect(()=>checkArchiveInventory(ps,ns,sql=>sql.startsWith("PRAGMA")?fake(sql):[{n:1,bytes:8388608}])).toThrow("ARCHIVE_SIZE_LIMIT");
   expect(()=>archiveProjections(source.replace("owner_id=?)","owner_id=1)"))).toThrow("ARCHIVE_PROJECTION");
  });
  it("caps aggregate preflight reads without requiring a dashboard receipt",()=>{
@@ -121,8 +118,8 @@ describe("archive-only release",()=>{
  });
  it("only the exact recovery merge on main push may deploy, with unchanged app and exact delivery delta",()=>{
   const head="a".repeat(40),target="b".repeat(40);
-  const msg="chore(release): archive recovery push (issue 503)\n\nApproved-Head: "+head;
-  const paths=["docs/03_APPLICATION_ARCHITECTURE.md",".github/workflows/life-log-ci.yml","scripts/drink-optional-uat-release.mjs","tests/drink-optional-uat-release.test.mjs"];
+  const msg="chore(release): archive paged recovery (issue 505)\n\nApproved-Head: "+head;
+  const paths=["docs/03_APPLICATION_ARCHITECTURE.md",".github/workflows/life-log-ci.yml","scripts/drink-optional-uat-release.mjs","tests/drink-optional-uat-release.test.mjs","src/worker/owner-data-export.ts","src/client/MvpFeatures.tsx","tests/owner-data-export.test.ts"];
   const env={GITHUB_REPOSITORY:"ha-rookie/life-log",GITHUB_REF:"refs/heads/main",GITHUB_RUN_ATTEMPT:"1",GITHUB_ACTOR:"ha-rookie",GITHUB_TRIGGERING_ACTOR:"ha-rookie",CONFIRMATION:ARCHIVE_CONFIRMATION,TARGET_SHA:target,GITHUB_EVENT_NAME:"push"};
   const fake=args=>args[0]==="rev-parse"?target:args[0]==="merge-base"?ARCHIVE_BASE:args[0]==="log"?msg:args[0]==="show"?ARCHIVE_RECOVERY_BASE+" "+head:args[0]==="diff"&&args[2]===head?"":args[0]==="diff"?paths.join("\n"):"";
   expect(archiveAuthorization(env,fake)).toBe(target);
