@@ -6,7 +6,8 @@ const BASE="/api/life-capital/first-household/",MAX=262144;
 type Locator={version:1;source:"household";month:"2026-07";batchId:string;receiptDigest:string};
 type Preview={status:"ready"|"duplicate";basis:{body:unknown;digest:string};receiptLocator:Locator;
  preview:{requestedCoverage:string;counts:{confirmed:number;excluded:number;pending:number};reconciliation:{observed:number;expected:number;difference:number};diff:{metrics:{metric:string;after:number|null;unit:string;coverage:string}[]}}};
-type Caps={read:boolean;write:boolean};
+type Caps={read:boolean;write:boolean;mcp?:boolean};
+type Grant={operationRef:string;basisDigest:string;approvalRef:string;expiresAt:string};
 export function receiptMatches(value:unknown,expected:Locator):boolean{
  if(!value||typeof value!=="object")return false;
  const r=value as Record<string,unknown>;
@@ -30,12 +31,15 @@ function downloadJson(raw:string,name:string){
  try{const a=document.createElement("a");a.href=url;a.download=name;a.click()}
  finally{URL.revokeObjectURL(url)}
 }
-export function FirstHouseholdImport({read,write}:Caps){
+export function FirstHouseholdImport({read,write,mcp}:Caps){
  const caps:Caps={read,write:read&&write};
  const [model,setModel]=useState<VerifiedPanelState>({kind:"unavailable"});
  const [bundle,setBundle]=useState(""),[preview,setPreview]=useState<Preview|null>(null),[locator,setLocator]=useState<Locator|null>(null);
  const [busy,setBusy]=useState(false),[attempted,setAttempted]=useState(false),[mapSaved,setMapSaved]=useState(false),[locatorSaved,setLocatorSaved]=useState(false);
  const [privateBackup,setPrivateBackup]=useState("");
+ const [grant,setGrant]=useState<Grant|null>(null);
+ useEffect(()=>{if(!mcp||!write||!read)setGrant(null)},[mcp,write,read]);
+ useEffect(()=>{if(!grant)return;const id=setTimeout(()=>setGrant(null),Math.max(0,Date.parse(grant.expiresAt)-Date.now()));return ()=>clearTimeout(id)},[grant]);
  const [message,setMessage]=useState(""),lock=useRef(false),attempt=useRef(false);
  const reload=async()=>{try{setModel({kind:"ready",model:await get("month") as VerifiedPeriod})}catch{setModel({kind:"error"})}};
  useEffect(()=>{
@@ -51,7 +55,7 @@ export function FirstHouseholdImport({read,write}:Caps){
  }
  async function select(file:File){
   if(attempt.current)return;
-  setBundle("");setPreview(null);setLocator(null);setMapSaved(false);setLocatorSaved(false);setPrivateBackup("");setMessage("");
+  setBundle("");setPreview(null);setLocator(null);setMapSaved(false);setLocatorSaved(false);setPrivateBackup("");setGrant(null);setMessage("");
   if(file.size<1||file.size>MAX){setMessage("登録用JSONのサイズが範囲外です。");return}
   const raw=await file.text();if(new TextEncoder().encode(raw).length>MAX){setMessage("登録用JSONのサイズが範囲外です。");return}
   setBundle(raw);
@@ -67,11 +71,12 @@ export function FirstHouseholdImport({read,write}:Caps){
    const raw=mode==="saved"?old!:await file!.text();
    const p=mode==="prepare"?await api.prepareBrowserPackage(raw):await api.restoreBrowserPackage(raw);
    await api.retainBrowserRecord("package",p.raw);
-   setBundle(p.bundle);setPrivateBackup(p.raw);setPreview(null);setLocator(null);setMapSaved(true);setLocatorSaved(false);
+   setBundle(p.bundle);setPrivateBackup(p.raw);setPreview(null);setLocator(null);setMapSaved(true);setLocatorSaved(false);setGrant(null);
    setMessage("登録用データを端末に保存しました。登録内容をプレビューしてください。")
   }catch{setMessage("端末での準備・保存に失敗しました。元ファイルを変更せず、保存済みデータまたはバックアップを確認してください。")}
  }
  async function review(){
+  setGrant(null);
   const p=await post("preview",{bundle});
   if((p?.status!=="ready"&&p?.status!=="duplicate")||!p.receiptLocator||!p.basis||!p.preview){setPreview(null);setMessage("プレビューできません。2026年7月の完全照合済み登録用ファイルを確認してください。");return}
   setPreview(p);setLocator(p.receiptLocator);setLocatorSaved(false);setMapSaved(!!privateBackup);
@@ -79,9 +84,20 @@ export function FirstHouseholdImport({read,write}:Caps){
   if(p.status==="duplicate"){attempt.current=true;setAttempted(true);setMessage("同一操作の記録があります。新規登録せずReceiptを照会してください。")}
   else setMessage("プレビュー完了。登録はまだ実行していません。");
  }
+ async function approveMcp(){
+  if(!mcp||!canConfirm(caps,preview,busy,attempt.current,mapSaved,locatorSaved)||!preview)return;
+  setGrant(null);
+  const r=await fetch("/api/life-capital/first-household-mcp/approve",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"application/json","X-Life-Log-Intent":"first-household-mcp-v1"},body:JSON.stringify({bundle,basisDigest:preview.basis.digest,confirmed:true,mapRetained:true,locatorRetained:true})});
+  const p=await r.json();
+  if(!r.ok||p?.status!=="approved"||p.basisDigest!==preview.basis.digest||typeof p.operationRef!=="string"||!/^op_[a-f0-9]{64}$/.test(p.operationRef)||typeof p.approvalRef!=="string"||!/^v1_[0-9]{10}_[a-f0-9]{64}_[A-Za-z0-9_-]{43}$/.test(p.approvalRef)||typeof p.expiresAt!=="string"||!Number.isFinite(Date.parse(p.expiresAt))||Date.parse(p.expiresAt)<=Date.now()||JSON.stringify(p.receiptLocator)!==JSON.stringify(preview.receiptLocator)){
+   setMessage("チャット登録の承認を発行できませんでした。登録は未実行です。");return;
+  }
+  setGrant({operationRef:p.operationRef,basisDigest:p.basisDigest,approvalRef:p.approvalRef,expiresAt:p.expiresAt});
+  setMessage("この登録だけを承認しました。5分以内にConnectorで確定してください。");
+ }
  async function confirm(){
   if(!canConfirm(caps,preview,busy,attempt.current,mapSaved,locatorSaved)||!preview)return;
-  attempt.current=true;setAttempted(true);setMessage("登録結果の照合中です。");
+  setGrant(null);attempt.current=true;setAttempted(true);setMessage("登録結果の照合中です。");
   const p=await post("confirm",{bundle,basis:preview.basis,acceptDigest:preview.basis.digest,confirmed:true,mapRetained:true,locatorRetained:true});
   if(p?.status==="verified"&&receiptMatches(p.receipt,preview.receiptLocator)){
    setMessage("2026年7月の登録を独立Receiptで確認しました。");setBundle("");await reload();
@@ -89,7 +105,7 @@ export function FirstHouseholdImport({read,write}:Caps){
  }
  async function reconcile(value:Locator){
   const p=await post("receipt",{locator:value});
-  if(receiptMatches(p,value)){attempt.current=true;setAttempted(true);setBundle("");setMessage("2026年7月の登録を独立Receiptで確認しました。");await reload()}
+  if(receiptMatches(p,value)){setGrant(null);attempt.current=true;setAttempted(true);setBundle("");setMessage("2026年7月の登録を独立Receiptで確認しました。");await reload()}
   else setMessage("Receipt未確認です。未登録の証明ではありません。登録を繰り返さないでください。");
  }
  return <>
@@ -111,7 +127,11 @@ export function FirstHouseholdImport({read,write}:Caps){
     <button type="button" disabled={busy} onClick={()=>downloadJson(JSON.stringify(preview.receiptLocator),"life-log-2026-07-receipt.json")}>Receipt照会用JSONを保存</button>
     {!attempted&&caps.write&&<><p><label><input type="checkbox" checked={mapSaved} onChange={e=>setMapSaved(e.target.checked)}/>本人管理の安定ID対応表・登録用ファイルを保存済み</label></p>
      <p><label><input type="checkbox" checked={locatorSaved} onChange={e=>setLocatorSaved(e.target.checked)}/>Receipt照会用JSONを保存済み</label></p>
-     <button type="button" disabled={!canConfirm(caps,preview,busy,attempted,mapSaved,locatorSaved)} onClick={()=>void run(confirm)}>2026年7月の登録を確定する</button></>}
+     <button type="button" disabled={!canConfirm(caps,preview,busy,attempted,mapSaved,locatorSaved)} onClick={()=>void run(confirm)}>2026年7月の登録を確定する</button>
+    {mcp&&<><button type="button" disabled={!bundle||busy} onClick={()=>downloadJson(bundle,"household-2026-07.bundle.json")}>Connector用登録JSONを保存</button>
+     <button type="button" disabled={!canConfirm(caps,preview,busy,attempted,mapSaved,locatorSaved)} onClick={()=>void run(approveMcp)}>この登録をチャットから確定することを承認</button>
+     {grant&&<div><p>承認コードは5分間だけ有効です。登録はまだ実行していません。</p><label>操作参照<input readOnly value={grant.operationRef}/></label><label>照合ダイジェスト<input readOnly value={grant.basisDigest}/></label><label>承認コード<input readOnly value={grant.approvalRef}/></label><button type="button" onClick={()=>void navigator.clipboard.writeText(JSON.stringify({operationRef:grant.operationRef,basisDigest:grant.basisDigest,approvalRef:grant.approvalRef})).then(()=>setMessage("Connector用承認情報をコピーしました。")).catch(()=>setMessage("コピーできません。各欄から選択してください。"))}>Connector用承認情報をコピー</button></div>}</>}
+    </>}
    </div>}
    <h3>登録結果の独立照会</h3>
    <button type="button" disabled={busy} onClick={()=>void run(async()=>{const api=await import("./first-household-browser");const raw=await api.getBrowserRecord("receipt");if(!raw){setMessage("この端末に保存済みReceiptはありません。");return}const l=JSON.parse(raw) as Locator;setLocator(l);attempt.current=true;setAttempted(true);await reconcile(l)})}>端末に保存したReceiptを照会</button>
