@@ -142,7 +142,7 @@ jobs:
       github.actor == 'ha-rookie' &&
       github.triggering_actor == 'ha-rookie' &&
       github.run_attempt == 1 &&
-      startsWith(github.event.head_commit.message, 'chore(release): archive paged recovery (issue 505)')
+      startsWith(github.event.head_commit.message, 'chore(release): archive transport recovery (issue 507)')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
