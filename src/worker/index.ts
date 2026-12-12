@@ -21,6 +21,7 @@ import {handleStepDrinkAudit} from "./step-drink-audit";
 import {handleOptionalDetails,optionalDrinkCapabilities,type OptionalDetailsDb} from "./drink-day-optional-details";
 import {handleDrinkOutingAnalysis} from "./drink-outing-cross-analysis";
 import {handleFirstHouseholdImport,firstHouseholdCapabilities} from "./life-capital-first-import-route";
+import {PERSONAL_PREFIX,handlePersonalCapital,type PersonalDb} from "./life-capital-personal";
 import {FIRST_MCP_PREFIX,handleFirstHouseholdMcp,householdMcpCapabilities,type HouseholdMcpConfig} from "./life-capital-first-mcp-route";
 
 export interface Env extends AccessEnv {
@@ -65,6 +66,9 @@ export interface Env extends AccessEnv {
   LC_FIRST_WRITE_ENABLED?: string;
   LC_FIRST_REMOTE_TARGET?: string;
   LC_FIRST_REMOTE_ORIGIN?: string;
+  LC_PERSONAL_LOCAL_ONLY?: string;
+  LC_PERSONAL_READ_ENABLED?: string;
+  LC_PERSONAL_WRITE_ENABLED?: string;
   // Independent machine-only opt-ins; no values in deployed configuration.
   LC_MCP_READ_ENABLED?: string;
   LC_MCP_WRITE_ENABLED?: string;
@@ -125,6 +129,9 @@ export function createHandler(authorize: Authorizer = verifyOwner) {
         const denied=()=>Response.json({error:"PASSKEY_REQUIRED"},{status:403,headers:privateHeaders});
         const firstConfig={localOnly:env.LC_FIRST_LOCAL_ONLY,read:env.LC_FIRST_READ_ENABLED,write:env.LC_FIRST_WRITE_ENABLED,
           target:env.LC_FIRST_REMOTE_TARGET,origin:env.LC_FIRST_REMOTE_ORIGIN,passkey:true};
+        if(path.startsWith(PERSONAL_PREFIX)){
+          return handlePersonalCapital(request,env.DB as unknown as PersonalDb,ownerId,{...remote,localOnly:env.LC_PERSONAL_LOCAL_ONLY,read:env.LC_PERSONAL_READ_ENABLED,write:env.LC_PERSONAL_WRITE_ENABLED,passkey:await passkey()});
+        }
         if(path.startsWith("/api/life-capital/first-household/")){
           if(!await passkey())return denied();
           return handleFirstHouseholdImport(request,env.DB as unknown as Parameters<typeof handleFirstHouseholdImport>[1],ownerId,firstConfig);
