@@ -18,7 +18,7 @@ import {handleDrinkDayBatch} from "./drink-day-batch";
 import {handleDrinkDayAmend} from "./drink-day-amend";
 import {featureRead,featureWrite,c2Consumers,analyticsAvailable,type FeatureConfig} from "./step-drink-capabilities";
 import {handleStepDrinkAudit} from "./step-drink-audit";
-import {handleOptionalDetails,type OptionalDetailsDb} from "./drink-day-optional-details";
+import {handleOptionalDetails,optionalDrinkCapabilities,type OptionalDetailsDb} from "./drink-day-optional-details";
 import {handleDrinkOutingAnalysis} from "./drink-outing-cross-analysis";
 import {handleFirstHouseholdImport,firstHouseholdCapabilities} from "./life-capital-first-import-route";
 import {FIRST_MCP_PREFIX,handleFirstHouseholdMcp,householdMcpCapabilities,type HouseholdMcpConfig} from "./life-capital-first-mcp-route";
@@ -58,6 +58,8 @@ export interface Env extends AccessEnv {
   DRINK_DAY_REMOTE_WRITE_ENABLED?: string;
   DRINK_DAY_REMOTE_ANALYTICS_ENABLED?: string;
   // Independent first-household flags: absent from deployed configuration.
+  OPTIONAL_DRINK_REMOTE_READ_ENABLED?: string;
+  OPTIONAL_DRINK_REMOTE_WRITE_ENABLED?: string;
   LC_FIRST_LOCAL_ONLY?: string;
   LC_FIRST_READ_ENABLED?: string;
   LC_FIRST_WRITE_ENABLED?: string;
@@ -127,6 +129,7 @@ export function createHandler(authorize: Authorizer = verifyOwner) {
           if(!await passkey())return denied();
           return handleFirstHouseholdImport(request,env.DB as unknown as Parameters<typeof handleFirstHouseholdImport>[1],ownerId,firstConfig);
         }
+        const optionalRemote={...remote,read:env.OPTIONAL_DRINK_REMOTE_READ_ENABLED,write:env.OPTIONAL_DRINK_REMOTE_WRITE_ENABLED,passkey:true};
         const configured=env.DRINK_DAY_REMOTE_READ_ENABLED==="true"||env.DRINK_DAY_REMOTE_WRITE_ENABLED==="true";
         const analytics=analyticsAvailable(request,drink,configured,env.DRINK_DAY_REMOTE_ANALYTICS_ENABLED);
         if(path==="/api/step-drink-analytics-availability"){
@@ -136,7 +139,8 @@ export function createHandler(authorize: Authorizer = verifyOwner) {
         if(path==="/api/step-drink-capabilities"){
           if(request.method!=="GET"||new URL(request.url).search||request.headers.get("Sec-Fetch-Site")!=="same-origin"||!await passkey())return denied();
           const first=firstHouseholdCapabilities(request,firstConfig);
-          return Response.json({version:1,stepRead:featureRead(request,step),stepWrite:featureWrite(request,step),drinkRead:featureRead(request,drink),drinkWrite:featureWrite(request,drink),analyticsAvailable:analytics,exportMaxDays:analytics?366:30,auditStepRead:featureRead(request,step),auditDrinkRead:featureRead(request,drink),...(first.read?{firstHouseholdRead:true,firstHouseholdWrite:first.write,firstHouseholdMcp:first.write&&householdMcpCapabilities(request,householdMcp).write}:{})},{headers:privateHeaders});
+          const optional=optionalDrinkCapabilities(request,optionalRemote);
+          return Response.json({version:1,stepRead:featureRead(request,step),stepWrite:featureWrite(request,step),drinkRead:featureRead(request,drink),drinkWrite:featureWrite(request,drink),analyticsAvailable:analytics,exportMaxDays:analytics?366:30,auditStepRead:featureRead(request,step),auditDrinkRead:featureRead(request,drink),...(first.read?{firstHouseholdRead:true,firstHouseholdWrite:first.write,firstHouseholdMcp:first.write&&householdMcpCapabilities(request,householdMcp).write}:{}),...(optional.read?{optionalDrinkRead:true,optionalDrinkWrite:optional.write}:{})},{headers:privateHeaders});
         }
         if(path.startsWith("/api/step-drink-audit/")){
           if(!await passkey())return denied();
@@ -153,8 +157,8 @@ export function createHandler(authorize: Authorizer = verifyOwner) {
         }
         if (path === "/api/weight/trend") return handleWeightTrend(request, env.DB as unknown as TrendDb, ownerId);
         if (path === "/api/steps/trend") return handleStepsTrend(request,env.DB as unknown as StepsTrendDb,ownerId);
-        if(path==="/api/drink-outing-analysis")return handleDrinkOutingAnalysis(request,env.DB as unknown as Parameters<typeof handleDrinkOutingAnalysis>[1],ownerId,env.MANUAL_ENTRY_LOCAL_ONLY,featureRead(request,drink)&&analytics,await passkey());
-        if(path==="/api/drink-day-optional"||path==="/api/drink-day-optional/receipt")return handleOptionalDetails(request,env.DB as unknown as OptionalDetailsDb,ownerId,env.MANUAL_ENTRY_LOCAL_ONLY);
+        if(path==="/api/drink-outing-analysis")return handleDrinkOutingAnalysis(request,env.DB as unknown as Parameters<typeof handleDrinkOutingAnalysis>[1],ownerId,env.MANUAL_ENTRY_LOCAL_ONLY,featureRead(request,drink)&&analytics,await passkey(),Date.now(),{...optionalRemote,passkey:await passkey()});
+        if(path==="/api/drink-day-optional"||path==="/api/drink-day-optional/receipt")return handleOptionalDetails(request,env.DB as unknown as OptionalDetailsDb,ownerId,env.MANUAL_ENTRY_LOCAL_ONLY,Date.now,{...optionalRemote,passkey:await passkey()});
         if (path === "/api/mvp/record-month") return handleRecordMonth(request,env.DB as unknown as MonthDb,ownerId,Date.now(),c2);
         if(path.startsWith("/api/drink-day-amend/")){if(!ownerSession)return Response.json({error:"PASSKEY_REQUIRED"},{status:403,headers:privateHeaders});return handleDrinkDayAmend(request,env.DB as unknown as ImportDb,ownerId,drink);}
         if(path.startsWith("/api/drink-day/")){if(!ownerSession)return Response.json({error:"PASSKEY_REQUIRED"},{status:403,headers:privateHeaders});return handleDrinkDayBatch(request,env.DB as unknown as ImportDb,ownerId,drink);}
