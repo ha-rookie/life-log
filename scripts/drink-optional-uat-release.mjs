@@ -11,6 +11,10 @@ export const OPTIONAL_MIGRATION="0012_drink_day_optional_details.sql";
 export const MIGRATIONS=[...LC_MIGRATIONS,OPTIONAL_MIGRATION];
 export const PERSONAL_MIGRATION="0013_life_capital_personal_records.sql";
 export const CORE_MIGRATIONS=[...MIGRATIONS,PERSONAL_MIGRATION];
+export const HEALTH_MIGRATION="0014_ai_health_commands.sql";
+export const ALL_CORE_MIGRATIONS=[...CORE_MIGRATIONS,HEALTH_MIGRATION];
+const HEALTH_TABLES=["sync_health_approvals","sync_command_ledger","sync_health_inbox"];
+const HEALTH_COLUMNS=[["owner_id","command_id","payload_digest","workbook_id","session_ref","expires_at"],["owner_id","command_id","payload_digest","record_key","committed_at","accepted"],["owner_id","command_id","workbook_id","payload_digest","command_json","requested_at_ms","first_seen_ms","blocked"]];
 const PERSONAL_TABLES=["life_capital_personal_records","life_capital_personal_receipts"];
 const PERSONAL_COLUMNS=[["owner_id","kind","period","record_id","revision","value_json","updated_at"],["owner_id","operation_id","kind","period","record_id","revision","recorded_at","salt","request_digest"]];
 const TABLES=["drink_day_optional_details","drink_day_optional_receipts"];
@@ -36,11 +40,21 @@ export function classifyCoreSchema(ledger,objects,columns,personalObjects,person
  for(let i=0;i<2;i++)assert.deepEqual(personalColumns[i].map(x=>x.name),present?PERSONAL_COLUMNS[i]:[],"PERSONAL_COLUMNS");
  return [...pending,...(present?[]:[PERSONAL_MIGRATION])];
 }
-export function planOptionalRelease(state,configText,core=false){
+export function classifyFullCoreSchema(ledger,objects,columns,personalObjects,personalColumns,healthObjects,healthColumns,healthIndex){
+ assert(Array.isArray(ledger)&&[11,12,13,14].includes(ledger.length)&&JSON.stringify(ledger.map(x=>x.name))===JSON.stringify(ALL_CORE_MIGRATIONS.slice(0,ledger.length)),"FULL_CORE_PREFIX");
+ const pending=classifyCoreSchema(ledger.slice(0,13),objects,columns,personalObjects,personalColumns),present=ledger.length===14;
+ assert(Array.isArray(healthObjects)&&Array.isArray(healthColumns)&&healthColumns.length===3&&Array.isArray(healthIndex),"HEALTH_METADATA");
+ assert.deepEqual(healthObjects.map(x=>x.name).sort(),present?HEALTH_TABLES.slice().sort():[],"HEALTH_TABLES");
+ for(let i=0;i<3;i++)assert.deepEqual(healthColumns[i].map(x=>x.name),present?HEALTH_COLUMNS[i]:[],"HEALTH_COLUMNS");
+ assert.deepEqual(healthIndex.map(x=>x.name),present?["owner_id","workbook_id","blocked","first_seen_ms"]:[],"HEALTH_INDEX");
+ return [...pending,...(present?[]:[HEALTH_MIGRATION])];
+}
+export function planOptionalRelease(state,configText,core=false,healthSchema=false){
  const cfg=JSON.parse(prepareConfig(configText)),get=n=>state.bindings.find(b=>b.name===n);
  for(const [n,v] of Object.entries({PASSWORD_ONLY_UAT:"true",STEP_DRINK_REMOTE_TARGET:"uat",STEP_DRINK_REMOTE_ORIGIN:ORIGIN,DRINK_DAY_REMOTE_READ_ENABLED:"true"}))
   assert(get(n)?.type==="plain_text"&&get(n).text===v,"EXISTING_R1_REQUIRED");
  if(core)for(const [n,v] of Object.entries({LC_FIRST_REMOTE_TARGET:"uat",LC_FIRST_REMOTE_ORIGIN:ORIGIN}))assert(get(n)?.type==="plain_text"&&get(n).text===v,"EXISTING_LC_REQUIRED");
+ if(healthSchema){assert(core,"CORE_REQUIRED");for(const n of ["AI_HEALTH_READ_ENABLED","AI_HEALTH_WRITE_ENABLED"]){const v=get(n);assert(!v||v.type==="plain_text"&&v.text==="false","HEALTH_RUNTIME_MUST_BE_DISABLED");}}
  const flags=core?{...FLAGS,LC_PERSONAL_READ_ENABLED:"true",LC_PERSONAL_WRITE_ENABLED:"true",LC_BROWSER_READ_ENABLED:"true",LC_BROWSER_WRITE_ENABLED:"true"}:FLAGS;
  for(const n of Object.keys(flags)){const v=get(n);assert(!v||v.type==="plain_text"&&["true","false"].includes(v.text),"OPTIONAL_FLAG_TYPE");}
  cfg.env.uat.vars={...flags};
@@ -57,10 +71,14 @@ function query(sql,env){
  const v=JSON.parse(wrangler(["d1","execute","DB","--env","uat","--remote","--json","--command",sql],env));
  assert(Array.isArray(v)&&v.length===1&&v[0].success===true&&Array.isArray(v[0].results),"SCHEMA_QUERY");return v[0].results;
 }
-function schema(env,core){
+function schema(env,core,healthSchema){
  const ledger=query("SELECT name FROM d1_migrations ORDER BY id",env);
  const objects=query("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('drink_day_optional_details','drink_day_optional_receipts')",env),columns=TABLES.map(n=>query("PRAGMA table_info('"+n+"')",env));
- return core?classifyCoreSchema(ledger,objects,columns,query("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('life_capital_personal_records','life_capital_personal_receipts')",env),PERSONAL_TABLES.map(n=>query("PRAGMA table_info('"+n+"')",env))):classifyOptionalSchema(ledger,objects,columns);
+ if(!core)return classifyOptionalSchema(ledger,objects,columns);
+ const personalObjects=query("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('life_capital_personal_records','life_capital_personal_receipts')",env),personalColumns=PERSONAL_TABLES.map(n=>query("PRAGMA table_info('"+n+"')",env));
+ if(!healthSchema)return classifyCoreSchema(ledger,objects,columns,personalObjects,personalColumns);
+ const healthObjects=query("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('sync_health_approvals','sync_command_ledger','sync_health_inbox')",env),healthColumns=HEALTH_TABLES.map(n=>query("PRAGMA table_info('"+n+"')",env)),healthIndex=query("PRAGMA index_info('idx_health_inbox_pending')",env);
+ return classifyFullCoreSchema(ledger,objects,columns,personalObjects,personalColumns,healthObjects,healthColumns,healthIndex);
 }
 async function bookmark(env){
  const r=await fetch("https://api.cloudflare.com/client/v4/accounts/"+env.CLOUDFLARE_ACCOUNT_ID+"/d1/database/"+DATABASE_ID+"/time_travel/bookmark",{headers:{Authorization:"Bearer "+env.CLOUDFLARE_API_TOKEN},signal:AbortSignal.timeout(15000)});
@@ -71,14 +89,16 @@ async function run(env){
  assert.equal(env.GITHUB_REPOSITORY,"ha-rookie/life-log","REPO");
  assert.equal(env.GITHUB_REF,"refs/heads/main","REF");
  assert(["workflow_run","workflow_dispatch"].includes(env.GITHUB_EVENT_NAME),"EVENT");
- const core=env.CONFIRMATION==="RELEASE LIFELOG NON-MCP CORE";
+ const healthSchema=env.CONFIRMATION==="RELEASE LIFELOG NON-MCP SCHEMA";
+ const core=healthSchema||env.CONFIRMATION==="RELEASE LIFELOG NON-MCP CORE";
  assert(core||env.CONFIRMATION==="RELEASE LIFELOG OPTIONAL DRINK","CONFIRMATION");
- const migrations=core?CORE_MIGRATIONS:MIGRATIONS;
+ const migrations=healthSchema?ALL_CORE_MIGRATIONS:core?CORE_MIGRATIONS:MIGRATIONS;
+ if(healthSchema)assert(readFileSync("src/worker/index.ts","utf8").includes("handleHealthOwner"),"HEALTH_CODE_REQUIRED");
  if(core){assert(readFileSync("src/worker/index.ts","utf8").includes("handleLifeCapitalBrowser"),"BROWSER_CODE_REQUIRED");}
  assert(/^[a-f0-9]{40}$/.test(env.TARGET_SHA??""),"SHA");
  const main=()=>checkGithubMainSha(fetch,env);
  await main();await checkDatabaseIdentity(fetch,env);
- const before=await readRemoteSettings(env),p=planOptionalRelease(before,readFileSync("wrangler.jsonc","utf8"),core),pending=schema(env,core);
+ const before=await readRemoteSettings(env),p=planOptionalRelease(before,readFileSync("wrangler.jsonc","utf8"),core,healthSchema),pending=schema(env,core,healthSchema);
  const dir=mkdtempSync(".optional-release-"),config=dir+".json";
  try{
   if(pending.length){
@@ -88,14 +108,14 @@ async function run(env){
    const cfg=structuredClone(p.cfg);cfg.env.uat.d1_databases[0].migrations_dir=dir;
    writeFileSync(config,JSON.stringify(cfg),{mode:0o600,flag:"wx"});
    wrangler(["d1","migrations","apply","DB","--config",config,"--env","uat","--remote"],env);
-   assert.equal(schema(env,core).length,0,"OPTIONAL_MIGRATION_INCOMPLETE");
-   rmSync(config,{force:true});console.log(core?"Only pending non-MCP migrations 0012/0013 applied.":"Only pending optional migration 0012 applied.");
+   assert.equal(schema(env,core,healthSchema).length,0,"OPTIONAL_MIGRATION_INCOMPLETE");
+   rmSync(config,{force:true});console.log(healthSchema?"Only pending non-MCP migrations 0012/0013/0014 applied; health runtime disabled.":core?"Only pending non-MCP migrations 0012/0013 applied.":"Only pending optional migration 0012 applied.");
   }
   writeFileSync(config,JSON.stringify(p.cfg),{mode:0o600,flag:"wx"});
   await main();assertSameBindings(before,await readRemoteSettings(env));
   wrangler(["deploy","--config",config,"--env","uat","--keep-vars"],env);
   assertSameBindings(p.expected,await readRemoteSettings(env));
-  for(const path of ["/api/drink-day-optional","/api/drink-outing-analysis",...(core?["/api/life-capital/personal/day","/api/life-capital/browser/period"]:[])]){
+  for(const path of ["/api/drink-day-optional","/api/drink-outing-analysis",...(core?["/api/life-capital/personal/day","/api/life-capital/browser/period"]:[]),...(healthSchema?["/api/ai-health/inbox"]:[])]){
    const r=await fetch(ORIGIN+path,{redirect:"manual",signal:AbortSignal.timeout(15000)});
    assert([401,403].includes(r.status),"ANONYMOUS_DENIAL");
   }
