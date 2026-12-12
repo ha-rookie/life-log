@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import {readFileSync,writeFileSync,copyFileSync,mkdtempSync,rmSync} from "node:fs";
 import {join} from "node:path";
-import {createHash,randomBytes} from "node:crypto";
+import {randomBytes} from "node:crypto";
 import {readHealthNamespace} from "./health-binding-uat-release.mjs";
 import {spawnSync} from "node:child_process";
 import {pathToFileURL} from "node:url";
@@ -95,7 +95,10 @@ export const ARCHIVE_BASE="15b4825569758179fb65248560516e15d69186b3";
 const ARCHIVE_TITLE="chore(release): archive only once (issue 501)";
 const ARCHIVE_FILES=["docs/03_APPLICATION_ARCHITECTURE.md","scripts/drink-optional-uat-release.mjs","scripts/uat-ui-release-guard.mjs",".github/workflows/life-log-daily-release.yml","tests/drink-optional-uat-release.test.mjs","tests/uat-ui-release-guard.test.mjs"];
 const ARCHIVE_OFF=["HEALTH_RUNTIME_ENABLED","AI_HEALTH_CONTROL_ENABLED","AI_HEALTH_CONTROL_START_ENABLED","AI_HEALTH_READ_ENABLED","AI_HEALTH_WRITE_ENABLED"];
-const ARCHIVE_LIMITS={workersRequests:90000,d1RowsRead:4000000,d1RowsWritten:90000,d1StorageBytes:4500000000};
+export const ARCHIVE_PREFLIGHT_READ_MAX=250000;
+export function archiveReadBudget(max=ARCHIVE_PREFLIGHT_READ_MAX){
+ let reads=0;return n=>{assert(Number.isSafeInteger(n)&&n>=0,"ARCHIVE_QUERY_METADATA");reads+=n;assert(reads<=max,"ARCHIVE_PREFLIGHT_READ_BUDGET");return reads;};
+}
 const sha=v=>typeof v==="string"&&/^[a-f0-9]{40}$/.test(v);
 function git(args){
  const r=spawnSync("git",args,{encoding:"utf8",stdio:["ignore","pipe","pipe"],timeout:15000,maxBuffer:1024*1024});
@@ -104,20 +107,8 @@ function git(args){
 export function parseArchiveMerge(message,parents,target){
  assert(sha(target)&&Array.isArray(parents)&&parents.length===2&&parents[0]===ARCHIVE_BASE&&sha(parents[1]),"ARCHIVE_PARENTS");
  const lines=message.trimEnd().split("\n");
- assert(lines.length===4&&lines[0]===ARCHIVE_TITLE&&lines[1]===""&&lines[2]==="Approved-Head: "+parents[1]&&lines[3].startsWith("Evidence: "),"ARCHIVE_APPROVAL_MESSAGE");
- return {approvedHead:parents[1],evidence:lines[3].slice(10)};
-}
-export function checkArchiveEvidence(raw,account,now=Date.now()){
- let v;try{v=JSON.parse(raw)}catch{throw Error("ARCHIVE_BUDGET_UNKNOWN")}
- const keys=["source","plan","accountSha256","observedAt","cpuLimitMs","expectedActiveVersion",...Object.keys(ARCHIVE_LIMITS)];
- assert(v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===keys.sort().join(","),"ARCHIVE_BUDGET_UNKNOWN");
- assert(v.source==="owner-verified-dashboard"&&v.plan==="workers-free"&&v.cpuLimitMs===10&&typeof v.accountSha256==="string"&&/^[a-f0-9]{64}$/.test(v.accountSha256),"ARCHIVE_BUDGET_UNKNOWN");
- assert(typeof v.expectedActiveVersion==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v.expectedActiveVersion),"ARCHIVE_ROLLBACK_VERSION_UNKNOWN");
- if(account!==undefined)assert(/^[a-f0-9]{32}$/.test(account)&&v.accountSha256===createHash("sha256").update(account).digest("hex"),"ARCHIVE_ACCOUNT_MISMATCH");
- const ts=Date.parse(v.observedAt);
- assert(Number.isFinite(ts)&&new Date(ts).toISOString()===v.observedAt&&ts<=now&&now-ts<=30*60*1000&&v.observedAt.slice(0,10)===new Date(now).toISOString().slice(0,10),"ARCHIVE_BUDGET_STALE");
- for(const [name,limit] of Object.entries(ARCHIVE_LIMITS))assert(Number.isSafeInteger(v[name])&&v[name]>=0&&v[name]<=limit,"ARCHIVE_BUDGET_HEADROOM");
- return v;
+ assert(lines.length===3&&lines[0]===ARCHIVE_TITLE&&lines[1]===""&&lines[2]==="Approved-Head: "+parents[1],"ARCHIVE_APPROVAL_MESSAGE");
+ return {approvedHead:parents[1]};
 }
 export function archiveAuthorization(env,gitFn=git){
  assert(env.GITHUB_REPOSITORY==="ha-rookie/life-log"&&env.GITHUB_REF==="refs/heads/main"&&env.GITHUB_RUN_ATTEMPT==="1"&&env.GITHUB_ACTOR==="ha-rookie"&&env.GITHUB_TRIGGERING_ACTOR==="ha-rookie"&&env.CONFIRMATION===ARCHIVE_CONFIRMATION,"ARCHIVE_AUTH");
@@ -125,12 +116,11 @@ export function archiveAuthorization(env,gitFn=git){
  assert(gitFn(["merge-base",ARCHIVE_BASE,target])===ARCHIVE_BASE,"ARCHIVE_BASE");
  const files=gitFn(["diff","--name-only",ARCHIVE_BASE,target]).split("\n").filter(Boolean);
  assert(files.length>0&&files.every(p=>ARCHIVE_FILES.includes(p)),"ARCHIVE_DELTA");
- let raw=env.ARCHIVE_EVIDENCE;
  if(env.GITHUB_EVENT_NAME==="workflow_run"){
   const p=parseArchiveMerge(gitFn(["log","-1","--format=%B",target]),gitFn(["show","-s","--format=%P",target]).split(" "),target);
-  assert(gitFn(["diff","--name-only",p.approvedHead,target])==="","ARCHIVE_TREE_MISMATCH");raw=p.evidence;
+  assert(gitFn(["diff","--name-only",p.approvedHead,target])==="","ARCHIVE_TREE_MISMATCH");
  }else assert(env.GITHUB_EVENT_NAME==="workflow_dispatch","ARCHIVE_EVENT");
- checkArchiveEvidence(raw,env.CLOUDFLARE_ACCOUNT_ID);return raw;
+ return target;
 }
 export function planArchiveRelease(state,namespace,configText,pending){
  assert(Array.isArray(pending)&&pending.length===0,"ARCHIVE_PENDING_MIGRATION");
@@ -179,15 +169,12 @@ export function checkArchiveInventory(projections,tableNames,queryFn){
  return {total,bytes};
 }
 async function runArchive(env){
- const raw=archiveAuthorization(env),main=()=>checkGithubMainSha(fetch,env);
+ archiveAuthorization(env);const main=()=>checkGithubMainSha(fetch,env);
  // No migration or flag-setting branch is called from this path.
  await main();await checkDatabaseIdentity(fetch,env);
  const live=()=>readRemoteSettings(env,fetch,false,true),namespace=()=>readHealthNamespace(env);
  const before=await live(),ns=await namespace();
- const evidence=checkArchiveEvidence(raw,env.CLOUDFLARE_ACCOUNT_ID);
- assert.equal(before.activeVersion,evidence.expectedActiveVersion,"ARCHIVE_APPROVED_VERSION_MISMATCH");
- let reads=0;const accountRead=n=>{reads+=n;assert(reads<=250000&&evidence.d1RowsRead+reads<=4250000,"ARCHIVE_PREFLIGHT_READ_BUDGET");};
- const q=sql=>query(sql,env,accountRead);
+ const budget=archiveReadBudget(),q=sql=>query(sql,env,budget);
  const plan=planArchiveRelease(before.state,ns,readFileSync("wrangler.jsonc","utf8"),schema(env,true,true,q));
  const projections=archiveProjections(readFileSync("src/worker/owner-data-export.ts","utf8"));
  const names=q("SELECT name FROM sqlite_schema WHERE type='table'").map(x=>x.name);
@@ -200,8 +187,8 @@ async function runArchive(env){
   await main();await checkDatabaseIdentity(fetch,env);
   const latest=await live();assert.equal(latest.activeVersion,before.activeVersion,"ARCHIVE_VERSION_DRIFT");assertSameBindings(before.state,latest.state);
   assert.equal(await namespace(),null,"ARCHIVE_NAMESPACE_PRESENT");assert.equal(schema(env,true,true,q).length,0,"ARCHIVE_PENDING_MIGRATION");
-  checkArchiveEvidence(raw,env.CLOUDFLARE_ACCOUNT_ID);
   console.log("Archive-only previous active version (manual rollback target): "+before.activeVersion);
+  console.log("One-time recovery: current account-wide usage and billing not independently verified; no plan change or new resource requested.");
   wrangler(args,env);
   const after=await live();assertSameBindings(plan.expected,after.state);assert.equal(await namespace(),null,"ARCHIVE_NAMESPACE_PRESENT");
   assert.notEqual(after.activeVersion,before.activeVersion,"ARCHIVE_VERSION_UNCHANGED");

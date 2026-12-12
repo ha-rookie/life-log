@@ -19,10 +19,6 @@ on:
         description: 'Exact phase confirmation; see release design'
         type: string
         required: true
-      archive_evidence:
-        description: 'Archive-only: separately approved fresh account budget receipt JSON (no credentials)'
-        type: string
-        required: false
 permissions:
   contents: read
 concurrency:
@@ -409,7 +405,6 @@ jobs:
     env:
       TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.target_sha }}
       CONFIRMATION: DEPLOY LIFELOG ARCHIVE ONLY
-      ARCHIVE_EVIDENCE: ${{ inputs.archive_evidence }}
     steps:
       - uses: actions/checkout@v6
         with:

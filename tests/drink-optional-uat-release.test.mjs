@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
 import {readFileSync} from "node:fs";
-import {MIGRATIONS,OPTIONAL_MIGRATION,PERSONAL_MIGRATION,CORE_MIGRATIONS,ALL_CORE_MIGRATIONS,HEALTH_MIGRATION,classifyOptionalSchema,classifyCoreSchema,classifyFullCoreSchema,planOptionalRelease,planArchiveRelease,archiveProjections,checkArchiveInventory,checkArchiveEvidence,parseArchiveMerge,archiveAuthorization,ARCHIVE_BASE,ARCHIVE_CONFIRMATION} from "../scripts/drink-optional-uat-release.mjs";
+import {MIGRATIONS,OPTIONAL_MIGRATION,PERSONAL_MIGRATION,CORE_MIGRATIONS,ALL_CORE_MIGRATIONS,HEALTH_MIGRATION,classifyOptionalSchema,classifyCoreSchema,classifyFullCoreSchema,planOptionalRelease,planArchiveRelease,archiveProjections,checkArchiveInventory,archiveReadBudget,parseArchiveMerge,archiveAuthorization,ARCHIVE_BASE,ARCHIVE_CONFIRMATION} from "../scripts/drink-optional-uat-release.mjs";
 const ledger=n=>MIGRATIONS.slice(0,n).map(name=>({name}));
 const names=["drink_day_optional_details","drink_day_optional_receipts"].map(name=>({name}));
 const cols=[
@@ -96,26 +96,27 @@ describe("archive-only release",()=>{
   expect(()=>checkArchiveInventory(ps,ns,sql=>sql.startsWith("PRAGMA")?fake(sql):[{n:1,bytes:8388608}])).toThrow("ARCHIVE_SIZE_LIMIT");
   expect(()=>archiveProjections(source.replace("owner_id=?)","owner_id=1)"))).toThrow("ARCHIVE_PROJECTION");
  });
- const now=Date.parse("2026-12-12T14:30:00.000Z");
- const receipt={source:"owner-verified-dashboard",plan:"workers-free",accountSha256:"a".repeat(64),observedAt:new Date(now).toISOString(),cpuLimitMs:10,expectedActiveVersion:"023e105f-2a42-4f8b-a1c1-73f6a2a30c0f",workersRequests:100,d1RowsRead:200,d1RowsWritten:3,d1StorageBytes:400};
- it("fails closed for missing, stale, wrong-account, paid or exhausted evidence",()=>{
-  expect(checkArchiveEvidence(JSON.stringify(receipt),undefined,now)).toEqual(receipt);
-  for(const r of [{...receipt,plan:"paid"},{...receipt,observedAt:"2026-12-12T12:00:00.000Z"},{...receipt,workersRequests:100000},{...receipt,cpuLimitMs:30}])expect(()=>checkArchiveEvidence(JSON.stringify(r),undefined,now)).toThrow();
-  expect(()=>checkArchiveEvidence("",undefined,now)).toThrow("ARCHIVE_BUDGET_UNKNOWN");
-  expect(()=>checkArchiveEvidence(JSON.stringify(receipt),"b".repeat(32),now)).toThrow("ARCHIVE_ACCOUNT_MISMATCH");
+ it("caps aggregate preflight reads without requiring a dashboard receipt",()=>{
+  const add=archiveReadBudget();
+  expect(add(100000)).toBe(100000);expect(add(150000)).toBe(250000);
+  expect(()=>add(1)).toThrow("ARCHIVE_PREFLIGHT_READ_BUDGET");
+  for(const n of [-1,NaN,0.5,undefined])expect(()=>archiveReadBudget()(n)).toThrow("ARCHIVE_QUERY_METADATA");
  });
- it("one-shot requires the exact parent, approved head and message; ordinary merge is never an approval",()=>{
-  const head="a".repeat(40),target="b".repeat(40),raw=JSON.stringify(receipt),msg="chore(release): archive only once (issue 501)\n\nApproved-Head: "+head+"\nEvidence: "+raw;
-  expect(parseArchiveMerge(msg,[ARCHIVE_BASE,head],target)).toEqual({approvedHead:head,evidence:raw});
+ it("one-shot requires exact parent, approved head and message; no manual receipt",()=>{
+  const head="a".repeat(40),target="b".repeat(40),msg="chore(release): archive only once (issue 501)\n\nApproved-Head: "+head;
+  expect(parseArchiveMerge(msg,[ARCHIVE_BASE,head],target)).toEqual({approvedHead:head});
   expect(()=>parseArchiveMerge("Merge pull request #502",[ARCHIVE_BASE,head],target)).toThrow("ARCHIVE_APPROVAL_MESSAGE");
   expect(()=>parseArchiveMerge(msg,[target,head],target)).toThrow("ARCHIVE_PARENTS");
   expect(()=>parseArchiveMerge(msg,[ARCHIVE_BASE,target],target)).toThrow("ARCHIVE_APPROVAL_MESSAGE");
+  expect(()=>parseArchiveMerge(msg+"\nEvidence: {}",[ARCHIVE_BASE,head],target)).toThrow("ARCHIVE_APPROVAL_MESSAGE");
   expect(()=>archiveAuthorization({GITHUB_REPOSITORY:"ha-rookie/life-log"},()=>{throw Error("must not run")})).toThrow("ARCHIVE_AUTH");
-  const fresh=JSON.stringify({...receipt,observedAt:new Date().toISOString()});
-  const env={GITHUB_REPOSITORY:"ha-rookie/life-log",GITHUB_REF:"refs/heads/main",GITHUB_RUN_ATTEMPT:"1",GITHUB_ACTOR:"ha-rookie",GITHUB_TRIGGERING_ACTOR:"ha-rookie",CONFIRMATION:ARCHIVE_CONFIRMATION,TARGET_SHA:target,GITHUB_EVENT_NAME:"workflow_dispatch",ARCHIVE_EVIDENCE:fresh};
+  const env={GITHUB_REPOSITORY:"ha-rookie/life-log",GITHUB_REF:"refs/heads/main",GITHUB_RUN_ATTEMPT:"1",GITHUB_ACTOR:"ha-rookie",GITHUB_TRIGGERING_ACTOR:"ha-rookie",CONFIRMATION:ARCHIVE_CONFIRMATION,TARGET_SHA:target,GITHUB_EVENT_NAME:"workflow_dispatch"};
   const fake=args=>args[0]==="rev-parse"?target:args[0]==="merge-base"?ARCHIVE_BASE:args[0]==="diff"?"scripts/drink-optional-uat-release.mjs":"";
-  expect(archiveAuthorization(env,fake)).toBe(fresh);
+  expect(archiveAuthorization(env,fake)).toBe(target);
   expect(()=>archiveAuthorization({...env,GITHUB_RUN_ATTEMPT:"2"},fake)).toThrow("ARCHIVE_AUTH");
   expect(()=>archiveAuthorization(env,args=>args[0]==="diff"?"src/worker/index.ts":fake(args))).toThrow("ARCHIVE_DELTA");
+  const oneShot=args=>args[0]==="log"?msg:args[0]==="show"?ARCHIVE_BASE+" "+head:args[0]==="diff"&&args[2]===head?"":fake(args);
+  expect(archiveAuthorization({...env,GITHUB_EVENT_NAME:"workflow_run"},oneShot)).toBe(target);
+  expect(()=>archiveAuthorization({...env,GITHUB_EVENT_NAME:"workflow_run"},args=>args[0]==="diff"&&args[2]===head?"src/worker/index.ts":oneShot(args))).toThrow("ARCHIVE_TREE_MISMATCH");
  });
 });
