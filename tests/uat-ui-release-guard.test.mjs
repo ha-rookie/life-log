@@ -202,3 +202,5 @@ describe("strict pre-deploy Worker metadata and config protection",()=>{
    ]){const after=clone(before);mutate(after);assert.throws(()=>assertSameBindings(before,after));}
  });
 });
+
+// Archive-only callers opt into active-version identity; legacy callers retain the existing shape.
