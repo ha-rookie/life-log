@@ -36,7 +36,9 @@ export type ScheduledReadContext={
   spreadsheetId:string;layout:Layout;identity:ServiceIdentity;
   tokenTransport:TokenTransport;sheet:InjectedSheetGateway;
   /** In B3 this is an *injected synthetic* CPU counter, not Workers Free proof. */
-  cpuMeter:{usedMs():number};
+  cpuMeter?:{usedMs():number};
+  /** Only the dedicated, unregistered DO runtime may select platform enforcement. */
+  cpuPolicy?:"platform-durable-object";
   /** Synthetic caller supplies a no-network/non-timer backoff sink. */
   pause:(milliseconds:number)=>Promise<void>;
   trustedNowMs:number;limits?:SyncLimits;
@@ -45,8 +47,8 @@ export type SyncStatus="sheet_copy_verified"|"already"|"rejected"|"unknown";
 export type SyncReport={
   status:SyncStatus;reason:string;
   generationId:string|null;digest:string|null;
-  payloadBytes:number;subrequests:number;cpuSampleMs:number;
-  authority:"sheet-copy-only";cpuEvidence:"injected-synthetic-only";
+  payloadBytes:number;subrequests:number;cpuSampleMs:number|null;
+  authority:"sheet-copy-only";cpuEvidence:"injected-synthetic-only"|"platform-enforced-unmeasured";
 };
 type Effective={
   cpu:number;requests:number;bytes:number;attempts:number;timeout:number;
@@ -77,6 +79,9 @@ function checkCells(body:AtomicBatch):void{
     }
   }
 }
+const platform=(c:ScheduledReadContext)=>c?.cpuPolicy==="platform-durable-object";
+const validCpu=(c:ScheduledReadContext)=>platform(c)?c.cpuMeter===undefined&&c.limits?.maxCpuMs===undefined:c.cpuPolicy===undefined&&typeof c.cpuMeter?.usedMs==="function";
+const cpuFields=(c:ScheduledReadContext,used:number):Pick<SyncReport,"cpuSampleMs"|"cpuEvidence">=>platform(c)?{cpuSampleMs:null,cpuEvidence:"platform-enforced-unmeasured"}:{cpuSampleMs:used,cpuEvidence:"injected-synthetic-only"};
 const empty=(reason:string):SyncReport=>({
   status:"rejected",reason,generationId:null,digest:null,payloadBytes:0,
   subrequests:0,cpuSampleMs:0,authority:"sheet-copy-only",
@@ -87,6 +92,7 @@ const empty=(reason:string):SyncReport=>({
  * All provider calls below are to mandatory caller-supplied fakes.
  */
 export async function scheduled(context:ScheduledReadContext):Promise<SyncReport>{
+  if(platform(context))return {...empty("PLATFORM_RUNTIME_REQUIRED"),...cpuFields(context,0)};
   return runScheduled(context);
 }
 type StrictSubmit = (intent:OperationalIntent)=>Promise<void>;
@@ -98,8 +104,7 @@ async function runScheduled(context:ScheduledReadContext,beforeSubmit?:StrictSub
   try{
     limits=caps(context.limits);
     if(!context||!context.db||!context.sheet||!context.tokenTransport||
-      typeof context.pause!=="function"||!context.cpuMeter||
-      typeof context.cpuMeter.usedMs!=="function"||
+      typeof context.pause!=="function"||!validCpu(context)||
       !Number.isSafeInteger(context.trustedNowMs)||
       context.trustedNowMs<Date.UTC(2020,0,1)||
       context.trustedNowMs>=Date.UTC(2100,0,1)||
@@ -107,17 +112,17 @@ async function runScheduled(context:ScheduledReadContext,beforeSubmit?:StrictSub
       !context.trustedOwner||context.trustedOwner.length>256||
       /\s/u.test(context.trustedOwner)||
       !context.options||typeof context.options.generatedAtUtc!=="string")
-      return empty("INVALID_SCHEDULED_CONTEXT");
-  }catch{return empty("INVALID_SCHEDULED_CONTEXT");}
+      return {...empty("INVALID_SCHEDULED_CONTEXT"),...cpuFields(context,0)};
+  }catch{return {...empty("INVALID_SCHEDULED_CONTEXT"),...cpuFields(context,0)};}
   const trustedNowMs=context.trustedNowMs;
   const profile=context.profile;
   const nowUtc=new Date(trustedNowMs).toISOString();
   let options=context.options;
   if(profile!==undefined){
-    if(profile!==INITIAL_DAILY_PROFILE)return empty("INVALID_COVERAGE_PROFILE");
+    if(profile!==INITIAL_DAILY_PROFILE)return {...empty("INVALID_COVERAGE_PROFILE"),...cpuFields(context,0)};
     const range=initialDailyWindow(trustedNowMs);
     if(options.from!==range.from||options.to!==range.to||
-       options.generatedAtUtc!==nowUtc)return empty("INVALID_DAILY_WINDOW");
+       options.generatedAtUtc!==nowUtc)return {...empty("INVALID_DAILY_WINDOW"),...cpuFields(context,0)};
     options={...range,generatedAtUtc:nowUtc,generationId:options.generationId};
   }
   const verify=()=>verifyReadSnapshot(context.sheet.reader,nowUtc,undefined,profile);
@@ -128,7 +133,7 @@ async function runScheduled(context:ScheduledReadContext,beforeSubmit?:StrictSub
   const result=(status:SyncStatus,reason:string):SyncReport=>({
     status,reason,generationId:generation,digest:status==="sheet_copy_verified"||
       status==="already"?digest:null,payloadBytes:bytes,subrequests:n,
-    cpuSampleMs:used,authority:"sheet-copy-only",cpuEvidence:"injected-synthetic-only"
+    ...cpuFields(context,used),authority:"sheet-copy-only"
   });
   const charge=(count:number)=>{
     if(n+count>limits.requests)throw Error("SUBREQUEST_BUDGET");
@@ -138,7 +143,8 @@ async function runScheduled(context:ScheduledReadContext,beforeSubmit?:StrictSub
     if(n+count>limits.requests)throw Error("SUBREQUEST_BUDGET");
   };
   const checkCpu=()=>{
-    const measured=context.cpuMeter.usedMs();
+    if(platform(context))return used;
+    const measured=context.cpuMeter!.usedMs();
     if(!Number.isFinite(measured)||measured<0||measured<used)
       throw Error("INVALID_CPU_METER");
     used=measured;
@@ -388,7 +394,7 @@ export async function operationalDaily(context:ScheduledReadContext,authority:Op
     generationId:record?.generationId??null,
     digest:status==="sheet_copy_verified"?record?.intent?.digest??null:null,
     payloadBytes:report?.payloadBytes??0,
-    subrequests:coordCalls+readCalls+(report?.subrequests??0),cpuSampleMs:used
+    subrequests:coordCalls+readCalls+(report?.subrequests??0),...cpuFields(context,used)
   });
   try{
     if(!context||!authority||!port||typeof port.claim!=="function"||
@@ -398,7 +404,7 @@ export async function operationalDaily(context:ScheduledReadContext,authority:Op
        typeof authority.spreadsheetId!=="string"||authority.spreadsheetId!==context.spreadsheetId||
        !/^[A-Za-z0-9_-]{20,128}$/u.test(context.spreadsheetId)||
        authority.owner.length>256||/\s/u.test(authority.owner)||
-       !context.cpuMeter||typeof context.cpuMeter.usedMs!=="function"||
+       !validCpu(context)||
        !context.sheet||!context.sheet.reader)return out("rejected","INVALID_OPERATIONAL_CONTEXT");
     const now=context.trustedNowMs,range=initialDailyWindow(now);
     slot=operationalSlot(authority.scopeKey,authority.scheduledAtMs);
@@ -415,7 +421,8 @@ export async function operationalDaily(context:ScheduledReadContext,authority:Op
     if(limits.requests< (mode==="publish"?15+reserved:8+reserved))
       return out("rejected","SUBREQUEST_BUDGET");
     const checkCpu=()=>{
-      const measured=context.cpuMeter.usedMs();
+      if(platform(context))return used;
+    const measured=context.cpuMeter!.usedMs();
       if(!Number.isFinite(measured)||measured<used)throw Error("INVALID_CPU_METER");
       used=measured;
       if(used>limits.cpu)throw Error("CPU_BUDGET");
@@ -462,7 +469,7 @@ export async function operationalDaily(context:ScheduledReadContext,authority:Op
     }
     const strictContext:ScheduledReadContext={...context,
       limits:{...context.limits,maxSubrequests:limits.requests-reserved},
-      cpuMeter:{usedMs:checkCpu}};
+      ...(platform(context)?{cpuMeter:undefined}:{cpuMeter:{usedMs:checkCpu}})};
     report=await runScheduled(strictContext,async intent=>{
       if(!record||!validIntent(intent,record,now))throw Error("INVALID_OPERATIONAL_INTENT");
       // Even a lost CAS acknowledgement may have persisted the intent.

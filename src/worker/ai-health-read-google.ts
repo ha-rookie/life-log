@@ -107,14 +107,14 @@ function transport(c:Input,ly:Layout,fetcher:Fetcher){
 }
 /** Trusted server-only callable. Actual schedule, exclusive writer, identity and CPU authority
  * must be supplied by a separately approved runtime; no production route or binding is registered. */
-export async function runHealthReadGoogle(c:Input,scope:HealthScope,authority:OperationalAuthority,port:OperationalCoordinationPort|undefined,fetcher:Fetcher){
+export async function runHealthReadGoogle(c:Input,scope:HealthScope,authority:OperationalAuthority,port:OperationalCoordinationPort|undefined,fetcher:Fetcher,mode:"publish"|"reconcile"="publish"){
  let api:ReturnType<typeof transport>|undefined;
  try{
   if(!healthScopeAllowed(scope,c.spreadsheetId,c.trustedNowMs)||scope.owner!==c.trustedOwner||authority.owner!==scope.owner||authority.spreadsheetId!==scope.spreadsheetId||c.profile!==INITIAL_DAILY_PROFILE||!port||typeof fetcher!=="function")throw Error("SCOPE");
   const max=c.limits?.maxSubrequests??50;
   if(!Number.isSafeInteger(max)||max<21||max>50)throw Error("BUDGET");
   const ly=checkedLayout(c.layout);api=transport(c,ly,fetcher);
-  const report=await operationalDaily({...c,layout:ly,limits:{...c.limits,maxSubrequests:max-3},sheet:api.sheet,tokenTransport:api.exchange,pause:async()=>{throw Error("NO_RETRY")}},authority,port);
+  const report=await operationalDaily({...c,layout:ly,limits:{...c.limits,maxSubrequests:max-3},sheet:api.sheet,tokenTransport:api.exchange,pause:async()=>{throw Error("NO_RETRY")}},authority,port,mode);
   return {status:report.status,reason:report.reason,report,httpRequests:api.httpRequests(),authority:"sheet-copy-only" as const};
  }catch{return {status:"rejected" as const,reason:"GOOGLE_SCOPE_OR_LAYOUT",report:null,httpRequests:api?.httpRequests()??0,authority:"sheet-copy-only" as const}}
 }

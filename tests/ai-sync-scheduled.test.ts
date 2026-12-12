@@ -720,6 +720,13 @@ describe("B3 scheduled-only pipeline, no actual network/D1/Google/Cron",()=>{
     expect(lost.counts().posts).toBe(1);expect(locked.state?.phase).toBe("submit-possible");
     expect((await runHealthReadGoogle(context,scope,auth,locked,lost.fetcher)).status).toBe("rejected");
     expect(lost.counts().posts).toBe(1);
+    const platformTransport=makeTransport();
+    const platformReport=await runHealthReadGoogle({...context,cpuMeter:undefined,cpuPolicy:"platform-durable-object"},scope,auth,new FakeCoordination(),platformTransport.fetcher);
+    expect(platformReport.status).toBe("sheet_copy_verified");
+    expect(platformReport.report).toMatchObject({cpuSampleMs:null,cpuEvidence:"platform-enforced-unmeasured"});
+    const invalidPlatform=makeTransport();
+    expect((await runHealthReadGoogle({...context,cpuPolicy:"platform-durable-object"},scope,auth,new FakeCoordination(),invalidPlatform.fetcher)).status).toBe("rejected");
+    expect(invalidPlatform.counts().posts).toBe(0);
     const disabled=makeTransport();expect((await runHealthReadGoogle(context,{...scope,enabled:false},auth,new FakeCoordination(),disabled.fetcher)).httpRequests).toBe(0);
   });
 });
