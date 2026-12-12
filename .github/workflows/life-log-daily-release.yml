@@ -13,7 +13,7 @@ on:
       phase:
         description: 'Separately approved operation'
         type: choice
-        options: [migrate, deploy-read, activate, stop-writes, first-household, connector, optional-drink, non-mcp-core]
+        options: [migrate, deploy-read, activate, stop-writes, first-household, connector, optional-drink, non-mcp-core, non-mcp-schema]
         required: true
       confirmation:
         description: 'Exact phase confirmation; see release design'
@@ -26,7 +26,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
-    if: github.event_name == 'workflow_dispatch' && inputs.phase != 'first-household' && inputs.phase != 'connector' && inputs.phase != 'optional-drink' && inputs.phase != 'non-mcp-core' && github.ref == 'refs/heads/main' && github.repository == 'ha-rookie/life-log' && github.actor == 'ha-rookie' && github.triggering_actor == 'ha-rookie' && github.run_attempt == 1
+    if: github.event_name == 'workflow_dispatch' && inputs.phase != 'first-household' && inputs.phase != 'connector' && inputs.phase != 'optional-drink' && inputs.phase != 'non-mcp-core' && inputs.phase != 'non-mcp-schema' && github.ref == 'refs/heads/main' && github.repository == 'ha-rookie/life-log' && github.actor == 'ha-rookie' && github.triggering_actor == 'ha-rookie' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -275,20 +275,21 @@ jobs:
         github.ref == 'refs/heads/main' &&
         github.actor == 'ha-rookie' &&
         github.triggering_actor == 'ha-rookie' &&
-        inputs.phase == 'non-mcp-core' &&
-        inputs.confirmation == 'RELEASE LIFELOG NON-MCP CORE') ||
+        ((inputs.phase == 'non-mcp-core' && inputs.confirmation == 'RELEASE LIFELOG NON-MCP CORE') ||
+         (inputs.phase == 'non-mcp-schema' && inputs.confirmation == 'RELEASE LIFELOG NON-MCP SCHEMA'))) ||
        (github.event_name == 'workflow_run' &&
         github.event.workflow_run.head_repository.full_name == 'ha-rookie/life-log' &&
         github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.head_branch == 'main' &&
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.run_attempt == 1 &&
-        startsWith(github.event.workflow_run.head_commit.message, 'chore(release): non-MCP core once (issue 476)')))
+        (startsWith(github.event.workflow_run.head_commit.message, 'chore(release): non-MCP core once (issue 476)') ||
+         startsWith(github.event.workflow_run.head_commit.message, 'chore(release): non-MCP schema once (issue 484)'))))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.target_sha }}
-      CONFIRMATION: RELEASE LIFELOG NON-MCP CORE
+      CONFIRMATION: ${{ (github.event_name == 'workflow_dispatch' && inputs.phase == 'non-mcp-schema' || github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.head_commit.message, 'chore(release): non-MCP schema once (issue 484)')) && 'RELEASE LIFELOG NON-MCP SCHEMA' || 'RELEASE LIFELOG NON-MCP CORE' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -309,11 +310,15 @@ jobs:
           test "$(git rev-parse HEAD)" = "$TARGET_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$TARGET_SHA"
           if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
-            test "$(git log -1 --format=%B)" = "$(printf '%s\n\n%s' 'chore(release): non-MCP core once (issue 476)' 'Owner authorized non-MCP core UAT release and only migrations 0012/0013.')"
+            if [[ "$CONFIRMATION" == 'RELEASE LIFELOG NON-MCP SCHEMA' ]]; then
+              test "$(git log -1 --format=%B)" = "$(printf '%s\n\n%s' 'chore(release): non-MCP schema once (issue 484)' 'Owner authorized non-MCP UAT release and only migrations 0012/0013/0014; health runtime remains off.')"
+            else
+              test "$(git log -1 --format=%B)" = "$(printf '%s\n\n%s' 'chore(release): non-MCP core once (issue 476)' 'Owner authorized non-MCP core UAT release and only migrations 0012/0013.')"
+            fi
           fi
       - run: npm ci --no-audit --no-fund
       - run: npm run build
-      - name: Backup if needed, apply only pending 0012/0013 and deploy
+      - name: Backup if needed, apply only approved pending migrations and deploy
         env:
           GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
