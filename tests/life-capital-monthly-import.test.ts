@@ -1,4 +1,6 @@
 import {beforeAll,afterAll,beforeEach,describe,it,expect} from "vitest";
+import {handleFirstHouseholdImport} from "../src/worker/life-capital-first-import-route";
+import {createHandler} from "../src/worker/index";
 import {getPlatformProxy} from "wrangler";
 import {createImportBundle,createImportBundleFromJson,previewImportBundle,executeImportBundle,IMPORT_BUNDLE_MAX_BYTES} from "../src/worker/life-capital-import-bundle";
 import initial from "../migrations/0001_initial.sql?raw";
@@ -63,6 +65,63 @@ describe("LC4 nine-source monthly import and accepted registration",()=>{
  beforeEach(async()=>{await db.prepare("DELETE FROM life_capital_ledger").run()});
  const count=async()=> (await db.prepare("SELECT COUNT(*) AS n FROM life_capital_ledger").first<{n:number}>())!.n;
  const start=(input:MonthlyImportInput,who=owner,connection=db)=>beginMonthlyImport(connection,who,asOf,now,input);
+ const july=():Extract<MonthlyImportInput,{source:"household"}>=>({...household(),context:{...context,month:"2026-07"},
+  detail:table(HOUSEHOLD_HEADERS,[{0:1,1:"2026-07-05",8:0,9:"raw-expense",11:"2026-07",21:1200}]),
+  monthly:table(HOUSEHOLD_MONTH_HEADERS,[{0:"2026-07",12:1200}])});
+ const origin="https://life-log-uat.example.test",path="/api/life-capital/first-household/";
+ const config={read:"true",write:"true",target:"uat",origin,passkey:true};
+ const request=(action:string,data?:unknown,headers:Record<string,string>={})=>new Request(origin+path+action,{
+  method:data===undefined?"GET":"POST",headers:{"Sec-Fetch-Site":"same-origin",...(data===undefined?{}:{Origin:origin,"Content-Type":"application/json","X-Life-Log-Intent":"first-household-v1"}),...headers},
+  ...(data===undefined?{}:{body:JSON.stringify(data)})});
+ const route=(action:string,data?:unknown,c=config,who=owner,headers:Record<string,string>={})=>handleFirstHouseholdImport(request(action,data,headers),db,who,c,Date.parse(now));
+ it("P1 owner/passkey, separate default-off gates and exact browser origin before ledger",async()=>{
+  const raw=await createImportBundle(july(),asOf,now);
+  expect((await route("capabilities",undefined,{...config,read:"false"})).status).toBe(200);
+  expect(await (await route("capabilities",undefined,{...config,read:"false"})).json()).toMatchObject({read:false,write:false});
+  for(const response of [
+   await route("preview",{bundle:raw},{...config,passkey:false}),await route("preview",{bundle:raw},config,other),
+   await route("preview",{bundle:raw},{...config,read:"false"}),
+   await route("preview",{bundle:raw},config,owner,{Origin:"https://other.example.test"}),
+   await route("preview",{bundle:raw},config,owner,{"Sec-Fetch-Site":"cross-site"}),
+   await route("confirm",{bundle:raw},{...config,write:"false"}),
+   await createHandler(async()=>null).fetch(request("preview",{bundle:raw}),{DB:db} as never),
+   await createHandler(async()=>"owner").fetch(request("preview",{bundle:raw}),{DB:db,LC_FIRST_READ_ENABLED:"true"} as never)
+  ])expect(response.status).toBe(403);
+  expect(await count()).toBe(0);
+ });
+ it("P1 exact July preview, explicit confirm, independent read-only receipt, duplicate and stored month",async()=>{
+  const raw=await createImportBundle(july(),asOf,now);
+  const p=await (await route("preview",{bundle:raw})).json() as {status:string;basis:{digest:string};receiptLocator:unknown};
+  expect(p.status).toBe("ready");expect(await count()).toBe(0);
+  const confirm={bundle:raw,basis:p.basis,acceptDigest:p.basis.digest,confirmed:true,mapRetained:true,locatorRetained:true};
+  expect((await route("confirm",{...confirm,mapRetained:false})).status).toBe(400);
+  expect((await route("confirm",{...confirm,acceptDigest:"a".repeat(64)})).status).toBe(409);
+  expect(await count()).toBe(0);
+  expect(await (await route("receipt",{locator:p.receiptLocator})).json()).toMatchObject({status:"not_found"});
+  const done=await (await route("confirm",confirm)).json();
+  expect(done).toMatchObject({status:"verified",receipt:{status:"verified",source:"household",month:"2026-07",revision:1,currentRevision:1}});
+  expect(await count()).toBe(1);
+  expect(await (await route("receipt",{locator:p.receiptLocator},{...config,write:"false"})).json()).toMatchObject({status:"verified",revision:1});
+  expect(await (await route("preview",{bundle:raw})).json()).toMatchObject({status:"duplicate"});
+  expect(await (await route("confirm",confirm)).json()).toMatchObject({status:"verified"});
+  expect(await count()).toBe(1);
+  const period=await (await route("month")).json();
+  expect(period).toMatchObject({month:"2026-07",source:"household",slots:[{state:"verified",revision:1}]});
+  expect(JSON.stringify(period)).not.toContain("raw-expense");
+ });
+ it("P1 rejects wrong month/source, partial/mutation/revision and oversized request before write",async()=>{
+  const raw=await createImportBundle(july(),asOf,now);
+  const bads=[await createImportBundle(household(),asOf,now),await createImportBundle(golf(),asOf,now)];
+  for(const change of ["revision","coverage","mutation"]){
+   const v=JSON.parse(raw);if(change==="revision")v.body.projection.batch.expectedRevision=1;
+   if(change==="coverage")v.body.summary.requestedCoverage="partial";
+   if(change==="mutation")v.body.mutation={operation:"cancel"};bads.push(JSON.stringify(v));
+  }
+  for(const b of bads)expect((await route("preview",{bundle:b})).status).toBe(400);
+  expect((await route("preview",{bundle:"x".repeat(550000)})).status).toBe(413);
+  expect((await route("receipt",{locator:{version:1,source:"golf",month:"2026-07",batchId:"lc4_"+"a".repeat(64),receiptDigest:"b".repeat(64)}})).status).toBe(400);
+  expect(await count()).toBe(0);
+ });
  it("all nine sources preview without writes, exact confirmation and compact/audit equivalence",async()=>{
   const sessions:Session[]=[];
   for(const input of examples()){

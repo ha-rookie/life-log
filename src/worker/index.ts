@@ -20,6 +20,7 @@ import {featureRead,featureWrite,c2Consumers,analyticsAvailable,type FeatureConf
 import {handleStepDrinkAudit} from "./step-drink-audit";
 import {handleOptionalDetails,type OptionalDetailsDb} from "./drink-day-optional-details";
 import {handleDrinkOutingAnalysis} from "./drink-outing-cross-analysis";
+import {handleFirstHouseholdImport} from "./life-capital-first-import-route";
 
 export interface Env extends AccessEnv {
   DB: Database;
@@ -55,6 +56,12 @@ export interface Env extends AccessEnv {
   DRINK_DAY_REMOTE_READ_ENABLED?: string;
   DRINK_DAY_REMOTE_WRITE_ENABLED?: string;
   DRINK_DAY_REMOTE_ANALYTICS_ENABLED?: string;
+  // Independent first-household flags: absent from deployed configuration.
+  LC_FIRST_LOCAL_ONLY?: string;
+  LC_FIRST_READ_ENABLED?: string;
+  LC_FIRST_WRITE_ENABLED?: string;
+  LC_FIRST_REMOTE_TARGET?: string;
+  LC_FIRST_REMOTE_ORIGIN?: string;
   ASSETS: { fetch(input: Request): Promise<Response> };
 }
 
@@ -102,6 +109,12 @@ export function createHandler(authorize: Authorizer = verifyOwner) {
         const drink:FeatureConfig={enabled:env.DRINK_DAY_LOCAL_ONLY,reviewKey:sharedKey&&env.DRINK_DAY_REMOTE_WRITE_ENABLED==="true"?undefined:env.DRINK_DAY_REVIEW_KEY,remote:{...remote,read:env.DRINK_DAY_REMOTE_READ_ENABLED,write:env.DRINK_DAY_REMOTE_WRITE_ENABLED}};
         const passkey=async()=>ownerSession&&await sessionIsPasskey(request,env.DB as unknown as Parameters<typeof sessionIsPasskey>[1]).catch(()=>false);
         const denied=()=>Response.json({error:"PASSKEY_REQUIRED"},{status:403,headers:privateHeaders});
+        if(path.startsWith("/api/life-capital/first-household/")){
+          if(!await passkey())return denied();
+          return handleFirstHouseholdImport(request,env.DB as unknown as Parameters<typeof handleFirstHouseholdImport>[1],ownerId,{
+            localOnly:env.LC_FIRST_LOCAL_ONLY,read:env.LC_FIRST_READ_ENABLED,write:env.LC_FIRST_WRITE_ENABLED,
+            target:env.LC_FIRST_REMOTE_TARGET,origin:env.LC_FIRST_REMOTE_ORIGIN,passkey:true});
+        }
         const configured=env.DRINK_DAY_REMOTE_READ_ENABLED==="true"||env.DRINK_DAY_REMOTE_WRITE_ENABLED==="true";
         const analytics=analyticsAvailable(request,drink,configured,env.DRINK_DAY_REMOTE_ANALYTICS_ENABLED);
         if(path==="/api/step-drink-analytics-availability"){

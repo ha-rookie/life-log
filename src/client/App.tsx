@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { WeightTrendPanel } from "./WeightTrend";
 import { ProgressCharts } from "./ProgressCharts";
-import {VerifiedLifeCapitalPanel} from "./LifeCapitalDashboard";
+import {FirstHouseholdImport} from "./FirstHouseholdImport";
 
 import { previewCsv, MAX_BYTES, type CsvSource, type Preview } from "../shared/csv-import";
 import { normalizeOfficialCsv, decodeOfficialCsv, detectOfficialCsvSource, partitionOfficialEclearComposition, originalUtf8Proof } from "../shared/source-adapter";
@@ -396,7 +396,7 @@ export function App() {
         </>}
         {page==="insights"&&<>
           <ProgressCharts view="analysis" refreshEpoch={refreshEpoch}/>
-          {state.kind==="ok"&&<VerifiedLifeCapitalPanel state={{kind:"unavailable"}}/>}
+          {state.kind==="ok"&&<FirstHouseholdImport/>}
           {state.kind==="ok"&&caps.drinkRead&&caps.analyticsAvailable===true&&["localhost","127.0.0.1","[::1]"].includes(window.location.hostname)&&<DrinkOutingAnalysis/>}
           <MvpFeatures mode="analysis" analyticsAvailable={caps.analyticsAvailable} onSaved={()=>setRefreshEpoch(n=>n+1)}/>
           <details className="advanced-group">
