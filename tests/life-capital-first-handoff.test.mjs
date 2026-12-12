@@ -11,15 +11,16 @@ async function fixture(){
  try{
   const {HOUSEHOLD_HEADERS:h,HOUSEHOLD_MONTH_HEADERS:m}=await server.ssrLoadModule("/src/shared/life-capital-master-extractor.ts");
   const row=(header,v)=>Array.from({length:header.length},(_,i)=>v[i]??null);
-  const snapshot="synthetic_snapshot";
-  const table=(header,cells,review)=>({header,scope:"complete",snapshotBefore:snapshot,snapshotAfter:snapshot,extent:1,end:"extent",pages:[{offset:0,snapshot,rows:[{cells,review}]}]});
-  return {version:1,ownerScope:"synthetic_owner",source:"household",mode:"display_text",snapshot,
+  const snapshot=now;
+  const serial=day=>(Date.parse(day+"T00:00:00Z")-Date.UTC(1899,11,30))/86400000;
+  const table=(header,cells,review)=>({header,scope:"whole_table",snapshotBefore:snapshot,snapshotAfter:snapshot,extent:1,end:"source_end",pages:[{offset:0,snapshot,rows:[{cells,review}]}]});
+  return {version:1,ownerScope:"synthetic_owner",source:"household",mode:"sheets_serial",snapshot,
     context:{month,sourceRevision:1,expectedRevision:0,sourceAsOf:now,coverage:"complete",definitionVersion:"v1"},
-    tables:{detail:table(h,row(h,{0:1,1:"2026-07-05",8:0,9:"synthetic-native-id",11:month,21:1200}),
-     {kind:"reconciled_outflow",statuses:[],basis:"owner_confirmed",identity:{basis:"native_id",anchor:"synthetic-native-id",occurrence:"single"},allowNew:true,classification:null}),
-     monthly:table(m,row(m,{0:month,12:1200}),{kind:"month_total",statuses:[],basis:"owner_confirmed",identity:null,allowNew:false,classification:null})},
+    tables:{detail:table(h,row(h,{0:"1",1:serial("2026-07-05"),8:"0",9:"synthetic-native-id",11:serial(month+"-01"),13:"限定的",21:"1,200"}),
+     {kind:"reconciled_outflow",statuses:["限定的"],basis:"owner_confirmed",identity:{basis:"native_id",anchor:"synthetic-native-id",occurrence:"single"},allowNew:true,classification:null}),
+     monthly:table(m,row(m,{0:"2026/07",9:"限定的",10:"費目別分析は参考",12:1200}),{kind:"month_total",statuses:["限定的","費目別分析は参考"],basis:"owner_confirmed",identity:null,allowNew:false,classification:null})},
     identityMap:{version:1,ownerScope:"synthetic_owner",source:"household",entries:[]},allowNewIdentities:true,
-    independent:{basis:"independent_total",metrics:[{metric:"outflow_yen",value:1200}]},attendance:null,mutation:null};
+    independent:{basis:"independent_source_total",metrics:[{metric:"outflow_yen",value:1200}]},attendance:null,mutation:null};
  }finally{await server.close()}
 }
 describe("owner-side first immutable handoff",()=>{

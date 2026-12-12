@@ -20,7 +20,7 @@ export function assertFirstBundle(raw:unknown):asserts raw is string{
  if(typeof raw!=="string"||raw.length>IMPORT_BUNDLE_MAX_BYTES||enc.encode(raw).length>IMPORT_BUNDLE_MAX_BYTES)throw Error("INVALID_FIRST_BUNDLE");
  let b:unknown;try{b=JSON.parse(raw)}catch{throw Error("INVALID_FIRST_BUNDLE")}
  if(!rec(b)||!rec(b.body)||!rec(b.body.projection)||!rec(b.body.projection.batch)||!rec(b.body.summary))throw Error("INVALID_FIRST_BUNDLE");
- const p=b.body.projection,v=p.batch,s=b.body.summary;
+ const v=b.body.projection.batch,s=b.body.summary;
  if(v.source!=="household"||v.month!==FIRST_MONTH||v.expectedRevision!==0||v.sourceRevision!==1||b.body.mutation!==null||
  s.requestedCoverage!=="complete"||!rec(s.counts)||s.counts.pending!==0||!rec(s.reconciliation)||s.reconciliation.difference!==0||
  !Array.isArray(v.metrics)||!v.metrics.length||!v.metrics.every(x=>rec(x)&&x.coverage==="complete"))throw Error("FIRST_SCOPE_ONLY");
