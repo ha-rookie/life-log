@@ -15,7 +15,7 @@ export async function serviceAuthorized(req:Request,c:MachineKeys){
  return crypto.subtle.verify("HMAC",await hmac(c.serviceKey),proof,msg);
 }
 export type Ready=Exclude<Awaited<ReturnType<typeof previewImportBundle>>,{status:"blocked"}>;
-function operation(p:Ready){return "op_"+p.basis.body.bundleDigest}
+export function operation(p:Ready){return "op_"+p.basis.body.bundleDigest}
 function grantMessage(c:MachineKeys,p:Ready,expiry:number,session:string,purpose:string){
  return enc.encode(JSON.stringify([purpose,OWNER,c.origin,c.serviceKey,"confirm",operation(p),p.basis.digest,p.receiptLocator.receiptDigest,expiry,session]));
 }
