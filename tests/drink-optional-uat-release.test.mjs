@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
 import {readFileSync} from "node:fs";
-import {MIGRATIONS,OPTIONAL_MIGRATION,PERSONAL_MIGRATION,CORE_MIGRATIONS,ALL_CORE_MIGRATIONS,HEALTH_MIGRATION,classifyOptionalSchema,classifyCoreSchema,classifyFullCoreSchema,planOptionalRelease} from "../scripts/drink-optional-uat-release.mjs";
+import {MIGRATIONS,OPTIONAL_MIGRATION,PERSONAL_MIGRATION,CORE_MIGRATIONS,ALL_CORE_MIGRATIONS,HEALTH_MIGRATION,classifyOptionalSchema,classifyCoreSchema,classifyFullCoreSchema,planOptionalRelease,planArchiveRelease,archiveProjections,checkArchiveInventory,archiveReadBudget,parseArchiveMerge,archiveAuthorization,ARCHIVE_BASE,ARCHIVE_CONFIRMATION} from "../scripts/drink-optional-uat-release.mjs";
 const ledger=n=>MIGRATIONS.slice(0,n).map(name=>({name}));
 const names=["drink_day_optional_details","drink_day_optional_receipts"].map(name=>({name}));
 const cols=[
@@ -66,5 +66,57 @@ describe("optional drinking release",()=>{
   expect(p.cfg.env.uat.vars).toEqual(planOptionalRelease(live,config,true).cfg.env.uat.vars);
   expect(p.expected.bindings).toEqual(expect.arrayContaining(live.bindings));
   expect(()=>planOptionalRelease({...live,bindings:[...live.bindings,{name:"AI_HEALTH_READ_ENABLED",type:"plain_text",text:"true"}]},config,true,true)).toThrow("HEALTH_RUNTIME_MUST_BE_DISABLED");
+ });
+});
+
+
+describe("archive-only release",()=>{
+ const source=readFileSync("src/worker/owner-data-export.ts","utf8");
+ const core=Object.entries({LC_FIRST_REMOTE_TARGET:"uat",LC_FIRST_REMOTE_ORIGIN:origin,OPTIONAL_DRINK_REMOTE_READ_ENABLED:"true",OPTIONAL_DRINK_REMOTE_WRITE_ENABLED:"true",OPTIONAL_DRINK_REMOTE_ANALYTICS_ENABLED:"true",LC_PERSONAL_READ_ENABLED:"true",LC_PERSONAL_WRITE_ENABLED:"true",LC_BROWSER_READ_ENABLED:"true",LC_BROWSER_WRITE_ENABLED:"true"}).map(([name,text])=>({name,type:"plain_text",text}));
+ const live={...state,bindings:[...bindings,...core]};
+ it("omits vars, migrations and DO configuration and preserves existing state",()=>{
+  const p=planArchiveRelease(live,null,config,[]);
+  expect(p.expected).toEqual(live);expect(p.cfg.keep_vars).toBe(true);
+  expect(p.cfg.env.uat).not.toHaveProperty("vars");expect(p.cfg.env.uat).not.toHaveProperty("migrations");expect(p.cfg.env.uat).not.toHaveProperty("durable_objects");
+  expect(()=>planArchiveRelease(live,null,config,[HEALTH_MIGRATION])).toThrow("ARCHIVE_PENDING_MIGRATION");
+  expect(()=>planArchiveRelease(live,{id:"other"},config,[])).toThrow("ARCHIVE_NAMESPACE_PRESENT");
+  for(const n of ["HEALTH_RUNTIME_ENABLED","AI_HEALTH_CONTROL_ENABLED","AI_HEALTH_CONTROL_START_ENABLED","AI_HEALTH_READ_ENABLED","AI_HEALTH_WRITE_ENABLED"])expect(()=>planArchiveRelease({...live,bindings:[...live.bindings,{name:n,type:"plain_text",text:"true"}]},null,config,[])).toThrow("ARCHIVE_HEALTH_ENABLED");
+  for(const n of ["HEALTH_RUNTIME","AI_HEALTH_RECOVERY_JOB_ID"])expect(()=>planArchiveRelease({...live,bindings:[...live.bindings,{name:n,type:"plain_text",text:"false"}]},null,config,[])).toThrow("ARCHIVE_HEALTH_BINDING");
+  expect(()=>planArchiveRelease({...live,bindings:live.bindings.filter(b=>b.name!=="LC_BROWSER_WRITE_ENABLED")},null,config,[])).toThrow("ARCHIVE_EXISTING_CORE");
+ });
+ it("uses the exact 25 runtime projections including owner scope; rejects missing or oversized inventory",()=>{
+  const ps=archiveProjections(source),ns=ps.map(p=>p.table);
+  expect(ps.length).toBe(25);expect(ps.find(p=>p.table==="body_measurements").required).toContain("owner_id");expect(ps.find(p=>p.table==="import_row_audit").where).toContain("SELECT id FROM import_jobs WHERE owner_id='owner'");
+  const fake=(sql)=>sql.startsWith("PRAGMA")?ps.find(p=>sql.includes("'"+p.table+"'")).required.map(name=>({name})):[{n:1,bytes:100}];
+  expect(checkArchiveInventory(ps,ns,fake)).toEqual({total:25,bytes:6596});
+  expect(()=>checkArchiveInventory(ps,ns.slice(1),fake)).toThrow("ARCHIVE_TABLE_MISSING");
+  expect(()=>checkArchiveInventory(ps,ns,sql=>sql.startsWith("PRAGMA")?[]:fake(sql))).toThrow("ARCHIVE_COLUMN_MISSING");
+  expect(()=>checkArchiveInventory(ps,ns,sql=>sql.startsWith("PRAGMA")?fake(sql):[{n:5001,bytes:1}])).toThrow("ARCHIVE_TABLE_LIMIT");
+  expect(()=>checkArchiveInventory(ps,ns,sql=>sql.startsWith("PRAGMA")?fake(sql):[{n:1000,bytes:1}])).toThrow("ARCHIVE_SIZE_LIMIT");
+  expect(()=>checkArchiveInventory(ps,ns,sql=>sql.startsWith("PRAGMA")?fake(sql):[{n:1,bytes:8388608}])).toThrow("ARCHIVE_SIZE_LIMIT");
+  expect(()=>archiveProjections(source.replace("owner_id=?)","owner_id=1)"))).toThrow("ARCHIVE_PROJECTION");
+ });
+ it("caps aggregate preflight reads without requiring a dashboard receipt",()=>{
+  const add=archiveReadBudget();
+  expect(add(100000)).toBe(100000);expect(add(150000)).toBe(250000);
+  expect(()=>add(1)).toThrow("ARCHIVE_PREFLIGHT_READ_BUDGET");
+  for(const n of [-1,NaN,0.5,undefined])expect(()=>archiveReadBudget()(n)).toThrow("ARCHIVE_QUERY_METADATA");
+ });
+ it("one-shot requires exact parent, approved head and message; no manual receipt",()=>{
+  const head="a".repeat(40),target="b".repeat(40),msg="chore(release): archive only once (issue 501)\n\nApproved-Head: "+head;
+  expect(parseArchiveMerge(msg,[ARCHIVE_BASE,head],target)).toEqual({approvedHead:head});
+  expect(()=>parseArchiveMerge("Merge pull request #502",[ARCHIVE_BASE,head],target)).toThrow("ARCHIVE_APPROVAL_MESSAGE");
+  expect(()=>parseArchiveMerge(msg,[target,head],target)).toThrow("ARCHIVE_PARENTS");
+  expect(()=>parseArchiveMerge(msg,[ARCHIVE_BASE,target],target)).toThrow("ARCHIVE_APPROVAL_MESSAGE");
+  expect(()=>parseArchiveMerge(msg+"\nEvidence: {}",[ARCHIVE_BASE,head],target)).toThrow("ARCHIVE_APPROVAL_MESSAGE");
+  expect(()=>archiveAuthorization({GITHUB_REPOSITORY:"ha-rookie/life-log"},()=>{throw Error("must not run")})).toThrow("ARCHIVE_AUTH");
+  const env={GITHUB_REPOSITORY:"ha-rookie/life-log",GITHUB_REF:"refs/heads/main",GITHUB_RUN_ATTEMPT:"1",GITHUB_ACTOR:"ha-rookie",GITHUB_TRIGGERING_ACTOR:"ha-rookie",CONFIRMATION:ARCHIVE_CONFIRMATION,TARGET_SHA:target,GITHUB_EVENT_NAME:"workflow_dispatch"};
+  const fake=args=>args[0]==="rev-parse"?target:args[0]==="merge-base"?ARCHIVE_BASE:args[0]==="diff"?"scripts/drink-optional-uat-release.mjs":"";
+  expect(archiveAuthorization(env,fake)).toBe(target);
+  expect(()=>archiveAuthorization({...env,GITHUB_RUN_ATTEMPT:"2"},fake)).toThrow("ARCHIVE_AUTH");
+  expect(()=>archiveAuthorization(env,args=>args[0]==="diff"?"src/worker/index.ts":fake(args))).toThrow("ARCHIVE_DELTA");
+  const oneShot=args=>args[0]==="log"?msg:args[0]==="show"?ARCHIVE_BASE+" "+head:args[0]==="diff"&&args[2]===head?"":fake(args);
+  expect(archiveAuthorization({...env,GITHUB_EVENT_NAME:"workflow_run"},oneShot)).toBe(target);
+  expect(()=>archiveAuthorization({...env,GITHUB_EVENT_NAME:"workflow_run"},args=>args[0]==="diff"&&args[2]===head?"src/worker/index.ts":oneShot(args))).toThrow("ARCHIVE_TREE_MISMATCH");
  });
 });

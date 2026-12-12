@@ -197,7 +197,7 @@ export function normalizeWorkerState(settings,version,workerId,healthBinding=fal
   return {workerId,bindings:settingBindings,runtime:settingsRuntime,
     assets:normalizeAssets(version?.assets)};
 }
-export async function readRemoteSettings(env=process.env,request=fetch,healthBinding=false){
+export async function readRemoteSettings(env=process.env,request=fetch,healthBinding=false,includeVersion=false){
   const token=env.CLOUDFLARE_API_TOKEN,account=env.CLOUDFLARE_ACCOUNT_ID;
   requireValue(typeof token==="string"&&token.length>0&&
     typeof account==="string"&&/^[a-f0-9]{32}$/.test(account),
@@ -222,7 +222,12 @@ export async function readRemoteSettings(env=process.env,request=fetch,healthBin
     "/versions/"+activeId)).result;
   requireValue(version?.id===activeId,"active Worker version mismatch");
   const settings=(await get("/workers/scripts/"+WORKER+"/settings")).result;
-  return normalizeWorkerState(settings,version,worker.id,healthBinding);
+  const state=normalizeWorkerState(settings,version,worker.id,healthBinding);
+  if(!includeVersion)return state;
+  const again=await get("/workers/scripts/"+WORKER+"/deployments?page=1&per_page=100");
+  requireValue(!again.result_info || again.result_info.total_pages<=1,"unverified paginated deployment history");
+  requireValue(chooseActiveVersion(again.result?.deployments)===activeId,"active version changed during preflight");
+  return {state,activeVersion:activeId};
 }
 async function main(){
   const [mode,arg]=process.argv.slice(2);

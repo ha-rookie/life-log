@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import {readFileSync,writeFileSync,copyFileSync,mkdtempSync,rmSync} from "node:fs";
 import {join} from "node:path";
+import {randomBytes} from "node:crypto";
+import {readHealthNamespace} from "./health-binding-uat-release.mjs";
 import {spawnSync} from "node:child_process";
 import {pathToFileURL} from "node:url";
 import {DATABASE_ID,checkDatabaseIdentity,checkGithubMainSha} from "./d1-schema-readonly.mjs";
@@ -67,17 +69,19 @@ function wrangler(args,env){
  const r=spawnSync("npx",["--no-install","wrangler",...args],{env:{...env,CI:"true"},encoding:"utf8",stdio:["ignore","pipe","pipe"],timeout:180000,maxBuffer:4*1024*1024});
  assert.equal(r.status,0,"WRANGLER_FAILED");return r.stdout;
 }
-function query(sql,env){
+function query(sql,env,readBudget){
  const v=JSON.parse(wrangler(["d1","execute","DB","--env","uat","--remote","--json","--command",sql],env));
- assert(Array.isArray(v)&&v.length===1&&v[0].success===true&&Array.isArray(v[0].results),"SCHEMA_QUERY");return v[0].results;
+ assert(Array.isArray(v)&&v.length===1&&v[0].success===true&&Array.isArray(v[0].results),"SCHEMA_QUERY");
+ if(readBudget){const m=v[0].meta;assert(m&&Number.isSafeInteger(m.rows_read)&&m.rows_read>=0&&m.rows_written===0&&m.changes===0&&m.changed_db===false,"ARCHIVE_QUERY_METADATA");readBudget(m.rows_read);}
+ return v[0].results;
 }
-function schema(env,core,healthSchema){
- const ledger=query("SELECT name FROM d1_migrations ORDER BY id",env);
- const objects=query("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('drink_day_optional_details','drink_day_optional_receipts')",env),columns=TABLES.map(n=>query("PRAGMA table_info('"+n+"')",env));
+function schema(env,core,healthSchema,q=sql=>query(sql,env)){
+ const ledger=q("SELECT name FROM d1_migrations ORDER BY id");
+ const objects=q("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('drink_day_optional_details','drink_day_optional_receipts')"),columns=TABLES.map(n=>q("PRAGMA table_info('"+n+"')"));
  if(!core)return classifyOptionalSchema(ledger,objects,columns);
- const personalObjects=query("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('life_capital_personal_records','life_capital_personal_receipts')",env),personalColumns=PERSONAL_TABLES.map(n=>query("PRAGMA table_info('"+n+"')",env));
+ const personalObjects=q("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('life_capital_personal_records','life_capital_personal_receipts')"),personalColumns=PERSONAL_TABLES.map(n=>q("PRAGMA table_info('"+n+"')"));
  if(!healthSchema)return classifyCoreSchema(ledger,objects,columns,personalObjects,personalColumns);
- const healthObjects=query("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('sync_health_approvals','sync_command_ledger','sync_health_inbox')",env),healthColumns=HEALTH_TABLES.map(n=>query("PRAGMA table_info('"+n+"')",env)),healthIndex=query("PRAGMA index_info('idx_health_inbox_pending')",env);
+ const healthObjects=q("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('sync_health_approvals','sync_command_ledger','sync_health_inbox')"),healthColumns=HEALTH_TABLES.map(n=>q("PRAGMA table_info('"+n+"')")),healthIndex=q("PRAGMA index_info('idx_health_inbox_pending')");
  return classifyFullCoreSchema(ledger,objects,columns,personalObjects,personalColumns,healthObjects,healthColumns,healthIndex);
 }
 async function bookmark(env){
@@ -85,7 +89,117 @@ async function bookmark(env){
  assert(r.ok,"BOOKMARK_HTTP");const j=await r.json(),b=j.result?.bookmark;
  assert(j.success===true&&typeof b==="string"&&/^[a-f0-9-]{20,120}$/i.test(b),"BOOKMARK");return b;
 }
+
+export const ARCHIVE_CONFIRMATION="DEPLOY LIFELOG ARCHIVE ONLY";
+export const ARCHIVE_BASE="15b4825569758179fb65248560516e15d69186b3";
+const ARCHIVE_TITLE="chore(release): archive only once (issue 501)";
+const ARCHIVE_FILES=["docs/03_APPLICATION_ARCHITECTURE.md","scripts/drink-optional-uat-release.mjs","scripts/uat-ui-release-guard.mjs",".github/workflows/life-log-daily-release.yml","tests/drink-optional-uat-release.test.mjs","tests/uat-ui-release-guard.test.mjs"];
+const ARCHIVE_OFF=["HEALTH_RUNTIME_ENABLED","AI_HEALTH_CONTROL_ENABLED","AI_HEALTH_CONTROL_START_ENABLED","AI_HEALTH_READ_ENABLED","AI_HEALTH_WRITE_ENABLED"];
+export const ARCHIVE_PREFLIGHT_READ_MAX=250000;
+export function archiveReadBudget(max=ARCHIVE_PREFLIGHT_READ_MAX){
+ let reads=0;return n=>{assert(Number.isSafeInteger(n)&&n>=0,"ARCHIVE_QUERY_METADATA");reads+=n;assert(reads<=max,"ARCHIVE_PREFLIGHT_READ_BUDGET");return reads;};
+}
+const sha=v=>typeof v==="string"&&/^[a-f0-9]{40}$/.test(v);
+function git(args){
+ const r=spawnSync("git",args,{encoding:"utf8",stdio:["ignore","pipe","pipe"],timeout:15000,maxBuffer:1024*1024});
+ assert.equal(r.status,0,"ARCHIVE_GIT");return r.stdout.trimEnd();
+}
+export function parseArchiveMerge(message,parents,target){
+ assert(sha(target)&&Array.isArray(parents)&&parents.length===2&&parents[0]===ARCHIVE_BASE&&sha(parents[1]),"ARCHIVE_PARENTS");
+ const lines=message.trimEnd().split("\n");
+ assert(lines.length===3&&lines[0]===ARCHIVE_TITLE&&lines[1]===""&&lines[2]==="Approved-Head: "+parents[1],"ARCHIVE_APPROVAL_MESSAGE");
+ return {approvedHead:parents[1]};
+}
+export function archiveAuthorization(env,gitFn=git){
+ assert(env.GITHUB_REPOSITORY==="ha-rookie/life-log"&&env.GITHUB_REF==="refs/heads/main"&&env.GITHUB_RUN_ATTEMPT==="1"&&env.GITHUB_ACTOR==="ha-rookie"&&env.GITHUB_TRIGGERING_ACTOR==="ha-rookie"&&env.CONFIRMATION===ARCHIVE_CONFIRMATION,"ARCHIVE_AUTH");
+ const target=env.TARGET_SHA;assert(sha(target)&&gitFn(["rev-parse","HEAD"])===target,"ARCHIVE_TARGET");
+ assert(gitFn(["merge-base",ARCHIVE_BASE,target])===ARCHIVE_BASE,"ARCHIVE_BASE");
+ const files=gitFn(["diff","--name-only",ARCHIVE_BASE,target]).split("\n").filter(Boolean);
+ assert(files.length>0&&files.every(p=>ARCHIVE_FILES.includes(p)),"ARCHIVE_DELTA");
+ if(env.GITHUB_EVENT_NAME==="workflow_run"){
+  const p=parseArchiveMerge(gitFn(["log","-1","--format=%B",target]),gitFn(["show","-s","--format=%P",target]).split(" "),target);
+  assert(gitFn(["diff","--name-only",p.approvedHead,target])==="","ARCHIVE_TREE_MISMATCH");
+ }else assert(env.GITHUB_EVENT_NAME==="workflow_dispatch","ARCHIVE_EVENT");
+ return target;
+}
+export function planArchiveRelease(state,namespace,configText,pending){
+ assert(Array.isArray(pending)&&pending.length===0,"ARCHIVE_PENDING_MIGRATION");
+ assert(namespace===null,"ARCHIVE_NAMESPACE_PRESENT");
+ const get=n=>state.bindings.find(b=>b.name===n);
+ for(const n of ARCHIVE_OFF){const v=get(n);assert(!v||v.type==="plain_text"&&v.text==="false","ARCHIVE_HEALTH_ENABLED")}
+ assert(!get("HEALTH_RUNTIME")&&!get("AI_HEALTH_RECOVERY_JOB_ID"),"ARCHIVE_HEALTH_BINDING");
+ for(const [n,v] of Object.entries({PASSWORD_ONLY_UAT:"true",STEP_DRINK_REMOTE_TARGET:"uat",STEP_DRINK_REMOTE_ORIGIN:ORIGIN,DRINK_DAY_REMOTE_READ_ENABLED:"true",LC_FIRST_REMOTE_TARGET:"uat",LC_FIRST_REMOTE_ORIGIN:ORIGIN,...FLAGS,LC_PERSONAL_READ_ENABLED:"true",LC_PERSONAL_WRITE_ENABLED:"true",LC_BROWSER_READ_ENABLED:"true",LC_BROWSER_WRITE_ENABLED:"true"}))
+  assert(get(n)?.type==="plain_text"&&get(n).text===v,"ARCHIVE_EXISTING_CORE");
+ const cfg=JSON.parse(prepareConfig(configText));assert(!Object.hasOwn(cfg.env.uat,"vars")&&!Object.hasOwn(cfg.env.uat,"migrations")&&!Object.hasOwn(cfg.env.uat,"durable_objects"),"ARCHIVE_CONFIG");
+ return {cfg,expected:state};
+}
+// Parse the fixed reviewed projection contract, not SQL from an input or from the DB.
+export function archiveProjections(source){
+ const start=source.indexOf('const tables:readonly (readonly [string,string,string,string?])[]=[');
+ assert(start>=0,"ARCHIVE_PROJECTION");
+ const body=source.slice(start).split("=[\n")[1]?.split("\n];")[0];
+ assert(typeof body==="string","ARCHIVE_PROJECTION");
+ let rows;try{rows=JSON.parse("["+body.trim().replace(/,$/,"")+"]")}catch{throw Error("ARCHIVE_PROJECTION")}
+ const ident=x=>typeof x==="string"&&/^[a-z][a-z0-9_]*$/.test(x);
+ const names=new Set(),childScopes=new Map([["import_row_audit","import_job_id IN (SELECT id FROM import_jobs WHERE owner_id=?)"],["import_job_target_manifest","import_job_id IN (SELECT id FROM import_jobs WHERE owner_id=?)"],["import_target_audit","import_job_id IN (SELECT id FROM import_jobs WHERE owner_id=?)"],["eclear_enrichment_row_audit","job_id IN (SELECT id FROM eclear_enrichment_jobs WHERE owner_id=?)"]]);
+ assert(Array.isArray(rows)&&rows.length===25,"ARCHIVE_PROJECTION_COUNT");
+ return rows.map(row=>{
+  assert(Array.isArray(row)&&[3,4].includes(row.length),"ARCHIVE_PROJECTION");
+  const [table,columns,order,scope]=row;
+  assert(ident(table)&&!names.has(table)&&typeof columns==="string"&&typeof order==="string","ARCHIVE_PROJECTION");names.add(table);
+  const fields=columns.split(","),sort=order.split(",");
+  assert(fields.every(ident)&&new Set(fields).size===fields.length&&sort.every(k=>fields.includes(k))&&scope===childScopes.get(table),"ARCHIVE_PROJECTION");
+  return {table,fields,required:[...new Set([...fields,...(scope?[]:["owner_id"])])],where:scope?scope.replace("?","'owner'"):"owner_id='owner'"};
+ });
+}
+export function checkArchiveInventory(projections,tableNames,queryFn){
+ let total=0,bytes=4096;
+ for(const p of projections){
+  assert(tableNames.includes(p.table),"ARCHIVE_TABLE_MISSING");
+  const actual=queryFn("PRAGMA table_info('"+p.table+"')").map(x=>x.name);
+  assert(p.required.every(c=>actual.includes(c)),"ARCHIVE_COLUMN_MISSING");
+  // Six bytes per original text byte is conservative for JSON escaping. Reserve numeric
+  // formatting, field names and punctuation independently; only aggregate numbers leave D1.
+  const estimate=p.fields.map(c=>"(CASE typeof("+c+") WHEN 'null' THEN 4 WHEN 'integer' THEN 32 WHEN 'real' THEN 32 WHEN 'text' THEN 6*length(CAST("+c+" AS BLOB))+2 ELSE 8388609 END)+"+(c.length+8)).join("+");
+  const rows=queryFn("SELECT COUNT(*) AS n, COALESCE(SUM("+estimate+"),0) AS bytes FROM "+p.table+" WHERE "+p.where);
+  assert(rows.length===1&&Number.isSafeInteger(rows[0].n)&&rows[0].n>=0&&Number.isSafeInteger(rows[0].bytes)&&rows[0].bytes>=0,"ARCHIVE_INVENTORY_UNKNOWN");
+  assert(rows[0].n<=5000,"ARCHIVE_TABLE_LIMIT");total+=rows[0].n;bytes+=rows[0].bytes;
+  assert(total<=20000&&bytes<=8*1024*1024,"ARCHIVE_SIZE_LIMIT");
+ }
+ return {total,bytes};
+}
+async function runArchive(env){
+ archiveAuthorization(env);const main=()=>checkGithubMainSha(fetch,env);
+ // No migration or flag-setting branch is called from this path.
+ await main();await checkDatabaseIdentity(fetch,env);
+ const live=()=>readRemoteSettings(env,fetch,false,true),namespace=()=>readHealthNamespace(env);
+ const before=await live(),ns=await namespace();
+ const budget=archiveReadBudget(),q=sql=>query(sql,env,budget);
+ const plan=planArchiveRelease(before.state,ns,readFileSync("wrangler.jsonc","utf8"),schema(env,true,true,q));
+ const projections=archiveProjections(readFileSync("src/worker/owner-data-export.ts","utf8"));
+ const names=q("SELECT name FROM sqlite_schema WHERE type='table'").map(x=>x.name);
+ checkArchiveInventory(projections,names,q);
+ const cfg=".wrangler-archive-"+randomBytes(8).toString("hex")+".json";
+ try{
+  writeFileSync(cfg,JSON.stringify(plan.cfg),{mode:0o600,flag:"wx"});
+  const args=["deploy","--config",cfg,"--env","uat","--keep-vars"];
+  wrangler([...args,"--dry-run"],env);
+  await main();await checkDatabaseIdentity(fetch,env);
+  const latest=await live();assert.equal(latest.activeVersion,before.activeVersion,"ARCHIVE_VERSION_DRIFT");assertSameBindings(before.state,latest.state);
+  assert.equal(await namespace(),null,"ARCHIVE_NAMESPACE_PRESENT");assert.equal(schema(env,true,true,q).length,0,"ARCHIVE_PENDING_MIGRATION");
+  console.log("Archive-only previous active version (manual rollback target): "+before.activeVersion);
+  console.log("One-time recovery: current account-wide usage and billing not independently verified; no plan change or new resource requested.");
+  wrangler(args,env);
+  const after=await live();assertSameBindings(plan.expected,after.state);assert.equal(await namespace(),null,"ARCHIVE_NAMESPACE_PRESENT");
+  assert.notEqual(after.activeVersion,before.activeVersion,"ARCHIVE_VERSION_UNCHANGED");
+  const r=await fetch(ORIGIN+"/api/mvp/export?format=archive",{headers:{"X-Life-Log-Intent":"owner-export-v1","Sec-Fetch-Site":"same-origin"},redirect:"manual",signal:AbortSignal.timeout(15000)});
+  assert([401,403].includes(r.status)&&!r.headers.has("Content-Disposition"),"ARCHIVE_ANONYMOUS_DENIAL");
+  console.log("Archive-only deployment metadata/anonymous gate PASS. Owner download, actual CPU and file size remain unverified.");
+ }finally{rmSync(cfg,{force:true})}
+}
+
 async function run(env){
+ if(env.CONFIRMATION===ARCHIVE_CONFIRMATION)return runArchive(env);
  assert.equal(env.GITHUB_REPOSITORY,"ha-rookie/life-log","REPO");
  assert.equal(env.GITHUB_REF,"refs/heads/main","REF");
  assert(["workflow_run","workflow_dispatch"].includes(env.GITHUB_EVENT_NAME),"EVENT");
@@ -123,5 +237,5 @@ async function run(env){
  }finally{rmSync(config,{force:true});rmSync(dir,{recursive:true,force:true});}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- try{await run(process.env)}catch(e){console.error("OPTIONAL_RELEASE_STOPPED: "+(typeof e?.message==="string"&&/^[A-Z_]+$/.test(e.message)?e.message:"UNEXPECTED"));process.exitCode=1;}
+ try{if(process.argv[2]==="--archive-guard"){archiveAuthorization(process.env);await checkGithubMainSha(fetch,process.env);console.log("Archive-only authorization gate PASS (no Cloudflare access).")}else await run(process.env)}catch(e){console.error("OPTIONAL_RELEASE_STOPPED: "+(typeof e?.message==="string"&&/^[A-Z_]+$/.test(e.message)?e.message:"UNEXPECTED"));process.exitCode=1;}
 }
