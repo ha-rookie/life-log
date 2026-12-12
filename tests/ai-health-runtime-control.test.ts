@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {handleHealthControl,healthControlCapabilities,HEALTH_CONTROL_PREFIX,HEALTH_OBJECT_NAME,type HealthControlConfig} from "../src/worker/ai-health-runtime-control";
+import {handleHealthControl,HEALTH_CONTROL_PREFIX,HEALTH_OBJECT_NAME,type HealthControlConfig} from "../src/worker/ai-health-runtime-control";
 const origin="https://life-log-uat.example.test",id="a".repeat(64),book="synthetic_workbook_123456789",now=Date.parse("2026-12-12T00:00:00Z"),cutoff=new Date(now-86400000).toISOString(),jobId="11111111-1111-4111-8111-111111111111";
 function fixture(){
  const calls:string[]=[],names:string[]=[];
