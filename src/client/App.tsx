@@ -88,11 +88,11 @@ export function App() {
   const [importStatus, setImportStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshEpoch, setRefreshEpoch] = useState(0);
-  const emptyCaps={stepRead:false,stepWrite:false,drinkRead:false,drinkWrite:false,analyticsAvailable:null as boolean|null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30,firstHouseholdRead:false,firstHouseholdWrite:false,firstHouseholdMcp:false};
+  const emptyCaps={stepRead:false,stepWrite:false,drinkRead:false,drinkWrite:false,analyticsAvailable:null as boolean|null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30,firstHouseholdRead:false,firstHouseholdWrite:false,firstHouseholdMcp:false,optionalDrinkRead:false,optionalDrinkWrite:false};
   const [caps,setCaps]=useState(emptyCaps);
   useEffect(()=>{
     let active=true,epoch=0;const controller=new AbortController();
-    const load=async()=>{const n=++epoch;setCaps(prev=>({...prev,analyticsAvailable:null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30,firstHouseholdWrite:false,firstHouseholdMcp:false}));try{
+    const load=async()=>{const n=++epoch;setCaps(prev=>({...prev,analyticsAvailable:null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30,firstHouseholdWrite:false,firstHouseholdMcp:false,optionalDrinkRead:false,optionalDrinkWrite:false}));try{
       const res=await fetch("/api/step-drink-capabilities",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
       if(res.status===403){
         const legacy=await fetch("/api/step-drink-analytics-availability",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
@@ -104,8 +104,8 @@ export function App() {
       const v=await res.json();
       if(v.version!==1||!["stepRead","stepWrite","drinkRead","drinkWrite"].every(k=>typeof v[k]==="boolean")||(v.stepWrite&&!v.stepRead)||(v.drinkWrite&&!v.drinkRead))throw Error("CAPABILITIES");
       const validPolicy=typeof v.analyticsAvailable==="boolean"&&v.exportMaxDays===(v.analyticsAvailable?366:30)&&typeof v.auditStepRead==="boolean"&&typeof v.auditDrinkRead==="boolean"&&(!v.auditStepRead||v.stepRead)&&(!v.auditDrinkRead||v.drinkRead);
-      if(active&&n===epoch)setCaps({stepRead:v.stepRead,stepWrite:v.stepWrite,drinkRead:v.drinkRead,drinkWrite:v.drinkWrite,analyticsAvailable:validPolicy?v.analyticsAvailable:null,exportMaxDays:validPolicy?v.exportMaxDays:30,auditStepRead:validPolicy&&v.auditStepRead,auditDrinkRead:validPolicy&&v.auditDrinkRead,firstHouseholdRead:v.firstHouseholdRead===true,firstHouseholdWrite:v.firstHouseholdRead===true&&v.firstHouseholdWrite===true,firstHouseholdMcp:v.firstHouseholdRead===true&&v.firstHouseholdWrite===true&&v.firstHouseholdMcp===true});
-    }catch{if(active&&n===epoch)setCaps(prev=>({...prev,stepWrite:false,drinkWrite:false,analyticsAvailable:null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30,firstHouseholdRead:false,firstHouseholdWrite:false,firstHouseholdMcp:false}));}};
+      if(active&&n===epoch)setCaps({stepRead:v.stepRead,stepWrite:v.stepWrite,drinkRead:v.drinkRead,drinkWrite:v.drinkWrite,analyticsAvailable:validPolicy?v.analyticsAvailable:null,exportMaxDays:validPolicy?v.exportMaxDays:30,auditStepRead:validPolicy&&v.auditStepRead,auditDrinkRead:validPolicy&&v.auditDrinkRead,firstHouseholdRead:v.firstHouseholdRead===true,firstHouseholdWrite:v.firstHouseholdRead===true&&v.firstHouseholdWrite===true,firstHouseholdMcp:v.firstHouseholdRead===true&&v.firstHouseholdWrite===true&&v.firstHouseholdMcp===true,optionalDrinkRead:v.optionalDrinkRead===true,optionalDrinkWrite:v.optionalDrinkRead===true&&v.optionalDrinkWrite===true});
+    }catch{if(active&&n===epoch)setCaps(prev=>({...prev,stepWrite:false,drinkWrite:false,analyticsAvailable:null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30,firstHouseholdRead:false,firstHouseholdWrite:false,firstHouseholdMcp:false,optionalDrinkRead:false,optionalDrinkWrite:false}));}};
     if(state.kind==="ok"){void load();window.addEventListener("focus",load);}
     else setCaps(emptyCaps);
     return()=>{active=false;controller.abort();window.removeEventListener("focus",load);};
@@ -392,12 +392,12 @@ export function App() {
           {state.kind==="ok"&&caps.drinkRead&&<DrinkDayAmend writeEnabled={caps.drinkWrite} remoteReady={true} key={"amend:"+recordDay} day={recordDay} refreshEpoch={refreshEpoch} guard={amendGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>}
           <ManualEntry key={"manual:"+recordDay} selectedDay={recordDay} guard={manualGuard} onSaved={()=>setRefreshEpoch(n=>n+1)}/>
           <MvpFeatures key={"mvp:"+recordDay} selectedDay={recordDay} guard={mvpGuard} refreshEpoch={refreshEpoch} mode="record" onSaved={()=>setRefreshEpoch(n=>n+1)}/>
-          {state.kind==="ok"&&["localhost","127.0.0.1","[::1]"].includes(window.location.hostname)&&<DrinkDayOptionalDetails key={"optional:"+recordDay} day={recordDay} guard={optionalGuard}/>}
+          {state.kind==="ok"&&(caps.optionalDrinkRead||["localhost","127.0.0.1","[::1]"].includes(window.location.hostname))&&<DrinkDayOptionalDetails key={"optional:"+recordDay} day={recordDay} guard={optionalGuard} write={caps.optionalDrinkWrite||["localhost","127.0.0.1","[::1]"].includes(window.location.hostname)}/>}
         </>}
         {page==="insights"&&<>
           <ProgressCharts view="analysis" refreshEpoch={refreshEpoch}/>
           {state.kind==="ok"&&<FirstHouseholdImport read={caps.firstHouseholdRead} write={caps.firstHouseholdWrite} mcp={caps.firstHouseholdMcp}/>}
-          {state.kind==="ok"&&caps.drinkRead&&caps.analyticsAvailable===true&&["localhost","127.0.0.1","[::1]"].includes(window.location.hostname)&&<DrinkOutingAnalysis/>}
+          {state.kind==="ok"&&caps.drinkRead&&caps.analyticsAvailable===true&&(caps.optionalDrinkRead||["localhost","127.0.0.1","[::1]"].includes(window.location.hostname))&&<DrinkOutingAnalysis/>}
           <MvpFeatures mode="analysis" analyticsAvailable={caps.analyticsAvailable} onSaved={()=>setRefreshEpoch(n=>n+1)}/>
           <details className="advanced-group">
             <summary>体重グラフの詳細・目標設定</summary>
