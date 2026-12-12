@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {jstDay} from "../shared/weight-trend";
-import {DOMAINS,EXCHANGES,CATEGORIES,labelKind,hoursToMinutes,minutesText,normalizeCommand,type Command,type LabelRow,type LabelKind,type DayKind,type DayRow,type Label,type DayInput,type Work,type WorkRow,type Domain,type Category,type Exchange} from "../shared/life-capital-personal";
+import {DOMAINS,EXCHANGES,CATEGORIES,labelKind,hoursToMinutes,minutesText,normalizeCommand,type Command,type LabelRow,type LabelKind,type DayKind,type Label,type DayInput,type WorkRow,type Domain,type Category,type Exchange} from "../shared/life-capital-personal";
 import type {DaySnapshot,WorkSnapshot,PersonalSummary,Attendance} from "../worker/life-capital-personal";
 import type {FormGuard} from "./record-calendar";
 const API="/api/life-capital/personal/";
@@ -157,7 +157,7 @@ export function PersonalAnalysisPanel(){
   <button type="button" disabled={status==="loading"} onClick={()=>void load()}>分析を取得</button>{status==="loading"&&<p role="status">分析中…</p>}{status==="error"&&<p role="alert">分析を取得できません。未記録とは区別されます。</p>}
   {result&&<><p>{result.from} 〜 {result.to}</p><p className="hint">活動日数・訪問日数・労働時間は別の指標です。未記録はゼロではありません。店舗・活動・既存会食を合算しません。</p>
    {(["work_minutes","overtime_minutes"] as const).map(metric=>{const t=totalWork(metric);return t&&<p key={metric}>{metric==="work_minutes"?"総労働":"うち残業"}：{amount(t.value)} ／ 観測 {t.observed}/{t.eligible}か月 {t.complete?"確定":"部分計・未確定を含む"}</p>})}
-   {result.months.map(m=>{const total=result.totals.find(t=>t.month===m.month),w=result.work.find(r=>r.period===m.month)??null;return <details key={m.month} open={period==="month"?true:undefined}><summary>{m.month}：観測 {total?.observed??0}/{m.eligible}日 ／ 記録あり {total?.present??"未記録"}</summary>
+   {result.months.map(m=>{const total=result.totals.find(t=>t.month===m.month),w=result.work.find(r=>r.period===m.month)??null;return <details key={m.month} open={period==="month"?true:undefined}><summary>{m.month}：観測 {total?.observed??0}/{m.eligible}日 ／ 記録あり {total?.observed?total.present:"未記録"}</summary>
     <p>未確認日 {m.eligible-(total?.observed??0)}日（全活動を確認した日数ではありません）</p>
     {result.counts.filter(c=>c.month===m.month&&(c.present+c.absent)>0).map(c=>{const l=result.labels.find(x=>x.id===c.id&&x.kind===labelKind(c.kind));return <p key={c.kind+c.id}>{l?.value.name??c.id}：{c.present}日 ／ 明示なし {c.absent}日 ／ 未確認 {m.eligible-c.present-c.absent}日</p>})}
     <h4>領域別の記録あり日数（重複あり）</h4>{result.domains.filter(c=>c.month===m.month).map(c=><p key={c.group}>{domainNames[c.group as Domain]??c.group}：{c.days}日</p>)}
