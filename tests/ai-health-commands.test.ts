@@ -3,6 +3,7 @@ import {getPlatformProxy} from "wrangler";
 import initial from "../migrations/0001_initial.sql?raw";
 import auth from "../migrations/0002_owner_auth.sql?raw";
 import passkey from "../migrations/0003_owner_passkey.sql?raw";
+import drinkDetails from "../migrations/0004_drink_details.sql?raw";
 import ledger from "../migrations/0014_ai_health_commands.sql?raw";
 import {applyHealthCommand,approveHealthCommand,decodeHealthCommand,healthCommandDigest,readHealthReceipt,COMMAND_HEADERS,type HealthDb,type HealthScope} from "../src/worker/ai-health-commands";
 import {projectAiReadSnapshot,type AiReadDb} from "../src/worker/ai-read-model";
@@ -14,7 +15,7 @@ describe("health command core: real local D1",()=>{
  let platform:Awaited<ReturnType<typeof getPlatformProxy<{DB:HealthDb}>>>,db:HealthDb;
  beforeAll(async()=>{
   platform=await getPlatformProxy<{DB:HealthDb}>({configPath:"wrangler.jsonc",remoteBindings:false,persist:false});db=platform.env.DB;
-  for(const raw of [initial,auth,passkey,ledger]){
+  for(const raw of [initial,auth,passkey,drinkDetails,ledger]){
    const clean=raw.split("\n").filter(l=>!l.trimStart().startsWith("--")).join("\n");
    for(const q of clean.split(";").map(x=>x.trim()).filter(Boolean))await db.prepare(q).bind().run();
   }
