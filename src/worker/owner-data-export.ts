@@ -34,13 +34,55 @@ const tables:readonly (readonly [string,string,string,string?])[]=[
 ];
 type Row=Record<string,unknown>;
 type BatchResult={success?:boolean;results?:unknown[]};
+const PAGE_MAX=100;
+const cursorOK=(v:unknown):v is string=>{
+ if(typeof v!=="string"||! /^(?:0|-?[1-9][0-9]{0,18})$/.test(v))return false;
+ const n=BigInt(v);return n>=-9223372036854775808n&&n<=9223372036854775807n;
+};
+async function handleArchivePages(q:URLSearchParams,db:ArchiveDb,owner:string):Promise<Response>{
+ const format=q.get("format");
+ if(!db.batch)return fail("ARCHIVE_UNAVAILABLE",503);
+ const keys=[...q.keys()];
+ if(format==="archive-manifest"){
+  if(keys.length!==1)return fail("FORMAT",400);
+  const results=await db.batch(tables.map(([table,,,scope])=>db.prepare("SELECT COUNT(*) AS n FROM "+table+" WHERE "+(scope??"owner_id=?")).bind(owner)));
+  if(!Array.isArray(results)||results.length!==tables.length)return fail("ARCHIVE_INCOMPLETE",503);
+  const counts:Record<string,number>={};
+  for(let i=0;i<tables.length;i++){
+   const r=results[i] as BatchResult, row=r?.results?.[0] as {n?:unknown}|undefined;
+   if(r?.success===false||r?.results?.length!==1||typeof row?.n!=="number"||!Number.isSafeInteger(row.n)||row.n<0)return fail("ARCHIVE_INCOMPLETE",503);
+   counts[tables[i][0]]=row.n;
+  }
+  return Response.json({format:"life-log-owner-archive-manifest-v1",counts},{headers});
+ }
+ if(format!=="archive-page"||keys.length!==(q.has("after")?3:2)||keys.some(k=>!["format","table","after"].includes(k))||q.getAll("format").length!==1||q.getAll("table").length!==1||q.getAll("after").length>1)return fail("FORMAT",400);
+ const entry=tables.find(t=>t[0]===q.get("table")),after=q.get("after");
+ if(!entry||(after!==null&&!cursorOK(after)))return fail("FORMAT",400);
+ const [table,columns,,scope]=entry,fields=columns.split(",");
+ const results=await db.batch([db.prepare("SELECT "+columns+",CAST(rowid AS TEXT) AS __archive_cursor FROM "+table+" WHERE ("+(scope??"owner_id=?")+")"+(after===null?"":" AND rowid>CAST(? AS INTEGER)")+" ORDER BY rowid LIMIT "+(PAGE_MAX+1)).bind(owner,...(after===null?[]:[after]))]);
+ const r=results?.[0] as BatchResult|undefined;
+ if(results?.length!==1||!r||r.success===false||!Array.isArray(r.results)||r.results.length>PAGE_MAX+1)return fail("ARCHIVE_INCOMPLETE",503);
+ let last=after;
+ const rows:Row[]=[];
+ for(const raw of r.results){
+  if(!raw||typeof raw!=="object"||Array.isArray(raw))return fail("ARCHIVE_INCOMPLETE",503);
+  const {__archive_cursor:cursor,...row}=raw as Row;
+  if(!cursorOK(cursor)||(last!==null&&BigInt(cursor)<=BigInt(last))||Object.keys(row).length!==fields.length||fields.some(f=>!Object.prototype.hasOwnProperty.call(row,f)))return fail("ARCHIVE_INCOMPLETE",503);
+  if(rows.length<PAGE_MAX){rows.push(row);last=cursor;}
+ }
+ return Response.json({format:"life-log-owner-archive-page-v1",table,rows,next:r.results.length>PAGE_MAX?last:null},{headers});
+}
 export async function handleOwnerArchive(req:Request,db:ArchiveDb,owner:string,passkey:boolean):Promise<Response>{
  const url=new URL(req.url),q=url.searchParams;
  if(owner!=="owner"||!passkey||req.headers.get("Sec-Fetch-Site")!=="same-origin"||
    req.headers.get("X-Life-Log-Intent")!=="owner-export-v1"||
    (req.headers.has("Origin")&&req.headers.get("Origin")!==url.origin))return fail("OWNER_EXPORT_FORBIDDEN",403);
  if(req.method!=="GET")return fail("METHOD",405);
- if(url.pathname!=="/api/mvp/export"||[...q.keys()].length!==1||q.get("format")!=="archive")return fail("FORMAT",400);
+ if(url.pathname!=="/api/mvp/export")return fail("FORMAT",400);
+ if(["archive-manifest","archive-page"].includes(q.get("format")??"")){
+  try{return await handleArchivePages(q,db,owner)}catch{return fail("ARCHIVE_UNAVAILABLE",503)}
+ }
+ if([...q.keys()].length!==1||q.get("format")!=="archive")return fail("FORMAT",400);
  if(!db.batch)return fail("ARCHIVE_UNAVAILABLE",503);
  try{
   // D1 batch is transactional: one consistent read, no writes or retries.

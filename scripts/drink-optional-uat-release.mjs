@@ -93,9 +93,9 @@ async function bookmark(env){
 export const ARCHIVE_CONFIRMATION="DEPLOY LIFELOG ARCHIVE ONLY";
 export const ARCHIVE_BASE="15b4825569758179fb65248560516e15d69186b3";
 const ARCHIVE_TITLE="chore(release): archive only once (issue 501)";
-export const ARCHIVE_RECOVERY_BASE="5d9d6e90eca89e8728abae421043485123fcda3e";
-const ARCHIVE_RECOVERY_TITLE="chore(release): archive recovery push (issue 503)";
-const ARCHIVE_RECOVERY_FILES=["docs/03_APPLICATION_ARCHITECTURE.md",".github/workflows/life-log-ci.yml","scripts/drink-optional-uat-release.mjs","tests/drink-optional-uat-release.test.mjs"];
+export const ARCHIVE_RECOVERY_BASE="6f45b6115e5750cc004afa13cab1b658701f4001";
+const ARCHIVE_RECOVERY_TITLE="chore(release): archive paged recovery (issue 505)";
+const ARCHIVE_RECOVERY_FILES=["docs/03_APPLICATION_ARCHITECTURE.md",".github/workflows/life-log-ci.yml","scripts/drink-optional-uat-release.mjs","tests/drink-optional-uat-release.test.mjs","src/worker/owner-data-export.ts","src/client/MvpFeatures.tsx","tests/owner-data-export.test.ts"];
 const ARCHIVE_FILES=["docs/03_APPLICATION_ARCHITECTURE.md","scripts/drink-optional-uat-release.mjs","scripts/uat-ui-release-guard.mjs",".github/workflows/life-log-daily-release.yml","tests/drink-optional-uat-release.test.mjs","tests/uat-ui-release-guard.test.mjs"];
 const ARCHIVE_OFF=["HEALTH_RUNTIME_ENABLED","AI_HEALTH_CONTROL_ENABLED","AI_HEALTH_CONTROL_START_ENABLED","AI_HEALTH_READ_ENABLED","AI_HEALTH_WRITE_ENABLED"];
 export const ARCHIVE_PREFLIGHT_READ_MAX=250000;
@@ -162,20 +162,14 @@ export function archiveProjections(source){
  });
 }
 export function checkArchiveInventory(projections,tableNames,queryFn){
- let total=0,bytes=4096;
  for(const p of projections){
   assert(tableNames.includes(p.table),"ARCHIVE_TABLE_MISSING");
   const actual=queryFn("PRAGMA table_info('"+p.table+"')").map(x=>x.name);
   assert(p.required.every(c=>actual.includes(c)),"ARCHIVE_COLUMN_MISSING");
-  // Six bytes per original text byte is conservative for JSON escaping. Reserve numeric
-  // formatting, field names and punctuation independently; only aggregate numbers leave D1.
-  const estimate=p.fields.map(c=>"(CASE typeof("+c+") WHEN 'null' THEN 4 WHEN 'integer' THEN 32 WHEN 'real' THEN 32 WHEN 'text' THEN 6*length(CAST("+c+" AS BLOB))+2 ELSE 8388609 END)+"+(c.length+8)).join("+");
-  const rows=queryFn("SELECT COUNT(*) AS n, COALESCE(SUM("+estimate+"),0) AS bytes FROM "+p.table+" WHERE "+p.where);
-  assert(rows.length===1&&Number.isSafeInteger(rows[0].n)&&rows[0].n>=0&&Number.isSafeInteger(rows[0].bytes)&&rows[0].bytes>=0,"ARCHIVE_INVENTORY_UNKNOWN");
-  assert(rows[0].n<=5000,"ARCHIVE_TABLE_LIMIT");total+=rows[0].n;bytes+=rows[0].bytes;
-  assert(total<=20000&&bytes<=8*1024*1024,"ARCHIVE_SIZE_LIMIT");
+  // Paged export uses a rowid cursor; validate the column without scanning records.
+  assert(Array.isArray(queryFn("SELECT rowid FROM "+p.table+" LIMIT 0")),"ARCHIVE_CURSOR_SCHEMA");
  }
- return {total,bytes};
+ return {tables:projections.length};
 }
 async function runArchive(env){
  archiveAuthorization(env);const main=()=>checkGithubMainSha(fetch,env);
