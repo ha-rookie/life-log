@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ja"><head><base target="_top"><meta charset="utf-8">
+<style>
+:root{color-scheme:light dark;--bg:#f6f7f9;--card:#fff;--ink:#17232d;--muted:#586975;--line:#dfe5ea;--accent:#187a70}
+@media(prefers-color-scheme:dark){:root{--bg:#10191f;--card:#1a282f;--ink:#e4edf0;--muted:#a6b6bf;--line:#34464f;--accent:#56c2af}}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif;margin:0}main{max-width:820px;margin:auto;padding:20px 16px 48px}h1{font-size:27px;margin:4px 0}h2{font-size:17px;margin:0 0 12px}.muted{color:var(--muted);font-size:13px}.panel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin:16px 0}.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.stat{border:1px solid var(--line);padding:12px;border-radius:10px}.value{font-size:25px;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.controls{display:flex;flex-wrap:wrap;gap:8px;align-items:end}label{display:flex;flex-direction:column;gap:4px;font-size:13px}input,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;min-height:44px}button{cursor:pointer}button.primary{background:var(--accent);color:#fff;border:0}button:disabled{opacity:.5}.chart-scroll{overflow:auto;padding:4px 0}.chart{display:flex;align-items:end;gap:3px;height:190px;border-bottom:1px solid var(--line);min-width:100%}.bar{flex:1;min-width:7px;background:var(--accent);border-radius:3px 3px 0 0}.zero{height:3px!important}.missing{height:3px!important;background:var(--line)}.range{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:6px}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{padding:8px;text-align:left;border-bottom:1px solid var(--line)}td:last-child{text-align:right}.error{color:#c75b4e}details{margin-top:15px}summary{cursor:pointer}
+</style></head><body><main>
+<header><div class="muted">PERSONAL LIFE LOG</div><h1>歩数</h1><div class="muted">Google Fit ・ 日本時間</div></header>
+<section class="panel"><div class="controls"><label>開始日<input id="from" type="date"></label><label>終了日<input id="to" type="date"></label><button id="apply" class="primary">表示</button></div><div class="controls" style="margin-top:10px"><button data-days="7">7日</button><button data-days="30">30日</button><button data-days="90">90日</button><button id="latest">最新に戻る</button></div><p id="status" role="status" class="muted">読み込み中</p></section>
+<section class="panel" id="result" hidden><h2 id="period"></h2><div class="stats"><div class="stat"><div class="muted">1日平均</div><div id="avg" class="value"></div></div><div class="stat"><div class="muted">合計歩数</div><div id="sum" class="value"></div></div><div class="stat"><div class="muted">記録日数</div><div id="coverage" class="value"></div></div><div class="stat"><div class="muted">前期間比（平均歩数）</div><div id="diff" class="value"></div></div></div><p class="muted" id="comparison"></p>
+<h2>日別の推移</h2><div class="chart-scroll"><div class="chart" id="chart" role="img" aria-label="日別歩数"></div></div><div class="range"><span id="left"></span><span id="right"></span></div><p class="muted">薄い線は欠測、緑の短い線は0歩。平均には欠測を含めません。</p>
+<details><summary>日別の値を確認</summary><table><thead><tr><th>日付</th><th>歩数</th></tr></thead><tbody id="rows"></tbody></table></details></section>
+</main><script>
+const el=id=>document.getElementById(id), fmt=n=>n===null?"—":n.toLocaleString("ja-JP");
+let token=0,latestDate=null;
+function render(d){
+ el("from").value=d.from;el("to").value=d.to;latestDate=d.max;
+ el("period").textContent=d.from+" 〜 "+d.to;
+ el("avg").textContent=fmt(d.current.average);el("sum").textContent=fmt(d.current.total);
+ el("coverage").textContent=d.current.observed+" / "+d.current.days;
+ el("diff").textContent=d.difference===null?"—":(d.difference>0?"+":"")+fmt(d.difference);
+ el("comparison").textContent="比較期間："+d.previous.from+" 〜 "+d.previous.to+"（"+d.previous.observed+" / "+d.previous.days+"日記録）";
+ el("left").textContent=d.from;el("right").textContent=d.to;
+ const chart=el("chart"),body=el("rows");chart.replaceChildren();body.replaceChildren();
+ const max=Math.max(1,...d.daily.map(x=>x.steps??0));
+ chart.style.minWidth=Math.max(280,d.daily.length*10)+"px";
+ for(const x of d.daily){
+  const bar=document.createElement("div");bar.className="bar"+(x.steps===null?" missing":x.steps===0?" zero":"");bar.style.height=(x.steps===null?0:x.steps/max*100)+"%";bar.title=x.day+"："+fmt(x.steps);chart.append(bar);
+  const tr=document.createElement("tr"),a=document.createElement("td"),b=document.createElement("td");a.textContent=x.day;b.textContent=fmt(x.steps);tr.append(a,b);body.append(tr);
+ }
+ el("result").hidden=false;el("status").className="muted";el("status").textContent=d.max?"最新記録日："+d.max:"データ未登録";
+}
+function load(from="",to=""){
+ const t=++token;el("apply").disabled=true;el("status").className="muted";el("status").textContent="読み込み中";el("result").hidden=true;
+ google.script.run.withSuccessHandler(d=>{if(t!==token)return;el("apply").disabled=false;render(d)}).withFailureHandler(()=>{if(t!==token)return;el("apply").disabled=false;el("status").className="error";el("status").textContent="データを取得できません。期間または設定を確認してください。"}).getOverview(from,to);
+}
+el("apply").onclick=()=>load(el("from").value,el("to").value);
+el("latest").onclick=()=>load();
+for(const button of document.querySelectorAll("[data-days]"))button.onclick=()=>{const end=el("to").value||latestDate;if(!end){load();return;}const from=new Date(Date.parse(end+"T00:00:00Z")-(Number(button.dataset.days)-1)*86400000).toISOString().slice(0,10);load(from,end)};
+load();
+</script></body></html>
