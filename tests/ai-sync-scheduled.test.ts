@@ -1,12 +1,13 @@
+import {runHealthReadGoogle} from "../src/worker/ai-health-read-google";
 import {beforeAll,describe,expect,it} from "vitest";
 import {projectAiReadSnapshot,type AiReadDb,type AiReadOptions} from "../src/worker/ai-read-model";
 import {
-  FakeSheets,buildAtomicBatch,prepareSheetSnapshot,verifyReadSnapshot,
+  FakeSheets,buildAtomicBatch,prepareSheetSnapshot,verifyReadSnapshot,HEADERS,
   initialDailyWindow,INITIAL_DAILY_PROFILE,
   type Prepared,type Layout,type Tab
 } from "../src/worker/ai-sheet-snapshot";
 import {
-  GOOGLE_DRIVE_FILE_SCOPE,type ServiceIdentity,type TokenTransport
+  GOOGLE_DRIVE_FILE_SCOPE,GOOGLE_TOKEN_ENDPOINT,type ServiceIdentity,type TokenTransport
 } from "../src/worker/ai-google-auth";
 import {
   scheduled,SHEETS_BATCH_ENDPOINT,operationalDaily,operationalSlot,
@@ -663,5 +664,62 @@ describe("B3 scheduled-only pipeline, no actual network/D1/Google/Cron",()=>{
       expect(s.fake.activeGeneration).toBe(concurrent.generation_id);
       expect(s.source.writes).toBe(0);
     }
+  });
+
+  it("fixed Google REST gateway connects the existing operational snapshot and readback, never touches Commands",async()=>{
+    const book="synthetic_sheet_1234567890",ly=layout();
+    const ownerDb:AiReadDb={prepare:sql=>new SyntheticStatement(sql),batch:async statements=>{
+      for(const s of statements as SyntheticStatement[])expect(s.args[0]).toBe("owner");
+      return [{results:[]},{results:[]},{results:[]},{results:[]}];
+    }};
+    const context={db:ownerDb,trustedOwner:"owner",spreadsheetId:book,layout:ly,identity:identity(),cpuMeter:cpu,trustedNowMs:NOW,profile:INITIAL_DAILY_PROFILE,
+      options:{...initialDailyWindow(NOW),generatedAtUtc:new Date(NOW).toISOString(),generationId:"synthetic_google_read"}};
+    const scope={enabled:true,owner:"owner",spreadsheetId:book,pauseCutoffMs:NOW-86400000},auth=opAuthority({...context,sheet:{} as InjectedSheetGateway,tokenTransport:token(),pause:async()=>{}});
+    const makeTransport=(fault?:"wrong-layout"|"dirty-empty"|"lost-ack")=>{
+      const matrices=new Map(tabs.map(t=>[t,[[...HEADERS[t]]] as (string|number|null)[][]]));
+      if(fault==="dirty-empty")matrices.get("Read_Weight")!.push(["synthetic residue"]);
+      let posts=0,tokens=0;const urls:string[]=[];
+      const response=(range:string)=>{
+        const t=range.split("!")[0] as Tab;expect(tabs).toContain(t);
+        return {range,majorDimension:"ROWS",values:matrices.get(t)!.map(row=>{const cells=row.map(v=>v??"");while(cells.at(-1)==="")cells.pop();return cells})};
+      };
+      const fetcher=async(url:string,init?:RequestInit)=>{
+        urls.push(url);expect(init?.redirect).toBe("error");expect(init?.signal).toBeDefined();
+        if(url===GOOGLE_TOKEN_ENDPOINT){tokens++;return Response.json({access_token:"synthetic_access_token_only",expires_in:600,token_type:"Bearer"})}
+        expect(url.startsWith(SHEETS_BATCH_ENDPOINT+book)).toBe(true);
+        expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer synthetic_access_token_only");
+        if(url.endsWith(":batchUpdate")){
+          posts++;const req=JSON.parse(String(init?.body));expect(req.requests).toHaveLength(7);
+          for(let i=0;i<tabs.length;i++){const t=tabs[i],u=req.requests[i].updateCells;
+            expect(u.range.sheetId).toBe(ly[t].sheetId);expect(u.fields).toBe("userEnteredValue");
+            matrices.set(t,u.rows.map((row:{values:{userEnteredValue?:{stringValue?:string;numberValue?:number}}[]})=>row.values.map(cell=>cell.userEnteredValue?.stringValue??cell.userEnteredValue?.numberValue??null)));
+          }
+          if(fault==="lost-ack")throw Error("synthetic lost response");
+          return Response.json({spreadsheetId:book});
+        }
+        const u=new URL(url);
+        if(u.searchParams.has("fields"))return Response.json({spreadsheetId:book,sheets:tabs.map((t,i)=>({properties:{title:t,sheetType:"GRID",sheetId:ly[t].sheetId+(fault==="wrong-layout"&&i===0?100:0),gridProperties:{rowCount:ly[t].rowCapacity,columnCount:ly[t].columnCapacity}}}))});
+        expect(u.searchParams.get("valueRenderOption")).toBe("FORMULA");
+        if(u.pathname.endsWith("/values:batchGet"))return Response.json({spreadsheetId:book,valueRanges:u.searchParams.getAll("ranges").map(response)});
+        return Response.json(response(decodeURIComponent(u.pathname.split("/values/")[1])));
+      };
+      return {fetcher,counts:()=>({posts,tokens,urls})};
+    };
+    const good=makeTransport(),port=new FakeCoordination();
+    const r=await runHealthReadGoogle(context,scope,auth,port,good.fetcher);
+    expect(r.status).toBe("sheet_copy_verified");expect(good.counts().posts).toBe(1);expect(good.counts().tokens).toBe(1);
+    expect(r.httpRequests).toBe(good.counts().urls.length);expect(port.state?.phase).toBe("verified");
+    expect(good.counts().urls.some(u=>/Commands|Results/.test(u))).toBe(false);
+    for(const fault of ["wrong-layout","dirty-empty"] as const){
+      const t=makeTransport(fault);
+      expect((await runHealthReadGoogle(context,scope,auth,new FakeCoordination(),t.fetcher)).status).toBe("rejected");
+      expect(t.counts().posts).toBe(0);
+    }
+    const lost=makeTransport("lost-ack"),locked=new FakeCoordination();
+    expect((await runHealthReadGoogle(context,scope,auth,locked,lost.fetcher)).status).toBe("unknown");
+    expect(lost.counts().posts).toBe(1);expect(locked.state?.phase).toBe("submit-possible");
+    expect((await runHealthReadGoogle(context,scope,auth,locked,lost.fetcher)).status).toBe("rejected");
+    expect(lost.counts().posts).toBe(1);
+    const disabled=makeTransport();expect((await runHealthReadGoogle(context,{...scope,enabled:false},auth,new FakeCoordination(),disabled.fetcher)).httpRequests).toBe(0);
   });
 });
