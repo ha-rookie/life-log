@@ -76,4 +76,16 @@ describe("archive fails closed",()=>{
   }
   expect(limited.status).toBe(422);
  });
+ it("rejects total-row and UTF-8 size limits and unexpected projection fields",async()=>{
+  type Query={sql:string;owner:unknown};
+  const prepare=(sql:string)=>({bind:(owner:unknown)=>({sql,owner})});
+  const row=(sql:string,value:unknown=null)=>Object.fromEntries(sql.split(" FROM ")[0].slice(7).split(",").map(k=>[k,value]));
+  const make=(kind:"total"|"bytes"|"projection")=>({prepare,batch:async(statements:unknown[])=>statements.map((q,i)=>{
+   const {sql,owner}=q as Query;expect(owner).toBe("owner");expect(sql.startsWith("SELECT ")).toBe(true);
+   return {results:kind==="total"&&i<5?Array(4001).fill(row(sql)):kind==="bytes"&&i===0?[{...row(sql),id:"界".repeat(3*1024*1024)}]:kind==="projection"&&i===0?[{...row(sql),unexpected:"synthetic"}]:[]};
+  })});
+  for(const [kind,status] of [["total",422],["bytes",422],["projection",503]] as const){
+   const response=await call(make(kind));expect(response.status).toBe(status);expect(response.headers.get("Content-Disposition")).toBeNull();
+  }
+ });
 });
