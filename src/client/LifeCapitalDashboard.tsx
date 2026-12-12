@@ -39,7 +39,7 @@ export function LifeCapitalDashboard({asOf,years,definitions={},allocation={}}:P
 }
 
 /** Official insights slot. No network, authority, or synthetic production fallback. */
-export function VerifiedLifeCapitalPanel({state}:{state:VerifiedPanelState}){
+export function VerifiedLifeCapitalPanel({state,comparison,priorYear}:{state:VerifiedPanelState;comparison?:readonly {source:string;metric:string;unit:Series["unit"];delta:number;percent:number|null}[];priorYear?:readonly {source:string;metric:string;unit:Series["unit"];delta:number;percent:number|null}[]}){
  const messages={unavailable:"人生資本分析は現在利用できません。連携と性能の確認後に有効化します。",loading:"人生資本分析を読み込み中です。",error:"人生資本分析を取得できません。欠測とは区別して表示しています。",stale:"分析データが更新されたため、再取得が必要です。"};
  if(state.kind!=="ready")return <section className="panel" aria-labelledby="lc-verified-title" style={{minWidth:0,overflowWrap:"anywhere"}}><h2 id="lc-verified-title">人生資本分析</h2><p role={state.kind==="error"?"alert":"status"}>{messages[state.kind]}</p></section>;
  const m=state.model,series=verifiedSeries(m).filter(s=>!m.source||s.source===m.source),legacy=m.slots.filter(s=>s.state==="legacy_numeric_only").length,unavailable=m.slots.filter(s=>s.state==="acceptance_unavailable").length;
@@ -54,9 +54,9 @@ export function VerifiedLifeCapitalPanel({state}:{state:VerifiedPanelState}){
    const verified=m.slots.filter(x=>x.state==="verified"&&x.source===s.source);
    const dates=verified.map(x=>x.state==="verified"?x.sourceAsOf:"").sort();
    const def=verifiedDefinition(m,s.source,s.metric,m.month);
-   return <div key={s.source+":"+s.metric} style={{minWidth:0,borderBottom:"1px solid #dce4e6",padding:"8px 0"}}><strong>{name(s)}</strong><p>{formatted(s.value,s.unit)} · {states[s.state]}</p><small>観測 {s.complete+s.partial}/{s.eligible} か月・未記録/根拠未確認 {s.absent} か月</small><p className="hint">定義 {def?.id??"比較不可"}{def?.regime?"・"+def.regime:""} / 最古の確認時点 {dates[0]?.slice(0,10)??"—"}</p></div>
+   return <div key={s.source+":"+s.metric} style={{minWidth:0,borderBottom:"1px solid #dce4e6",padding:"8px 0"}}><strong>{name(s)}</strong><p>{formatted(s.value,s.unit)} · {states[s.state]}</p><small>観測 {s.complete+s.partial}/{s.eligible} か月・未記録/根拠未確認 {s.absent} か月</small>{comparison&&<p>前月比：{comparison.filter(c=>c.source===s.source&&c.metric===s.metric).map(c=>((c.delta>=0?"+":"−")+formatted(Math.abs(c.delta),c.unit)+(c.percent===null?"（割合算出不可）":"（"+c.percent.toFixed(1)+"%）"))).join("")||"比較不可"}</p>}{priorYear&&<p>前年同期比：{priorYear.filter(c=>c.source===s.source&&c.metric===s.metric).map(c=>((c.delta>=0?"+":"−")+formatted(Math.abs(c.delta),c.unit)+(c.percent===null?"（割合算出不可）":"（"+c.percent.toFixed(1)+"%）"))).join("")||"比較不可"}</p>}<p className="hint">定義 {def?.id??"比較不可"}{def?.regime?"・"+def.regime:""} / 最古の確認時点 {dates[0]?.slice(0,10)??"—"}</p></div>
   })}</div>
-  <p className="hint">前年比は同じ期間・定義・根拠が確認できるまで非表示。</p>
+  <p className="hint">比較は完全な観測・同じ定義と期間の場合のみ表示。別々の取得時点の結果です。</p>
   <h3>資源配分</h3>{alloc.length===0?<p>分類根拠不足・配分算出不可</p>:alloc.map(a=><div key={a.unit}><strong>{a.unit==="yen"?"資金配分":"時間配分"}</strong><dl>{Object.entries(a.totals).map(([k,v],i)=><div key={k}><dt>{["仕事","家庭・生活","趣味・交友","基盤","未分類"][i]}</dt><dd>{formatted(v,a.unit)}</dd></div>)}</dl></div>)}
  </section>;
 }
