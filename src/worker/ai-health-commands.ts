@@ -53,7 +53,7 @@ const stageArgs=(scope:HealthScope,c:HealthCommand,digest:string,now:number)=>[c
 async function stagedOK(db:HealthDb,scope:HealthScope,c:HealthCommand,digest:string,now:number){
  return (await db.prepare("SELECT CASE WHEN "+STAGED+" THEN 1 ELSE 0 END AS ok").bind(...stageArgs(scope,c,digest,now)).first<{ok:number}>())?.ok===1;
 }
-type Plan={key:string;guard:string;args:unknown[];mutation:Bound};
+type Plan={key:string;guard:string;args:unknown[];mutation:Bound;before:Payload|null};
 type Weight={id:string;measured_at:string;weight_kg:number;source_id:string;source_kind:string;anomaly_flag:number};
 type Step={id:string;local_day:string;steps:number;source_id:string};
 const PRIOR_WEIGHT="NOT EXISTS(SELECT 1 FROM body_measurements WHERE owner_id='owner' AND (source_id='eclear' OR source_id LIKE 'csv:eclear%' OR source_id LIKE 'eclear:%') AND source_kind='measured' AND anomaly_flag=0 AND weight_kg>0 AND weight_kg<500 AND date(measured_at,'+9 hours')=?)";
@@ -61,22 +61,27 @@ async function plan(db:HealthDb,c:HealthCommand,now:number):Promise<Plan|null>{
  const range=initialDailyWindow(now);
  if(c.kind==="weight"){
   const p=c.payload as Extract<Payload,{weight_kg:number}>,id="manual:weight:"+c.id;
-  if(c.operation==="create")return {key:keyFor("owner","weight",id),guard:"NOT EXISTS(SELECT 1 FROM body_measurements WHERE id=? OR (owner_id='owner' AND source_id='manual:weight' AND source_row_key=?))",args:[id,c.id],mutation:db.prepare("INSERT INTO body_measurements(id,owner_id,measured_at,weight_kg,source_id,source_row_key,source_kind) VALUES(?,'owner',?,?,'manual:weight',?,'measured')").bind(id,p.measured_at_jst,p.weight_kg,c.id)};
+  if(c.operation==="create")return {key:keyFor("owner","weight",id),before:null,guard:"NOT EXISTS(SELECT 1 FROM body_measurements WHERE id=? OR (owner_id='owner' AND source_id='manual:weight' AND source_row_key=?))",args:[id,c.id],mutation:db.prepare("INSERT INTO body_measurements(id,owner_id,measured_at,weight_kg,source_id,source_row_key,source_kind) VALUES(?,'owner',?,?,'manual:weight',?,'measured')").bind(id,p.measured_at_jst,p.weight_kg,c.id)};
   const rows=(await db.prepare("SELECT id,measured_at,weight_kg,source_id,source_kind,anomaly_flag FROM body_measurements WHERE owner_id='owner' AND source_id='manual:weight' AND date(measured_at,'+9 hours') BETWEEN ? AND ? ORDER BY id LIMIT 1001").bind(range.from,range.to).all<Weight>()).results;
   if(rows.length>1000)return null;
   const matches=rows.filter(r=>keyFor("owner","weight",r.id)===c.target);
   if(matches.length!==1)return null;
   const r=matches[0];if(r.source_kind!=="measured"||r.anomaly_flag!==0||!weightValid(r.weight_kg)||revision(c.target!,[r.source_id,r.source_kind,r.anomaly_flag,r.measured_at,r.weight_kg,"manual"])!==c.expected)return null;
-  return {key:c.target!,guard:"EXISTS(SELECT 1 FROM body_measurements WHERE owner_id='owner' AND id=? AND source_id='manual:weight' AND source_kind='measured' AND anomaly_flag=0 AND measured_at=? AND weight_kg=?) AND "+PRIOR_WEIGHT+" AND "+PRIOR_WEIGHT,args:[r.id,r.measured_at,r.weight_kg,jstDay(Date.parse(r.measured_at)),jstDay(Date.parse(p.measured_at_jst))],mutation:db.prepare("UPDATE body_measurements SET measured_at=?,weight_kg=? WHERE owner_id='owner' AND id=? AND source_id='manual:weight' AND measured_at=? AND weight_kg=?").bind(p.measured_at_jst,p.weight_kg,r.id,r.measured_at,r.weight_kg)};
+  return {key:c.target!,before:{measured_at_jst:r.measured_at,weight_kg:r.weight_kg},guard:"EXISTS(SELECT 1 FROM body_measurements WHERE owner_id='owner' AND id=? AND source_id='manual:weight' AND source_kind='measured' AND anomaly_flag=0 AND measured_at=? AND weight_kg=?) AND "+PRIOR_WEIGHT+" AND "+PRIOR_WEIGHT,args:[r.id,r.measured_at,r.weight_kg,jstDay(Date.parse(r.measured_at)),jstDay(Date.parse(p.measured_at_jst))],mutation:db.prepare("UPDATE body_measurements SET measured_at=?,weight_kg=? WHERE owner_id='owner' AND id=? AND source_id='manual:weight' AND measured_at=? AND weight_kg=?").bind(p.measured_at_jst,p.weight_kg,r.id,r.measured_at,r.weight_kg)};
  }
  const p=c.payload as Extract<Payload,{steps:number}>,day=p.local_day,key=keyFor("owner","steps",day),id="manual:steps:owner:"+day;
  const otherArgs=["owner",day,"manual:steps","owner",day];
- if(c.operation==="create")return {key,guard:"NOT EXISTS(SELECT 1 FROM activity_daily WHERE owner_id='owner' AND source_id='manual:steps' AND (local_day=? OR source_row_key=?)) AND "+NO_OTHER_STEPS,args:[day,day,...otherArgs],mutation:db.prepare("INSERT INTO activity_daily(id,owner_id,local_day,steps,source_id,source_row_key) VALUES(?,'owner',?,?,'manual:steps',?)").bind(id,day,p.steps,day)};
+ if(c.operation==="create")return {key,before:null,guard:"NOT EXISTS(SELECT 1 FROM activity_daily WHERE owner_id='owner' AND source_id='manual:steps' AND (local_day=? OR source_row_key=?)) AND "+NO_OTHER_STEPS,args:[day,day,...otherArgs],mutation:db.prepare("INSERT INTO activity_daily(id,owner_id,local_day,steps,source_id,source_row_key) VALUES(?,'owner',?,?,'manual:steps',?)").bind(id,day,p.steps,day)};
  if(day<range.from||day>range.to||key!==c.target)return null;
  const rows=(await db.prepare("SELECT id,local_day,steps,source_id FROM activity_daily WHERE owner_id='owner' AND source_id='manual:steps' AND local_day=? LIMIT 2").bind(day).all<Step>()).results;
  if(rows.length!==1)return null;
  const r=rows[0];if(!stepValid(r.steps)||revision(key,[r.id,r.source_id,r.steps,"manual"])!==c.expected)return null;
- return {key,guard:"(SELECT COUNT(*) FROM activity_daily WHERE owner_id='owner' AND source_id='manual:steps' AND local_day=?)=1 AND EXISTS(SELECT 1 FROM activity_daily WHERE owner_id='owner' AND id=? AND source_id='manual:steps' AND local_day=? AND steps=?) AND "+NO_OTHER_STEPS,args:[day,r.id,day,r.steps,...otherArgs],mutation:db.prepare("UPDATE activity_daily SET steps=? WHERE owner_id='owner' AND id=? AND source_id='manual:steps' AND local_day=? AND steps=?").bind(p.steps,r.id,day,r.steps)};
+ return {key,before:{local_day:day,steps:r.steps},guard:"(SELECT COUNT(*) FROM activity_daily WHERE owner_id='owner' AND source_id='manual:steps' AND local_day=?)=1 AND EXISTS(SELECT 1 FROM activity_daily WHERE owner_id='owner' AND id=? AND source_id='manual:steps' AND local_day=? AND steps=?) AND "+NO_OTHER_STEPS,args:[day,r.id,day,r.steps,...otherArgs],mutation:db.prepare("UPDATE activity_daily SET steps=? WHERE owner_id='owner' AND id=? AND source_id='manual:steps' AND local_day=? AND steps=?").bind(p.steps,r.id,day,r.steps)};
+}
+async function guardMatches(db:HealthDb,p:Plan){return (await db.prepare("SELECT CASE WHEN "+p.guard+" THEN 1 ELSE 0 END AS ok").bind(...p.args).first<{ok:number}>())?.ok===1}
+export async function reviewHealthCommand(db:HealthDb,c:HealthCommand,now=Date.now()){
+ const p=await plan(db,c,now);
+ return p&&await guardMatches(db,p)?{ready:true as const,before:p.before}:{ready:false as const,before:null};
 }
 /** Server-only, no live service entrypoint. The fixed scope must originate from authenticated runtime configuration. */
 export async function applyHealthCommand(db:HealthDb,scope:HealthScope,workbook:string,header:readonly unknown[],cells:readonly unknown[],now=Date.now()):Promise<Outcome>{
@@ -86,7 +91,7 @@ export async function applyHealthCommand(db:HealthDb,scope:HealthScope,workbook:
  const replay=(r:Receipt):Outcome=>r.payload_digest===digest?{status:"duplicate",receipt:r}:conflict("COMMAND_ID_CONFLICT");
  try{
   const old=await healthLedgerReceipt(db,c.id);if(old)return replay(old);
-  const p=await plan(db,c,now);if(!p)return conflict("STALE_OR_SOURCE");
+  const p=await plan(db,c,now);if(!p||!await guardMatches(db,p))return conflict("STALE_OR_SOURCE");
   const sec=Math.floor(now/1000),at=new Date(now).toISOString();
   const approval="EXISTS(SELECT 1 FROM sync_health_approvals a JOIN owner_sessions s ON s.token_hash=a.session_ref JOIN owner_passkey_sessions k ON k.token_hash=s.token_hash WHERE a.owner_id='owner' AND a.command_id=? AND a.payload_digest=? AND a.workbook_id=? AND a.expires_at>? AND s.owner_id='owner' AND s.expires_at>?)";
   try{
