@@ -1,5 +1,8 @@
 import {beforeAll,afterAll,beforeEach,describe,it,expect} from "vitest";
 import {handleFirstHouseholdImport,firstHouseholdCapabilities} from "../src/worker/life-capital-first-import-route";
+import {FIRST_MCP_PREFIX,handleFirstHouseholdMcp,householdMcpCapabilities} from "../src/worker/life-capital-first-mcp-route";
+import authDDL from "../migrations/0002_owner_auth.sql?raw";
+import passkeyDDL from "../migrations/0003_owner_passkey.sql?raw";
 import {createHandler} from "../src/worker/index";
 import {getPlatformProxy} from "wrangler";
 import {createImportBundle,createImportBundleFromJson,previewImportBundle,executeImportBundle,IMPORT_BUNDLE_MAX_BYTES} from "../src/worker/life-capital-import-bundle";
@@ -55,6 +58,7 @@ describe("LC4 nine-source monthly import and accepted registration",()=>{
   platform=await getPlatformProxy<{DB:LedgerDb}>({configPath:"wrangler.jsonc",remoteBindings:false,persist:false});db=platform.env.DB;
   const clean=(s:string)=>s.split("\n").filter(l=>!l.trimStart().startsWith("--")).join("\n");
   for(const q of clean(initial).split(";").map(s=>s.trim()).filter(Boolean))await db.prepare(q).run();
+  for(const ddl of [authDDL,passkeyDDL])for(const q of clean(ddl).split(";").map(s=>s.trim()).filter(Boolean))await db.prepare(q).run();
   for(const raw of [adoption,compactDDL]){
    const [head,...triggers]=raw.split("-- next-statement");for(const q of clean(head).split(";").map(s=>s.trim()).filter(Boolean))await db.prepare(q).run();
    for(const t of triggers)await db.prepare(clean(t).trim()).run();
@@ -74,6 +78,73 @@ describe("LC4 nine-source monthly import and accepted registration",()=>{
   method:data===undefined?"GET":"POST",headers:{"Sec-Fetch-Site":"same-origin",...(data===undefined?{}:{Origin:origin,"Content-Type":"application/json","X-Life-Log-Intent":"first-household-v1"}),...headers},
   ...(data===undefined?{}:{body:JSON.stringify(data)})});
  const route=(action:string,data?:unknown,c=config,who=owner,headers:Record<string,string>={})=>handleFirstHouseholdImport(request(action,data,headers),db,who,c,Date.parse(now));
+
+ const serviceKey="a".repeat(64),grantKey="b".repeat(64),token="c".repeat(64);
+ const mcpConfig={read:"true",write:"true",firstRead:"true",firstWrite:"true",target:"uat",origin,passkeyOnly:"true",serviceKey,grantKey};
+ const mcpReq=(action:string,data:unknown,headers:Record<string,string>={Authorization:"Bearer "+serviceKey})=>new Request(origin+FIRST_MCP_PREFIX+action,{method:"POST",headers:{"Content-Type":"application/json",...headers},body:JSON.stringify(data)});
+ const mcp=(action:string,data:unknown,headers?:Record<string,string>,c=mcpConfig,clock=Date.parse(now))=>handleFirstHouseholdMcp(mcpReq(action,data,headers),db,c,clock);
+ const ownerHeaders={Cookie:"__Host-life_log_session="+token,Origin:origin,"Sec-Fetch-Site":"same-origin","X-Life-Log-Intent":"first-household-mcp-v1"};
+ const ownerHash=async()=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(token))),x=>x.toString(16).padStart(2,"0")).join("");
+ async function activateTestSession(){
+  const hash=await ownerHash(),sec=Math.floor(Date.parse(now)/1000);
+  await db.prepare("INSERT INTO owner_sessions(token_hash,owner_id,expires_at,created_at) VALUES(?,?,?,?)").bind(hash,owner,sec+3600,sec).run();
+  await db.prepare("INSERT INTO owner_passkey_sessions(token_hash) VALUES(?)").bind(hash).run();
+  return hash;
+ }
+ async function removeTestSession(hash:string){
+  await db.prepare("DELETE FROM owner_passkey_sessions WHERE token_hash=?").bind(hash).run();
+  await db.prepare("DELETE FROM owner_sessions WHERE token_hash=?").bind(hash).run();
+ }
+ it("MCP default off, distinct service key and exact machine endpoint; no general Owner identity",async()=>{
+  const raw=await createImportBundle(july(),asOf,now);
+  expect(householdMcpCapabilities(mcpReq("preview",{bundle:raw}),{...mcpConfig,read:"false"})).toEqual({read:false,write:false});
+  expect(householdMcpCapabilities(mcpReq("preview",{bundle:raw}),{...mcpConfig,grantKey:serviceKey})).toEqual({read:true,write:false});
+  for(const response of [
+   await mcp("preview",{bundle:raw},{},mcpConfig),
+   await mcp("preview",{bundle:raw},{Authorization:"Bearer "+grantKey}),
+   await mcp("preview",{bundle:raw},{Authorization:"Bearer "+serviceKey,Cookie:"test=1"}),
+   await mcp("preview",{bundle:raw},{Authorization:"Bearer "+serviceKey,Origin:origin}),
+   await mcp("preview",{bundle:raw},undefined,{...mcpConfig,passkeyOnly:"false"}),
+   await mcp("preview",{bundle:raw},undefined,{...mcpConfig,origin:"https://wrong.example.test"}),
+   await mcp("confirm",{bundle:raw},undefined,{...mcpConfig,write:"false"}),
+   await mcp("approve",{bundle:raw},{Authorization:"Bearer "+serviceKey}),
+   await createHandler(async()=>null).fetch(mcpReq("preview",{bundle:raw}),{DB:db} as never),
+   await createHandler(async()=>null).fetch(new Request(origin+"/api/dashboard",{headers:{Authorization:"Bearer "+serviceKey}}),{DB:db,PASSWORD_ONLY_UAT:"true",LC_MCP_SERVICE_KEY:serviceKey} as never)
+  ])expect(response.status).toBe(403);
+  const wrong=await createImportBundle(household(),asOf,now);
+  expect((await mcp("preview",{bundle:wrong})).status).toBe(400);
+  expect(await count()).toBe(0);
+ });
+ it("MCP preview, active passkey approval, expiry/revocation and one verified first registration",async()=>{
+  const raw=await createImportBundle(july(),asOf,now);
+  const response=await mcp("preview",{bundle:raw});expect(response.status).toBe(200);
+  const p=await response.json() as {status:string;operationRef:string;basisDigest:string;receiptLocator:unknown};
+  expect(p.status).toBe("ready");expect(p.operationRef).toMatch(/^op_[a-f0-9]{64}$/);
+  expect(JSON.stringify(p)).not.toContain("raw-expense");
+  const approval={bundle:raw,basisDigest:p.basisDigest,confirmed:true,mapRetained:true,locatorRetained:true};
+  expect((await mcp("approve",approval,ownerHeaders)).status).toBe(403);
+  const hash=await activateTestSession();
+  try{
+   expect((await mcp("approve",{...approval,mapRetained:false},ownerHeaders)).status).toBe(400);
+   expect((await mcp("approve",{...approval,basisDigest:"f".repeat(64)},ownerHeaders)).status).toBe(409);
+   expect((await mcp("approve",approval,{...ownerHeaders,Origin:"https://wrong.example.test"})).status).toBe(403);
+   const a=await (await mcp("approve",approval,ownerHeaders)).json() as {status:string;operationRef:string;basisDigest:string;approvalRef:string};
+   expect(a.status).toBe("approved");expect(a.operationRef).toBe(p.operationRef);expect(a.approvalRef.length).toBeLessThanOrEqual(128);
+   const cmd={bundle:raw,operationRef:a.operationRef,basisDigest:a.basisDigest,approvalRef:a.approvalRef};
+   expect((await mcp("confirm",{...cmd,approvalRef:"invalid"})).status).toBe(403);
+   expect((await mcp("confirm",{...cmd,operationRef:"op_"+"f".repeat(64)})).status).toBe(409);
+   expect((await mcp("confirm",cmd,undefined,mcpConfig,Date.parse(now)+300000)).status).toBe(403);
+   await db.prepare("DELETE FROM owner_passkey_sessions WHERE token_hash=?").bind(hash).run();
+   expect((await mcp("confirm",cmd)).status).toBe(403);expect(await count()).toBe(0);
+   await db.prepare("INSERT INTO owner_passkey_sessions(token_hash) VALUES(?)").bind(hash).run();
+   const done=await mcp("confirm",cmd);
+   expect(done.status).toBe(200);expect(await done.json()).toMatchObject({status:"verified",receipt:{revision:1,currentRevision:1,visibility:"current"}});
+   const receipt=await mcp("receipt",p.receiptLocator);expect(await receipt.json()).toMatchObject({status:"verified",revision:1,currentRevision:1});
+   const retry=await mcp("confirm",cmd);expect(retry.status).toBe(409);expect(await retry.json()).toMatchObject({status:"receipt_only"});
+   expect(await count()).toBe(1);
+   expect((await mcp("receipt",{...(p.receiptLocator as object),month:"2026-08"})).status).toBe(400);
+  }finally{await removeTestSession(hash)}
+ });
  it("P1 owner/passkey, separate default-off gates and exact browser origin before ledger",async()=>{
   const raw=await createImportBundle(july(),asOf,now);
   expect(firstHouseholdCapabilities(request("month"),{...config,read:"false"})).toEqual({read:false,write:false});

@@ -25,11 +25,11 @@ export function assertFirstBundle(raw:unknown):asserts raw is string{
  s.requestedCoverage!=="complete"||!rec(s.counts)||s.counts.pending!==0||!rec(s.reconciliation)||s.reconciliation.difference!==0||
  !Array.isArray(v.metrics)||!v.metrics.length||!v.metrics.every(x=>rec(x)&&x.coverage==="complete"))throw Error("FIRST_SCOPE_ONLY");
 }
-function locator(v:unknown):v is AcceptedReceiptLocator{
+export function isFirstReceiptLocator(v:unknown):v is AcceptedReceiptLocator{
  return exact(v,["version","source","month","batchId","receiptDigest"])&&v.version===1&&v.source==="household"&&v.month===FIRST_MONTH&&
  typeof v.batchId==="string"&&/^lc4_[a-f0-9]{64}$/.test(v.batchId)&&hex(v.receiptDigest);
 }
-async function body(req:Request,max:number):Promise<unknown>{
+export async function readFirstJson(req:Request,max:number):Promise<unknown>{
  const declared=req.headers.get("Content-Length");
  if(declared!==null&&(!/^\d+$/.test(declared)||Number(declared)>max))throw Error("FIRST_BODY_TOO_LARGE");
  const reader=req.body?.getReader();if(!reader)throw Error("INVALID_FIRST_JSON");
@@ -68,9 +68,9 @@ export async function handleFirstHouseholdImport(req:Request,db:LedgerDb,owner:s
  req.headers.get("Origin")!==u.origin||req.headers.get("X-Life-Log-Intent")!==INTENT||
  !/^application\/json(?:;\s*charset=utf-8)?$/i.test(req.headers.get("Content-Type")??""))return fail("FIRST_REQUEST_DENIED",403);
  try{
-  const input=await body(req,action==="receipt"?4096:LIMIT);
+  const input=await readFirstJson(req,action==="receipt"?4096:LIMIT);
   if(action==="receipt"){
-   if(!exact(input,["locator"])||!locator(input.locator))return fail("FIRST_SCOPE_ONLY");
+   if(!exact(input,["locator"])||!isFirstReceiptLocator(input.locator))return fail("FIRST_SCOPE_ONLY");
    return json(await lookupAcceptedReceipt(db,owner,asOf,now,input.locator));
   }
   if(action==="preview"){
@@ -79,7 +79,7 @@ export async function handleFirstHouseholdImport(req:Request,db:LedgerDb,owner:s
    const p=await previewImportBundle(db,owner,asOf,now,input.bundle);
    if(p.status==="blocked")return json(p,409);
    if(p.basis.body.expectedRevision!==0||p.basis.body.priorReceiptDigest!==null||
-      !locator(p.receiptLocator)||p.preview.diff.currentRevision!==(p.status==="duplicate"?1:0))return fail("FIRST_SCOPE_ONLY",409);
+      !isFirstReceiptLocator(p.receiptLocator)||p.preview.diff.currentRevision!==(p.status==="duplicate"?1:0))return fail("FIRST_SCOPE_ONLY",409);
    return json(p);
   }
   if(!exact(input,["bundle","basis","acceptDigest","confirmed","mapRetained","locatorRetained"])||
@@ -92,7 +92,7 @@ export async function handleFirstHouseholdImport(req:Request,db:LedgerDb,owner:s
   // All non-verified outcomes are non-success, including an ambiguous commit response.
   if(result.status!=="applied"&&result.status!=="duplicate")return unknown();
   const expected={version:1,source:"household",month:FIRST_MONTH,batchId:result.evidence.batchId,receiptDigest:result.evidence.digest};
-  if(!locator(expected)||result.evidence.revision!==1||result.evidence.currentRevision!==1)return unknown();
+  if(!isFirstReceiptLocator(expected)||result.evidence.revision!==1||result.evidence.currentRevision!==1)return unknown();
   const receipt=await lookupAcceptedReceipt(db,owner,asOf,now,expected);
   return receipt.status==="verified"&&receipt.revision===1&&receipt.currentRevision===1&&receipt.visibility==="current"?
     json({status:"verified",receipt}):unknown();
