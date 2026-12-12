@@ -291,3 +291,6 @@ Independent review is prohibited and not applicable. No reviewer request, Copilo
 | REQ-004 / #438 | DATA-003 / optional day details | 0012, shared validator, worker local API | drink-day-optional-details.test.ts, validate-schema.py | Local candidate only; UI/analysis/retention/release separate |
 
 | #444 / #399 | REQ-004 / DATA-003 | local cross analysis GET, canonical C2 and observed-only aggregates | tests/drink-outing-cross-analysis.test.ts | local backend; UI and actual release separate |
+
+
+| REQ-020 / #472 | APP-031 personal LC1/LC2/LC5 | 0013, shared/worker personal records, calendar-linked UI and period summary | tests/life-capital-personal.test.ts, existing CI | Code-only; actual schema/release/Android and external source integration separate |

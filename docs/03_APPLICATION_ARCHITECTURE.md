@@ -445,3 +445,7 @@ Owner/day current projection and minimal operation receipt, additive 0012. Stric
 
 ## #444 — cross analysis local aggregate
 既存C2整合snapshot、record-month cup evidence、analysis-metricsの正本選択を再利用。任意項目の必要列とmanual outing ratingだけを同じsnapshotで読み、集計のみ返す。Owner passkey/loopback/既存local flag/C2 gate/intent。新規永続化・remote・外部同期なし。
+
+
+## #472 — APP-031 personal records
+Existing D1 additive 0013 owner-scoped typed personal projections and minimal immutable CAS operation receipts; stable builtin/custom labels, day domain snapshot, no raw prior answers, unknown tombstone. Existing passkey, exact UAT origin, same-origin intent and independent default-off read/write; no external transfer. Bounded day/month/year queries; verified attendance separately reused. Shared calendar and private optional record/summary UI. See design/life-capital-personal-records.md.

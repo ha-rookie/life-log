@@ -187,3 +187,7 @@ A caller may preview, explicitly confirm or read receipts for 1–9 unique prepa
 
 ## #444 / #399 — 横断分析（local）
 日別任意情報・飲酒・交流・翌日観測の集計を明示的に要求できる。7/28/90完了JST日、観測数・欠測理由、単位別・日別/会食別分離。因果・診断・安全量判定なし。月次LC4は独立。
+
+
+## #472 — REQ-020 LC1/LC2/LC5 non-MCP personal records
+Reuse the existing selected JST day. Optional one-tap activity and venue presence, stable editable/disableable labels, explicit absent versus unknown, optional venue exchange/memo; no inferred drinking, duration or relationship. Manual monthly work integer minutes, total includes overtime, null distinct from zero, current provisional, closed confirmed, verified external attendance takes priority without summing. Month/year observed distinct days, per-label/domain/exchange and work coverage; no mixed-unit or missing-zero totals. Existing normal entry/LC4/health remain unchanged. Code only; remote activation separate. See design/life-capital-personal-records.md.
