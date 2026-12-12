@@ -4,12 +4,13 @@ import {buildCrossAnalysis,type LifeRow,type OptionalRow,type OutingRow} from ".
 import type {MetricBodyRow,MetricStepRow,MetricDrinkRow} from "../shared/analysis-metrics";
 import {jstDay,parseDay} from "../shared/weight-trend";
 import {localHost} from "./step-drink-capabilities";
+import {optionalDrinkCapabilities,type OptionalRemote} from "./drink-day-optional-details";
 type Db=Parameters<typeof readC2Snapshot>[0];
 const headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
 const reply=(v:unknown,status=200)=>Response.json(v,{status,headers});
-export async function handleDrinkOutingAnalysis(req:Request,db:Db,owner:string,local:string|undefined,c2:boolean,passkey:boolean,now=Date.now()){
+export async function handleDrinkOutingAnalysis(req:Request,db:Db,owner:string,local:string|undefined,c2:boolean,passkey:boolean,now=Date.now(),remote?:OptionalRemote){
  const u=new URL(req.url);
- if(owner!=="owner"||!passkey||local!=="true"||!localHost(u)||req.headers.get("Sec-Fetch-Site")!=="same-origin"||req.headers.get("X-Life-Log-Intent")!=="drink-outing-analysis-v1")return reply({error:"FORBIDDEN"},403);
+ if(owner!=="owner"||!passkey||(!(local==="true"&&localHost(u))&&!optionalDrinkCapabilities(req,remote).read)||req.headers.get("Sec-Fetch-Site")!=="same-origin"||req.headers.get("X-Life-Log-Intent")!=="drink-outing-analysis-v1")return reply({error:"FORBIDDEN"},403);
  if(req.method!=="GET")return reply({error:"METHOD"},405);
  if(!c2)return reply({error:"C2_UNAVAILABLE"},503);
  const q=u.searchParams,n=q.get("days");

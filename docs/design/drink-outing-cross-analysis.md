@@ -6,3 +6,7 @@
 
 ## #450 — v2 prospective groups
 Existing v1 four unit/timing groups preserved, add separate six groups cups/g × before_known_timed/not_before_known_timed/unknown. Use same snapshot and current plan recordedAt, valid same-day server instant. Conflicts, invalid clock/uncertain source yield unknown; any valid timed positive at/before instant means not before, strictly later timed positive only with no date-only positive/aggregate/unresolved evidence means before. No timed positive means unknown. Effective cancellations/late arrivals reclassify on next explicit read. No physical drinking or commit-order proof. Same observed pairs/min5, no duplicate days, no additional query, no raw times or IDs in output. Coordinated version2 UI/API, existing intent unchanged. Retention unchanged, no LC4/export/remote changes.
+
+## #468 — protected UAT usage
+
+Existing v2 snapshot and aggregate-only response unchanged. Remote analysis requires enabled optional read, active existing passkey owner session, exact existing UAT origin, same-origin metadata and intent, existing C2 read and analytics availability. Existing loopback route remains. UI uses existing capability response, no call when unavailable. No new query, metric or storage. Actual release separate from code integration.

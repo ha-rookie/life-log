@@ -79,4 +79,15 @@ describe("cross analysis local snapshot",()=>{
   expect((await call("https://example.invalid")).status).toBe(403);expect((await call(undefined,"other")).status).toBe(403);expect((await call(undefined,undefined,"false")).status).toBe(403);expect((await call(undefined,undefined,undefined,true,false)).status).toBe(403);expect((await call(undefined,undefined,undefined,false)).status).toBe(503);expect((await call(undefined,undefined,undefined,true,true,"8")).status).toBe(400);
   expect((await call(undefined,undefined,undefined,true,true,"7",{prepare:db.prepare.bind(db)})).status).toBe(503);
  });
+
+ it("reads aggregate analysis on the exact protected UAT only with optional read and C2 analytics",async()=>{
+  const origin="https://life-log-uat.example.test",remote={target:"uat",origin,read:"true",write:"false",passkey:true};
+  const request=(config=remote,base=origin,c2=true,passkey=true)=>handleDrinkOutingAnalysis(new Request(base+"/api/drink-outing-analysis?days=7",{headers:{"Sec-Fetch-Site":"same-origin","X-Life-Log-Intent":"drink-outing-analysis-v1"}}),db,"owner",undefined,c2,passkey,now,config);
+  const r=await request();expect(r.status).toBe(200);expect(await r.json()).toMatchObject({days:7,outings:{recordedEvents:1,ratedEvents:1}});
+  expect((await request({...remote,read:"false"})).status).toBe(403);
+  expect((await request({...remote,passkey:false})).status).toBe(403);
+  expect((await request(remote,"https://other.example.test")).status).toBe(403);
+  expect((await request(remote,origin,false)).status).toBe(503);
+  expect((await request(remote,origin,true,false)).status).toBe(403);
+ });
 });
