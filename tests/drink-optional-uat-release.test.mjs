@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
 import {readFileSync} from "node:fs";
-import {MIGRATIONS,OPTIONAL_MIGRATION,PERSONAL_MIGRATION,CORE_MIGRATIONS,ALL_CORE_MIGRATIONS,HEALTH_MIGRATION,classifyOptionalSchema,classifyCoreSchema,classifyFullCoreSchema,planOptionalRelease,planArchiveRelease,archiveProjections,checkArchiveInventory,archiveReadBudget,parseArchiveMerge,archiveAuthorization,archiveGet,ARCHIVE_BASE,ARCHIVE_RECOVERY_BASE,ARCHIVE_CONFIRMATION} from "../scripts/drink-optional-uat-release.mjs";
+import {MIGRATIONS,OPTIONAL_MIGRATION,PERSONAL_MIGRATION,CORE_MIGRATIONS,ALL_CORE_MIGRATIONS,HEALTH_MIGRATION,classifyOptionalSchema,classifyCoreSchema,classifyFullCoreSchema,planOptionalRelease,planArchiveRelease,archiveProjections,checkArchiveInventory,archiveReadBudget,parseArchiveMerge,archiveAuthorization,archiveGet,verifyArchivePrCi,ARCHIVE_BASE,ARCHIVE_RECOVERY_BASE,ARCHIVE_CONFIRMATION} from "../scripts/drink-optional-uat-release.mjs";
 const ledger=n=>MIGRATIONS.slice(0,n).map(name=>({name}));
 const names=["drink_day_optional_details","drink_day_optional_receipts"].map(name=>({name}));
 const cols=[
@@ -118,7 +118,7 @@ describe("archive-only release",()=>{
  });
  it("only the exact recovery merge on main push may deploy, with unchanged app and exact delivery delta",()=>{
   const head="a".repeat(40),target="b".repeat(40);
-  const msg="chore(release): archive transport recovery (issue 507)\n\nApproved-Head: "+head;
+  const msg="chore(release): archive reviewed tree recovery (issue 509)\n\nApproved-Head: "+head;
   const paths=["docs/03_APPLICATION_ARCHITECTURE.md",".github/workflows/life-log-ci.yml","scripts/drink-optional-uat-release.mjs","tests/drink-optional-uat-release.test.mjs"];
   const env={GITHUB_REPOSITORY:"ha-rookie/life-log",GITHUB_REF:"refs/heads/main",GITHUB_RUN_ATTEMPT:"1",GITHUB_ACTOR:"ha-rookie",GITHUB_TRIGGERING_ACTOR:"ha-rookie",CONFIRMATION:ARCHIVE_CONFIRMATION,TARGET_SHA:target,GITHUB_EVENT_NAME:"push"};
   const fake=args=>args[0]==="rev-parse"?target:args[0]==="merge-base"?ARCHIVE_BASE:args[0]==="log"?msg:args[0]==="show"?ARCHIVE_RECOVERY_BASE+" "+head:args[0]==="diff"&&args[2]===head?"":args[0]==="diff"?paths.join("\n"):"";
@@ -148,6 +148,18 @@ describe("archive-only release",()=>{
    let n=0;const getter=archiveGet(async()=>{n++;return new Response("",{status,headers:{"Retry-After":"60"}})},async()=>{throw Error("must not wait")});
    expect((await getter("https://example.invalid")).status).toBe(status);expect(n).toBe(1);
   }
+ });
+
+ it("accepts only successful PR workflows on the exact approved head and repository",async()=>{
+  const head="a".repeat(40),env={GITHUB_REPOSITORY:"ha-rookie/life-log",GH_TOKEN:"synthetic"};
+  const fixture=(url)=>({path:".github/workflows/"+url.split("/workflows/")[1].split("/")[0],head_sha:head,event:"pull_request",repository:{full_name:env.GITHUB_REPOSITORY},head_repository:{full_name:env.GITHUB_REPOSITORY},status:"completed",conclusion:"success"});
+  let requests=0;
+  const good=async url=>{requests++;expect(url).toContain("head_sha="+head);return Response.json({total_count:1,workflow_runs:[fixture(url)]})};
+  expect(await verifyArchivePrCi(head,env,good)).toBe(true);expect(requests).toBe(2);
+  for(const patch of [{head_sha:"b".repeat(40)},{conclusion:"failure"},{event:"push"},{head_repository:{full_name:"other/repo"}},{path:"wrong"}]){
+   await expect(verifyArchivePrCi(head,env,async url=>Response.json({total_count:1,workflow_runs:[{...fixture(url),...patch}]}))).rejects.toThrow("ARCHIVE_PR_CI_NOT_SUCCESS");
+  }
+  for(const count of [0,2])await expect(verifyArchivePrCi(head,env,async url=>Response.json({total_count:count,workflow_runs:Array.from({length:count},()=>fixture(url))}))).rejects.toThrow("ARCHIVE_PR_CI_AMBIGUOUS");
  });
 
 });

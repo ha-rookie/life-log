@@ -93,8 +93,8 @@ async function bookmark(env){
 export const ARCHIVE_CONFIRMATION="DEPLOY LIFELOG ARCHIVE ONLY";
 export const ARCHIVE_BASE="15b4825569758179fb65248560516e15d69186b3";
 const ARCHIVE_TITLE="chore(release): archive only once (issue 501)";
-export const ARCHIVE_RECOVERY_BASE="f64bf66c0f72798297c79a7300645aa2e9581237";
-const ARCHIVE_RECOVERY_TITLE="chore(release): archive transport recovery (issue 507)";
+export const ARCHIVE_RECOVERY_BASE="c93b1c3cd7e4943b373d9520b07fb252d1d4926d";
+const ARCHIVE_RECOVERY_TITLE="chore(release): archive reviewed tree recovery (issue 509)";
 const ARCHIVE_RECOVERY_FILES=["docs/03_APPLICATION_ARCHITECTURE.md",".github/workflows/life-log-ci.yml","scripts/drink-optional-uat-release.mjs","tests/drink-optional-uat-release.test.mjs"];
 const ARCHIVE_PAGED_FILES=["src/worker/owner-data-export.ts","src/client/MvpFeatures.tsx","tests/owner-data-export.test.ts"];
 const ARCHIVE_FILES=["docs/03_APPLICATION_ARCHITECTURE.md","scripts/drink-optional-uat-release.mjs","scripts/uat-ui-release-guard.mjs",".github/workflows/life-log-daily-release.yml","tests/drink-optional-uat-release.test.mjs","tests/uat-ui-release-guard.test.mjs"];
@@ -196,6 +196,20 @@ export function archiveGet(request=fetch,wait=ms=>new Promise(resolve=>setTimeou
   throw Error("ARCHIVE_GET_TRANSPORT_EXHAUSTED");
  };
 }
+// Verify the required PR CI on the same tree before Cloudflare credentials are used.
+export async function verifyArchivePrCi(head,env,request=archiveGet()){
+ assert(sha(head)&&env.GITHUB_REPOSITORY==="ha-rookie/life-log","ARCHIVE_PR_CI_CONTEXT");
+ const root="https://api.github.com/repos/ha-rookie/life-log/actions/workflows/";
+ for(const workflow of ["template-validation.yml","life-log-ci.yml"]){
+  const r=await request(root+workflow+"/runs?event=pull_request&head_sha="+head+"&per_page=100",{method:"GET",headers:{Authorization:"Bearer "+env.GH_TOKEN,Accept:"application/vnd.github+json"}});
+  assert(r.ok,"ARCHIVE_PR_CI_HTTP");
+  const body=await r.json(),runs=body.workflow_runs;
+  assert(Array.isArray(runs)&&Number.isSafeInteger(body.total_count)&&body.total_count===runs.length&&runs.length===1,"ARCHIVE_PR_CI_AMBIGUOUS");
+  const run=runs[0];
+  assert(run.path===".github/workflows/"+workflow&&run.head_sha===head&&run.event==="pull_request"&&run.repository?.full_name===env.GITHUB_REPOSITORY&&run.head_repository?.full_name===env.GITHUB_REPOSITORY&&run.status==="completed"&&run.conclusion==="success","ARCHIVE_PR_CI_NOT_SUCCESS");
+ }
+ return true;
+}
 async function runArchive(env){
  archiveAuthorization(env);
  const get=archiveGet(fetch,undefined,message=>console.log("Archive metadata GET: "+message));
@@ -272,5 +286,5 @@ async function run(env){
  }finally{rmSync(config,{force:true});rmSync(dir,{recursive:true,force:true});}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
- try{if(process.argv[2]==="--archive-guard"){archiveAuthorization(process.env);await checkGithubMainSha(fetch,process.env);console.log("Archive-only authorization gate PASS (no Cloudflare access).")}else await run(process.env)}catch(e){console.error("OPTIONAL_RELEASE_STOPPED: "+(typeof e?.message==="string"&&/^[A-Z_]+$/.test(e.message)?e.message:"UNEXPECTED"));process.exitCode=1;}
+ try{if(process.argv[2]==="--archive-guard"){archiveAuthorization(process.env);const get=archiveGet();await checkGithubMainSha(get,process.env);if(process.env.GITHUB_EVENT_NAME==="push"){const head=git(["rev-parse","HEAD^2"]);await verifyArchivePrCi(head,process.env,get);console.log("Exact reviewed PR CI gate PASS.");}console.log("Archive-only authorization gate PASS (no Cloudflare access).")}else await run(process.env)}catch(e){console.error("OPTIONAL_RELEASE_STOPPED: "+(typeof e?.message==="string"&&/^[A-Z_]+$/.test(e.message)?e.message:"UNEXPECTED"));process.exitCode=1;}
 }
