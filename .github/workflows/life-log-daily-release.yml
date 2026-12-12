@@ -289,7 +289,8 @@ jobs:
     timeout-minutes: 20
     env:
       TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.target_sha }}
-      CONFIRMATION: ${{ (github.event_name == 'workflow_dispatch' && inputs.phase == 'non-mcp-schema' || github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.head_commit.message, 'chore(release): non-MCP schema once (issue 484)')) && 'RELEASE LIFELOG NON-MCP SCHEMA' || 'RELEASE LIFELOG NON-MCP CORE' }}
+      CONFIRMATION: >-
+        ${{ (github.event_name == 'workflow_dispatch' && inputs.phase == 'non-mcp-schema' || github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.head_commit.message, 'chore(release): non-MCP schema once (issue 484)')) && 'RELEASE LIFELOG NON-MCP SCHEMA' || 'RELEASE LIFELOG NON-MCP CORE' }}
     steps:
       - uses: actions/checkout@v6
         with:
