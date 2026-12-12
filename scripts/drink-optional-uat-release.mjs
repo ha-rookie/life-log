@@ -93,9 +93,10 @@ async function bookmark(env){
 export const ARCHIVE_CONFIRMATION="DEPLOY LIFELOG ARCHIVE ONLY";
 export const ARCHIVE_BASE="15b4825569758179fb65248560516e15d69186b3";
 const ARCHIVE_TITLE="chore(release): archive only once (issue 501)";
-export const ARCHIVE_RECOVERY_BASE="6f45b6115e5750cc004afa13cab1b658701f4001";
-const ARCHIVE_RECOVERY_TITLE="chore(release): archive paged recovery (issue 505)";
-const ARCHIVE_RECOVERY_FILES=["docs/03_APPLICATION_ARCHITECTURE.md",".github/workflows/life-log-ci.yml","scripts/drink-optional-uat-release.mjs","tests/drink-optional-uat-release.test.mjs","src/worker/owner-data-export.ts","src/client/MvpFeatures.tsx","tests/owner-data-export.test.ts"];
+export const ARCHIVE_RECOVERY_BASE="f64bf66c0f72798297c79a7300645aa2e9581237";
+const ARCHIVE_RECOVERY_TITLE="chore(release): archive transport recovery (issue 507)";
+const ARCHIVE_RECOVERY_FILES=["docs/03_APPLICATION_ARCHITECTURE.md",".github/workflows/life-log-ci.yml","scripts/drink-optional-uat-release.mjs","tests/drink-optional-uat-release.test.mjs"];
+const ARCHIVE_PAGED_FILES=["src/worker/owner-data-export.ts","src/client/MvpFeatures.tsx","tests/owner-data-export.test.ts"];
 const ARCHIVE_FILES=["docs/03_APPLICATION_ARCHITECTURE.md","scripts/drink-optional-uat-release.mjs","scripts/uat-ui-release-guard.mjs",".github/workflows/life-log-daily-release.yml","tests/drink-optional-uat-release.test.mjs","tests/uat-ui-release-guard.test.mjs"];
 const ARCHIVE_OFF=["HEALTH_RUNTIME_ENABLED","AI_HEALTH_CONTROL_ENABLED","AI_HEALTH_CONTROL_START_ENABLED","AI_HEALTH_READ_ENABLED","AI_HEALTH_WRITE_ENABLED"];
 export const ARCHIVE_PREFLIGHT_READ_MAX=250000;
@@ -119,7 +120,7 @@ export function archiveAuthorization(env,gitFn=git){
  assert(gitFn(["merge-base",ARCHIVE_BASE,target])===ARCHIVE_BASE,"ARCHIVE_BASE");
  const files=gitFn(["diff","--name-only",ARCHIVE_BASE,target]).split("\n").filter(Boolean);
  const recovery=env.GITHUB_EVENT_NAME==="push";
- const allowed=recovery?[...ARCHIVE_FILES,...ARCHIVE_RECOVERY_FILES]:ARCHIVE_FILES;
+ const allowed=recovery?[...ARCHIVE_FILES,...ARCHIVE_RECOVERY_FILES,...ARCHIVE_PAGED_FILES]:ARCHIVE_FILES;
  assert(files.length>0&&files.every(p=>allowed.includes(p)),"ARCHIVE_DELTA");
  if(recovery){
   const delta=gitFn(["diff","--name-only",ARCHIVE_RECOVERY_BASE,target]).split("\n").filter(Boolean);
@@ -171,12 +172,42 @@ export function checkArchiveInventory(projections,tableNames,queryFn){
  }
  return {tables:projections.length};
 }
+// Only metadata GETs are retryable. No SQL, deployment or other mutation is retried.
+export function archiveGet(request=fetch,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),report=()=>{}){
+ return async(url,opts={})=>{
+  assert((opts.method??"GET")==="GET","ARCHIVE_RETRY_GET_ONLY");
+  for(let i=0;i<3;i++){
+   let response;
+   try{response=await request(url,{...opts,signal:AbortSignal.timeout(20000)});}
+   catch{
+    if(i===2)throw Error("ARCHIVE_GET_TRANSPORT_EXHAUSTED");
+    report("transport retry "+(i+1));
+    await wait(i===0?1000:3000);continue;
+   }
+   if(![429,502,503,504].includes(response.status)||i===2)return response;
+   const delay=i===0?1000:3000,raw=response.headers.get("Retry-After");
+   if(raw!==null){
+    const minimum=/^\d+$/.test(raw)?Number(raw)*1000:Date.parse(raw)-Date.now();
+    if(!Number.isFinite(minimum)||minimum>delay)return response;
+   }
+   await response.body?.cancel().catch(()=>{});
+   report("HTTP "+response.status+" retry "+(i+1));await wait(delay);
+  }
+  throw Error("ARCHIVE_GET_TRANSPORT_EXHAUSTED");
+ };
+}
 async function runArchive(env){
- archiveAuthorization(env);const main=()=>checkGithubMainSha(fetch,env);
+ archiveAuthorization(env);
+ const get=archiveGet(fetch,undefined,message=>console.log("Archive metadata GET: "+message));
+ const stage=name=>console.log("Archive stage: "+name);
+ const main=()=>checkGithubMainSha(get,env),identity=()=>checkDatabaseIdentity(get,env);
  // No migration or flag-setting branch is called from this path.
- await main();await checkDatabaseIdentity(fetch,env);
- const live=()=>readRemoteSettings(env,fetch,false,true),namespace=()=>readHealthNamespace(env);
- const before=await live(),ns=await namespace();
+ stage("initial main identity");await main();
+ stage("initial D1 identity");await identity();
+ const live=()=>readRemoteSettings(env,get,false,true),namespace=()=>readHealthNamespace(env,get);
+ stage("initial Worker metadata");const before=await live();
+ stage("initial namespace");const ns=await namespace();
+ stage("schema and projection inventory");
  const budget=archiveReadBudget(),q=sql=>query(sql,env,budget);
  const plan=planArchiveRelease(before.state,ns,readFileSync("wrangler.jsonc","utf8"),schema(env,true,true,q));
  const projections=archiveProjections(readFileSync("src/worker/owner-data-export.ts","utf8"));
@@ -187,15 +218,16 @@ async function runArchive(env){
   writeFileSync(cfg,JSON.stringify(plan.cfg),{mode:0o600,flag:"wx"});
   const args=["deploy","--config",cfg,"--env","uat","--keep-vars"];
   wrangler([...args,"--dry-run"],env);
-  await main();await checkDatabaseIdentity(fetch,env);
-  const latest=await live();assert.equal(latest.activeVersion,before.activeVersion,"ARCHIVE_VERSION_DRIFT");assertSameBindings(before.state,latest.state);
+  stage("final main identity");await main();
+  stage("final D1 identity");await identity();
+  stage("final Worker metadata");const latest=await live();assert.equal(latest.activeVersion,before.activeVersion,"ARCHIVE_VERSION_DRIFT");assertSameBindings(before.state,latest.state);
   assert.equal(await namespace(),null,"ARCHIVE_NAMESPACE_PRESENT");assert.equal(schema(env,true,true,q).length,0,"ARCHIVE_PENDING_MIGRATION");
   console.log("Archive-only previous active version (manual rollback target): "+before.activeVersion);
   console.log("One-time recovery: current account-wide usage and billing not independently verified; no plan change or new resource requested.");
   wrangler(args,env);
-  const after=await live();assertSameBindings(plan.expected,after.state);assert.equal(await namespace(),null,"ARCHIVE_NAMESPACE_PRESENT");
+  stage("post-upload Worker metadata");const after=await live();assertSameBindings(plan.expected,after.state);assert.equal(await namespace(),null,"ARCHIVE_NAMESPACE_PRESENT");
   assert.notEqual(after.activeVersion,before.activeVersion,"ARCHIVE_VERSION_UNCHANGED");
-  const r=await fetch(ORIGIN+"/api/mvp/export?format=archive",{headers:{"X-Life-Log-Intent":"owner-export-v1","Sec-Fetch-Site":"same-origin"},redirect:"manual",signal:AbortSignal.timeout(15000)});
+  stage("anonymous denial");const r=await get(ORIGIN+"/api/mvp/export?format=archive",{headers:{"X-Life-Log-Intent":"owner-export-v1","Sec-Fetch-Site":"same-origin"},redirect:"manual",signal:AbortSignal.timeout(15000)});
   assert([401,403].includes(r.status)&&!r.headers.has("Content-Disposition"),"ARCHIVE_ANONYMOUS_DENIAL");
   console.log("Archive-only deployment metadata/anonymous gate PASS. Owner download, actual CPU and file size remain unverified.");
  }finally{rmSync(cfg,{force:true})}

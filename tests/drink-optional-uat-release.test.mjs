@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
 import {readFileSync} from "node:fs";
-import {MIGRATIONS,OPTIONAL_MIGRATION,PERSONAL_MIGRATION,CORE_MIGRATIONS,ALL_CORE_MIGRATIONS,HEALTH_MIGRATION,classifyOptionalSchema,classifyCoreSchema,classifyFullCoreSchema,planOptionalRelease,planArchiveRelease,archiveProjections,checkArchiveInventory,archiveReadBudget,parseArchiveMerge,archiveAuthorization,ARCHIVE_BASE,ARCHIVE_RECOVERY_BASE,ARCHIVE_CONFIRMATION} from "../scripts/drink-optional-uat-release.mjs";
+import {MIGRATIONS,OPTIONAL_MIGRATION,PERSONAL_MIGRATION,CORE_MIGRATIONS,ALL_CORE_MIGRATIONS,HEALTH_MIGRATION,classifyOptionalSchema,classifyCoreSchema,classifyFullCoreSchema,planOptionalRelease,planArchiveRelease,archiveProjections,checkArchiveInventory,archiveReadBudget,parseArchiveMerge,archiveAuthorization,archiveGet,ARCHIVE_BASE,ARCHIVE_RECOVERY_BASE,ARCHIVE_CONFIRMATION} from "../scripts/drink-optional-uat-release.mjs";
 const ledger=n=>MIGRATIONS.slice(0,n).map(name=>({name}));
 const names=["drink_day_optional_details","drink_day_optional_receipts"].map(name=>({name}));
 const cols=[
@@ -118,8 +118,8 @@ describe("archive-only release",()=>{
  });
  it("only the exact recovery merge on main push may deploy, with unchanged app and exact delivery delta",()=>{
   const head="a".repeat(40),target="b".repeat(40);
-  const msg="chore(release): archive paged recovery (issue 505)\n\nApproved-Head: "+head;
-  const paths=["docs/03_APPLICATION_ARCHITECTURE.md",".github/workflows/life-log-ci.yml","scripts/drink-optional-uat-release.mjs","tests/drink-optional-uat-release.test.mjs","src/worker/owner-data-export.ts","src/client/MvpFeatures.tsx","tests/owner-data-export.test.ts"];
+  const msg="chore(release): archive transport recovery (issue 507)\n\nApproved-Head: "+head;
+  const paths=["docs/03_APPLICATION_ARCHITECTURE.md",".github/workflows/life-log-ci.yml","scripts/drink-optional-uat-release.mjs","tests/drink-optional-uat-release.test.mjs"];
   const env={GITHUB_REPOSITORY:"ha-rookie/life-log",GITHUB_REF:"refs/heads/main",GITHUB_RUN_ATTEMPT:"1",GITHUB_ACTOR:"ha-rookie",GITHUB_TRIGGERING_ACTOR:"ha-rookie",CONFIRMATION:ARCHIVE_CONFIRMATION,TARGET_SHA:target,GITHUB_EVENT_NAME:"push"};
   const fake=args=>args[0]==="rev-parse"?target:args[0]==="merge-base"?ARCHIVE_BASE:args[0]==="log"?msg:args[0]==="show"?ARCHIVE_RECOVERY_BASE+" "+head:args[0]==="diff"&&args[2]===head?"":args[0]==="diff"?paths.join("\n"):"";
   expect(archiveAuthorization(env,fake)).toBe(target);
@@ -128,6 +128,26 @@ describe("archive-only release",()=>{
   expect(()=>archiveAuthorization(env,args=>args[0]==="show"?ARCHIVE_BASE+" "+head:fake(args))).toThrow("ARCHIVE_PARENTS");
   expect(()=>archiveAuthorization(env,args=>args[0]==="diff"&&args[2]===ARCHIVE_RECOVERY_BASE?paths.slice(1).join("\n"):fake(args))).toThrow("ARCHIVE_RECOVERY_DELTA");
   expect(()=>archiveAuthorization(env,args=>args[0]==="diff"&&args[2]===ARCHIVE_BASE?"src/worker/index.ts":fake(args))).toThrow("ARCHIVE_DELTA");
+ });
+
+ it("retries only bounded metadata GETs with fresh signals, never POST or permanent errors",async()=>{
+  let calls=0;const signals=[],waits=[],reports=[];
+  const ok=archiveGet(async(_url,opts)=>{
+   calls++;signals.push(opts.signal);
+   if(calls===1)throw Error("synthetic network");
+   if(calls===2)return new Response("",{status:503});
+   return new Response("ok");
+  },async ms=>{waits.push(ms)},m=>reports.push(m));
+  expect((await ok("https://example.invalid")).status).toBe(200);
+  expect(calls).toBe(3);expect(new Set(signals).size).toBe(3);expect(waits).toEqual([1000,3000]);expect(reports.length).toBe(2);
+  await expect(ok("https://example.invalid",{method:"POST"})).rejects.toThrow("ARCHIVE_RETRY_GET_ONLY");expect(calls).toBe(3);
+  let exhausted=0;
+  const bad=archiveGet(async()=>{exhausted++;throw Error("synthetic")},async()=>{});
+  await expect(bad("https://example.invalid")).rejects.toThrow("ARCHIVE_GET_TRANSPORT_EXHAUSTED");expect(exhausted).toBe(3);
+  for(const status of [401,403,429]){
+   let n=0;const getter=archiveGet(async()=>{n++;return new Response("",{status,headers:{"Retry-After":"60"}})},async()=>{throw Error("must not wait")});
+   expect((await getter("https://example.invalid")).status).toBe(status);expect(n).toBe(1);
+  }
  });
 
 });
