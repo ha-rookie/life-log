@@ -123,6 +123,9 @@ Official technical references checked 2026-11-23:
 
 These are **planned synthetic test vectors**, not evidence that a sync integration test passed. The Phase A design PR should run existing repository validation and app CI automatically; integration tests belong to #300–#303.
 
+## #484 — consolidated non-MCP schema release through 0014
+Reuse existing #476 release with a distinct exact confirmation RELEASE LIFELOG NON-MCP SCHEMA. Allow exact migration prefix through 0011/0012/0013/0014; check existing optional/personal metadata plus three 0014 tables, columns and inbox index. Apply only pending 0012–0014 after one existing Time Travel bookmark; preserve unrelated bindings and enable only existing seven non-MCP core flags. Require health read/write flags absent or false; do not silently stop an already active integration. Health runtime transport, fixed workbook, credentials, cutoff, ACL, scheduling, DO and cost are not established; 0014 installation is not live health sync. Existing 0012/0013 phase and confirmation unchanged. Explicit owner dispatch or exact approved one-shot merge title/body; ordinary merge never deploys. No actual operation in code development.
+
 ## Rollout gates and reference evidence
 
 - #299: docs-only design review (ADR stays **Proposed** until explicit human design acceptance); no merge under this request.
