@@ -6,7 +6,7 @@ import compactDDL from "../migrations/0011_life_capital_accepted_compact.sql?raw
 import {LC_REGISTRY,type Source} from "../src/shared/life-capital-projection";
 import {projectMasterObservation,stageRowCancellation,type MasterObservation,type NormalizedRow,type CancellationRequest} from "../src/shared/life-capital-source-adapters";
 import {stageAmountCorrection,type AmountCorrectionRequest} from "../src/shared/life-capital-amount-correction";
-import {verifiedSeries,verifiedAllocation} from "../src/shared/life-capital-verified-model";
+import {verifiedSeries,verifiedAllocation,compareVerifiedPeriods} from "../src/shared/life-capital-verified-model";
 import {applyProvenance,readProvenanceReceipt} from "../src/worker/life-capital-provenance-ledger";
 import {processAcceptedCommand,reconcileAcceptedCommand} from "../src/worker/life-capital-enriched-commands";
 import {readVerifiedLifeCapitalPeriod} from "../src/worker/life-capital-verified-read";
@@ -102,4 +102,16 @@ describe("LC4 acceptance-time compact ledger",()=>{
   expect(n!.n).toBeGreaterThan(1048576);
   console.log("LC4_ACCEPTED_DENSE_BYTES "+JSON.stringify({fullProvenanceBytes:n!.n,compactBytes:model.evidence.compactBytes,slots:108,queries}));
  },120000);
+
+ it("compares only matching complete definitions and aligned closed periods",async()=>{
+  await seed("golf","2026-11",1,3);await seed("golf","2026-10",1,2);await seed("golf","2025-11",1,1);
+  const readMonth=(m:string)=>readAcceptedLifeCapitalPeriod(db,owner,asOf,now,{year:Number(m.slice(0,4)),month:m,source:"golf"});
+  const current=await readMonth("2026-11"),previous=await readMonth("2026-10"),prior=await readMonth("2025-11");
+  expect(compareVerifiedPeriods(current,previous,"previous_month")).toMatchObject([{source:"golf",delta:1,percent:50}]);
+  expect(compareVerifiedPeriods(current,prior,"prior_year")).toMatchObject([{source:"golf",delta:2,percent:200}]);
+  expect(compareVerifiedPeriods(current,prior,"previous_month")).toEqual([]);
+  expect(compareVerifiedPeriods(current,{...previous,slots:[]},"previous_month")).toEqual([]);
+  const y=await readAcceptedLifeCapitalPeriod(db,owner,asOf,now,{year:2026,source:"golf"}),old=await readAcceptedLifeCapitalPeriod(db,owner,asOf,now,{year:2025,source:"golf"});
+  expect(compareVerifiedPeriods(y,old,"prior_year")).toEqual([]);
+ });
 });

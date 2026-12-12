@@ -19,6 +19,7 @@ import {DrinkDayOptionalDetails} from "./DrinkDayOptionalDetails";
 import {DrinkOutingAnalysis} from "./DrinkOutingAnalysis";
 import { StepDrinkAudit } from "./StepDrinkAudit";
 import {PersonalRecordPanel,PersonalAnalysisPanel} from "./LifeCapitalPersonal";
+import {LifeCapitalBrowser} from "./LifeCapitalBrowser";
 
 type Page = "home" | "record" | "insights" | "data";
 type Overview = {
@@ -90,11 +91,11 @@ export function App() {
   const [importStatus, setImportStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshEpoch, setRefreshEpoch] = useState(0);
-  const emptyCaps={stepRead:false,stepWrite:false,drinkRead:false,drinkWrite:false,analyticsAvailable:null as boolean|null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30,firstHouseholdRead:false,firstHouseholdWrite:false,firstHouseholdMcp:false,optionalDrinkRead:false,optionalDrinkWrite:false,optionalDrinkAnalysis:false};
+  const emptyCaps={stepRead:false,stepWrite:false,drinkRead:false,drinkWrite:false,analyticsAvailable:null as boolean|null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30,firstHouseholdRead:false,firstHouseholdWrite:false,firstHouseholdMcp:false,optionalDrinkRead:false,optionalDrinkWrite:false,optionalDrinkAnalysis:false,lcBrowserRead:false,lcBrowserWrite:false};
   const [caps,setCaps]=useState(emptyCaps);
   useEffect(()=>{
     let active=true,epoch=0;const controller=new AbortController();
-    const load=async()=>{const n=++epoch;setCaps(prev=>({...prev,analyticsAvailable:null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30,firstHouseholdWrite:false,firstHouseholdMcp:false,optionalDrinkRead:false,optionalDrinkWrite:false,optionalDrinkAnalysis:false}));try{
+    const load=async()=>{const n=++epoch;setCaps(prev=>({...prev,analyticsAvailable:null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30,firstHouseholdWrite:false,firstHouseholdMcp:false,optionalDrinkRead:false,optionalDrinkWrite:false,optionalDrinkAnalysis:false,lcBrowserRead:false,lcBrowserWrite:false}));try{
       const res=await fetch("/api/step-drink-capabilities",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
       if(res.status===403){
         const legacy=await fetch("/api/step-drink-analytics-availability",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
@@ -106,8 +107,8 @@ export function App() {
       const v=await res.json();
       if(v.version!==1||!["stepRead","stepWrite","drinkRead","drinkWrite"].every(k=>typeof v[k]==="boolean")||(v.stepWrite&&!v.stepRead)||(v.drinkWrite&&!v.drinkRead))throw Error("CAPABILITIES");
       const validPolicy=typeof v.analyticsAvailable==="boolean"&&v.exportMaxDays===(v.analyticsAvailable?366:30)&&typeof v.auditStepRead==="boolean"&&typeof v.auditDrinkRead==="boolean"&&(!v.auditStepRead||v.stepRead)&&(!v.auditDrinkRead||v.drinkRead);
-      if(active&&n===epoch)setCaps({stepRead:v.stepRead,stepWrite:v.stepWrite,drinkRead:v.drinkRead,drinkWrite:v.drinkWrite,analyticsAvailable:validPolicy?v.analyticsAvailable:null,exportMaxDays:validPolicy?v.exportMaxDays:30,auditStepRead:validPolicy&&v.auditStepRead,auditDrinkRead:validPolicy&&v.auditDrinkRead,firstHouseholdRead:v.firstHouseholdRead===true,firstHouseholdWrite:v.firstHouseholdRead===true&&v.firstHouseholdWrite===true,firstHouseholdMcp:v.firstHouseholdRead===true&&v.firstHouseholdWrite===true&&v.firstHouseholdMcp===true,optionalDrinkRead:v.optionalDrinkRead===true,optionalDrinkWrite:v.optionalDrinkRead===true&&v.optionalDrinkWrite===true,optionalDrinkAnalysis:v.optionalDrinkRead===true&&v.optionalDrinkAnalysis===true});
-    }catch{if(active&&n===epoch)setCaps(prev=>({...prev,stepWrite:false,drinkWrite:false,analyticsAvailable:null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30,firstHouseholdRead:false,firstHouseholdWrite:false,firstHouseholdMcp:false,optionalDrinkRead:false,optionalDrinkWrite:false,optionalDrinkAnalysis:false}));}};
+      if(active&&n===epoch)setCaps({stepRead:v.stepRead,stepWrite:v.stepWrite,drinkRead:v.drinkRead,drinkWrite:v.drinkWrite,analyticsAvailable:validPolicy?v.analyticsAvailable:null,exportMaxDays:validPolicy?v.exportMaxDays:30,auditStepRead:validPolicy&&v.auditStepRead,auditDrinkRead:validPolicy&&v.auditDrinkRead,firstHouseholdRead:v.firstHouseholdRead===true,firstHouseholdWrite:v.firstHouseholdRead===true&&v.firstHouseholdWrite===true,firstHouseholdMcp:v.firstHouseholdRead===true&&v.firstHouseholdWrite===true&&v.firstHouseholdMcp===true,optionalDrinkRead:v.optionalDrinkRead===true,optionalDrinkWrite:v.optionalDrinkRead===true&&v.optionalDrinkWrite===true,optionalDrinkAnalysis:v.optionalDrinkRead===true&&v.optionalDrinkAnalysis===true,lcBrowserRead:v.lcBrowserRead===true,lcBrowserWrite:v.lcBrowserRead===true&&v.lcBrowserWrite===true});
+    }catch{if(active&&n===epoch)setCaps(prev=>({...prev,stepWrite:false,drinkWrite:false,analyticsAvailable:null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30,firstHouseholdRead:false,firstHouseholdWrite:false,firstHouseholdMcp:false,optionalDrinkRead:false,optionalDrinkWrite:false,optionalDrinkAnalysis:false,lcBrowserRead:false,lcBrowserWrite:false}));}};
     if(state.kind==="ok"){void load();window.addEventListener("focus",load);}
     else setCaps(emptyCaps);
     return()=>{active=false;controller.abort();window.removeEventListener("focus",load);};
@@ -400,6 +401,7 @@ export function App() {
         {page==="insights"&&<>
           {state.kind==="ok"&&<PersonalAnalysisPanel/>}
           <ProgressCharts view="analysis" refreshEpoch={refreshEpoch}/>
+          {state.kind==="ok"&&<LifeCapitalBrowser read={caps.lcBrowserRead} write={caps.lcBrowserWrite}/>}
           {state.kind==="ok"&&<FirstHouseholdImport read={caps.firstHouseholdRead} write={caps.firstHouseholdWrite} mcp={caps.firstHouseholdMcp}/>}
           {state.kind==="ok"&&caps.drinkRead&&(caps.optionalDrinkAnalysis||(caps.analyticsAvailable===true&&["localhost","127.0.0.1","[::1]"].includes(window.location.hostname)))&&<DrinkOutingAnalysis/>}
           <MvpFeatures mode="analysis" analyticsAvailable={caps.analyticsAvailable} onSaved={()=>setRefreshEpoch(n=>n+1)}/>
