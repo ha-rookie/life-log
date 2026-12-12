@@ -85,4 +85,18 @@ describe("optional day details local D1",()=>{
   expect(await (await get()).json()).toMatchObject({revision:0});
   expect(normalizePatch({nextDayImpact:0,control:5})).toEqual({control:5,nextDayImpact:0});
  });
+
+ it("uses the exact protected UAT origin, independent read/write gates and receipt recovery",async()=>{
+  const origin="https://life-log-uat.example.test", remote={target:"uat",origin,read:"true",write:"true",passkey:true};
+  const request=(p:string,body?:unknown,config=remote,owner="owner",requestOrigin=origin,siteOrigin=origin,metadata="same-origin")=>handleOptionalDetails(new Request(siteOrigin+p,{method:body===undefined?"GET":"POST",headers:{"Content-Type":"application/json","Origin":requestOrigin,"Sec-Fetch-Site":metadata,"X-Life-Log-Intent":"day-optional-v1"},...(body===undefined?{}:{body:JSON.stringify(body)})}),db,owner,undefined,Date.now,config);
+  const payload=data(1,0,{hangover:0,memo:"SYNTHETIC"});
+  for(const r of [await request(path,payload,{...remote,passkey:false}),await request(path,payload,{...remote,read:"false"}),await request(path,payload,{...remote,write:"false"}),await request(path,payload,remote,"other"),await request(path,payload,remote,"owner","https://other.example.test"),await request(path,payload,remote,"owner",origin,"https://other.example.test"),await request(path,payload,remote,"owner",origin,origin,"cross-site")])expect(r.status).toBe(403);
+  expect(await (await request(path+"?day="+day)).json()).toMatchObject({revision:0});
+  const first=await request(path,payload);expect(first.status).toBe(200);const receipt=await first.json();
+  const readOnly={...remote,write:"false"};
+  expect(await (await request(path+"?day="+day,undefined,readOnly)).json()).toMatchObject({revision:1,details:{hangover:0,memo:"SYNTHETIC"}});
+  expect(await (await request(path+"/receipt?operationId="+op(1),undefined,readOnly)).json()).toEqual(receipt);
+  expect((await request(path,data(2,1,{hangover:1}),readOnly)).status).toBe(403);
+  expect(await (await request(path+"?day="+day,undefined,readOnly)).json()).toMatchObject({revision:1});
+ });
 });
