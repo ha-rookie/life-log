@@ -22,18 +22,18 @@ export function decodeHealthCommand(header:readonly unknown[],cells:readonly unk
  if(JSON.stringify(header)!==JSON.stringify(COMMAND_HEADERS)||cells.length!==9)return null;
  const [version,id,at,operation,kind,target,expected,raw,by]=cells;
  if(version!=="ai-sheets-v1"||typeof id!=="string"||!UUID.test(id)||typeof at!=="string"||!Number.isFinite(Date.parse(at))||new Date(Date.parse(at)).toISOString()!==at||Date.parse(at)>now||Date.parse(at)<now-86400000||by!=="chatgpt_sheets"||
- (operation!=="create"&&operation!=="correct")||(kind!=="weight"&&kind!=="steps")||typeof raw!=="string"||new TextEncoder().encode(raw).length>2048)return null;
- if(operation==="create"?![null,""].includes(target as null|string)||![null,""].includes(expected as null|string):typeof target!=="string"||!new RegExp("^"+kind+":[a-f0-9]{16}$").test(target)||typeof expected!=="string"||!/^[a-f0-9]{16}$/.test(expected))return null;
+ (operation!=="create"&&operation!=="correct")||(kind!=="manual_weight"&&kind!=="manual_steps")||typeof raw!=="string"||new TextEncoder().encode(raw).length>2048)return null;
+ if(operation==="create"?![null,""].includes(target as null|string)||![null,""].includes(expected as null|string):typeof target!=="string"||!new RegExp("^"+kind.slice(7)+":[a-f0-9]{16}$").test(target)||typeof expected!=="string"||!/^[a-f0-9]{16}$/.test(expected))return null;
  let p:unknown;try{p=JSON.parse(raw)}catch{return null}
  let payload:Payload;
- if(kind==="weight"){
+ if(kind==="manual_weight"){
   if(!exact(p,["measured_at_jst","weight_kg"])||!validTime(p.measured_at_jst,now)||!weightValid(p.weight_kg))return null;
   payload={measured_at_jst:p.measured_at_jst,weight_kg:p.weight_kg};
  }else{
   if(!exact(p,["local_day","steps"])||typeof p.local_day!=="string"||parseDay(p.local_day)===null||p.local_day>jstDay(now)||!stepValid(p.steps))return null;
   payload={local_day:p.local_day,steps:p.steps};
  }
- return {id,requestedAt:at,operation,kind,target:operation==="create"?null:target as string,expected:operation==="create"?null:expected as string,payload};
+ return {id,requestedAt:at,operation,kind:kind==="manual_weight"?"weight":"steps",target:operation==="create"?null:target as string,expected:operation==="create"?null:expected as string,payload};
 }
 const ownerOK=(s:HealthScope,id:string,now:number)=>s.enabled===true&&s.owner==="owner"&&/^[A-Za-z0-9_-]{20,128}$/.test(s.spreadsheetId)&&s.spreadsheetId===id&&Number.isSafeInteger(s.pauseCutoffMs)&&s.pauseCutoffMs>=0&&s.pauseCutoffMs<=now;
 const receipt=(db:HealthDb,id:string)=>db.prepare("SELECT command_id,payload_digest,record_key,committed_at FROM sync_command_ledger WHERE owner_id='owner' AND command_id=?").bind(id).first<Receipt>();
