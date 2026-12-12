@@ -14,6 +14,18 @@ type Config={objectId:string;scopeKey:string;workbook:string;pauseCutoffMs:numbe
 export type RuntimeEnv={HEALTH_RUNTIME_ENABLED?:string;HEALTH_RUNTIME_CONFIG?:string;HEALTH_SERVICE_PRIVATE_KEY?:string;DB?:AiReadDb&HealthDb};
 type Job={id:string;kind:"read"|"commands";started:number;resultsDigest:string|null};
 type Row={fingerprint:string;enabled:number;read_due:number;command_due:number;job_json:string|null;last_outcome:string};
+type Bound=ReturnType<ReturnType<HealthDb["prepare"]>["bind"]>;
+function budgetedDb(db:AiReadDb&HealthDb,charge:()=>void):AiReadDb&HealthDb{
+ const originals=new WeakMap<object,Bound>();
+ const wrap=(stmt:Bound):Bound=>{
+  const w:Bound={first<T>(){charge();return stmt.first<T>()},all<T>(){charge();return stmt.all<T>()},run(){charge();return stmt.run()}};
+  originals.set(w,stmt);return w;
+ };
+ const facade={prepare(sql:string){return {bind(...args:unknown[]){return wrap(db.prepare(sql).bind(...args))}}},async batch(stmts:Bound[]){
+  const actual=stmts.map(s=>{const raw=originals.get(s);if(!raw)throw Error("DB_SCOPE");return raw});charge();return db.batch(actual);
+ }};
+ return facade as unknown as AiReadDb&HealthDb;
+}
 type RunnerResult={status:"sheet_copy_verified"|"already"|"rejected"|"unknown";reason?:string};
 const exact=(v:unknown,ks:readonly string[]):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v)&&Object.keys(v).length===ks.length&&ks.every(k=>Object.hasOwn(v,k));
 const int=(v:unknown,min:number,max:number):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=min&&v<=max;
@@ -47,6 +59,7 @@ function decodeJob(raw:string|null):Job|null{
  * Internal control requests are never forwarded from the public application. */
 export class AiHealthRuntime{
  private busy=false;
+ private runningAlarm=false;
  constructor(protected readonly state:State,protected readonly env:RuntimeEnv){}
  protected now(){return Date.now()}
  protected async identity(c:Config):Promise<ServiceIdentity>{
@@ -78,6 +91,7 @@ export class AiHealthRuntime{
   const r=this.row(fingerprint);
   if(r.enabled!==1||r.job_json!==null||this.env.HEALTH_RUNTIME_ENABLED!=="true"){await this.storage.deleteAlarm();return}
   await this.storage.setAlarm(Math.max(this.now()+1000,Math.min(r.read_due,r.command_due)));
+  if(this.row(fingerprint).enabled!==1||this.env.HEALTH_RUNTIME_ENABLED!=="true")await this.storage.deleteAlarm();
  }
  private async initialize(c:Config,fingerprint:string,now:number){
   this.scope(c,now); // trust actual env gate, never a request-supplied identity.
@@ -97,23 +111,28 @@ export class AiHealthRuntime{
    this.storage.sql.exec("UPDATE health_runtime SET job_json=? WHERE id=1",JSON.stringify({...current,resultsDigest:digest}));
   });await this.storage.sync();
  }
- private fetcher(fingerprint:string,job:Job,recovery:boolean):Fetcher{
+ private fetcher(fingerprint:string,job:Job,recovery:boolean,charge:()=>void):Fetcher{
   return async(url,init)=>{
    const r=this.row(fingerprint),current=decodeJob(r.job_json);
    if(!current||current.id!==job.id||this.env.HEALTH_RUNTIME_ENABLED!=="true")throw Error("RUNTIME_STOPPED");
    if(!recovery&&r.enabled!==1)throw Error("RUNTIME_STOPPED");
    if(recovery&&url.endsWith(":batchUpdate"))throw Error("RECOVERY_WRITE_DENIED");
-   return this.transport(url,init);
+   charge();return this.transport(url,init);
   };
  }
+ private budget(fingerprint:string,job:Job,recovery:boolean){
+  let calls=0;const charge=()=>{if(++calls>50)throw Error("RUNTIME_SUBREQUEST_BUDGET")};
+  return {db:budgetedDb(this.env.DB!,charge),fetcher:this.fetcher(fingerprint,job,recovery,charge)};
+ }
  protected async read(c:Config,scope:HealthScope,job:Job,fingerprint:string,now:number,recovery:boolean):Promise<RunnerResult>{
-  const db=this.env.DB!,identity=await this.identity(c);
-  return runHealthReadGoogle({db,trustedOwner:"owner",options:{...initialDailyWindow(now),generatedAtUtc:new Date(now).toISOString(),generationId:job.id},profile:INITIAL_DAILY_PROFILE,spreadsheetId:c.workbook,layout:c.readLayout,identity,trustedNowMs:now,cpuPolicy:"platform-durable-object"},scope,{scopeKey:c.scopeKey,owner:"owner",spreadsheetId:c.workbook,scheduledAtMs:now},localCoordinationPort(this.storage,c.scopeKey,recovery),this.fetcher(fingerprint,job,recovery),recovery?"reconcile":"publish");
+  const {db,fetcher}=this.budget(fingerprint,job,recovery),identity=await this.identity(c);
+  return runHealthReadGoogle({db,trustedOwner:"owner",options:{...initialDailyWindow(now),generatedAtUtc:new Date(now).toISOString(),generationId:job.id},profile:INITIAL_DAILY_PROFILE,spreadsheetId:c.workbook,layout:c.readLayout,identity,trustedNowMs:now,cpuPolicy:"platform-durable-object"},scope,{scopeKey:c.scopeKey,owner:"owner",spreadsheetId:c.workbook,scheduledAtMs:now},localCoordinationPort(this.storage,c.scopeKey,recovery),fetcher,recovery?"reconcile":"publish");
  }
  protected async commands(c:Config,scope:HealthScope,job:Job,fingerprint:string,now:number,recovery:boolean):Promise<RunnerResult>{
   const control:ResultsControl={beforePublish:d=>this.persistIntent(fingerprint,job,d),...(recovery&&job.resultsDigest?{reconcileDigest:job.resultsDigest}:{})};
   if(recovery&&!job.resultsDigest)throw Error("NO_RESULTS_INTENT");
-  return syncHealthInbox(this.env.DB!,scope,c.commandLayout,await this.identity(c),this.fetcher(fingerprint,job,recovery),now,control);
+  const {db,fetcher}=this.budget(fingerprint,job,recovery);
+  return syncHealthInbox(db,scope,c.commandLayout,await this.identity(c),fetcher,now,control);
  }
  private async finish(fingerprint:string,job:Job,outcome:string,now:number){
   this.storage.transactionSync(()=>{
@@ -128,7 +147,7 @@ export class AiHealthRuntime{
  /** At-least-once alarm delivery; active durable jobs are never taken over. */
  async alarm(){
   if(this.busy)return;
-  this.busy=true;let fingerprint:string|undefined;
+  this.busy=true;this.runningAlarm=true;let fingerprint:string|undefined;
   try{
    const x=await this.context(),{c,now}=x;fingerprint=x.fingerprint;
    const r=this.row(fingerprint);
@@ -152,7 +171,7 @@ export class AiHealthRuntime{
    if(job.kind==="read"&&result.status==="sheet_copy_verified"&&(coord?.generationId!==job.id||coord.phase!=="verified")||job.kind==="commands"&&result.status==="sheet_copy_verified"&&persisted.resultsDigest===null){await this.hold(fingerprint,"unresolved");return}
    await this.finish(fingerprint,job,result.status,this.now());
   }catch{if(fingerprint){try{await this.hold(fingerprint,"runtime_error")}catch{await this.storage.deleteAlarm()}}else await this.storage.deleteAlarm()}
-  finally{this.busy=false}
+  finally{this.runningAlarm=false;this.busy=false}
  }
  private async recover(c:Config,fingerprint:string,job:Job,now:number){
   const scope=this.scope(c,now),port=localCoordinationPort(this.storage,c.scopeKey,true);
@@ -176,7 +195,7 @@ export class AiHealthRuntime{
  async fetch(req:Request):Promise<Response>{
   const u=new URL(req.url);
   if(u.origin!==INTERNAL||u.search||req.method!=="POST"||req.headers.get("Content-Type")!=="application/json"||!["/initialize","/start","/stop","/status","/recover"].includes(u.pathname))return new Response(null,{status:403});
-  if(this.busy&&u.pathname!=="/stop"&&u.pathname!=="/status")return new Response(null,{status:409});
+  if(this.busy&&u.pathname!=="/status"&&!(u.pathname==="/stop"&&this.runningAlarm))return new Response(null,{status:409});
   const exclusive=u.pathname!=="/stop"&&u.pathname!=="/status";
   if(exclusive)this.busy=true;
   try{
