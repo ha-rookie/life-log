@@ -105,9 +105,15 @@ async function boundedJson(r:Response,max=MAX_BYTES):Promise<unknown>{
  return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));
 }
 type Fetcher=(url:string,init?:RequestInit)=>Promise<Response>;
+export type ResultsControl={beforePublish:(digest:string)=>Promise<void>;reconcileDigest?:string};
+const matrixDigest=async(v:unknown)=>Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(v)))),b=>b.toString(16).padStart(2,"0")).join("");
+const normalizeResults=(rows:unknown[],capacity:number)=>{
+ if(rows.length<1||rows.length>capacity)throw Error("RESULTS_LAYOUT");
+ return rows.map(row=>{if(!Array.isArray(row)||row.length>8||row.some(v=>v!==null&&typeof v!=="string"))throw Error("RESULTS_LAYOUT");return Array.from({length:8},(_,i)=>row[i]??"")});
+};
 const record=(x:unknown):Record<string,unknown>=>{if(!x||typeof x!=="object"||Array.isArray(x))throw Error("GOOGLE_SCHEMA");return x as Record<string,unknown>};
 /** Explicit server-side entrypoint, not wired to Cron or public routes. Real Google REST protocol; fetch injected for offline tests. */
-export async function syncHealthInbox(db:HealthDb,scope:HealthScope,layout:HealthSheetLayout,identity:ServiceIdentity,fetcher:Fetcher,now=Date.now()){
+export async function syncHealthInbox(db:HealthDb,scope:HealthScope,layout:HealthSheetLayout,identity:ServiceIdentity,fetcher:Fetcher,now=Date.now(),control?:ResultsControl){
  let phase:"preflight"|"staging"|"publication"="preflight";
  try{
   if(!healthScopeAllowed(scope,scope.spreadsheetId,now)||!Number.isSafeInteger(layout.commandsId)||layout.commandsId<0||!Number.isSafeInteger(layout.resultsId)||layout.resultsId<0||layout.commandsId===layout.resultsId||!Number.isSafeInteger(layout.resultsRows)||layout.resultsRows<2||layout.resultsRows>LIMIT+1)throw Error("SCOPE_LAYOUT");
@@ -128,8 +134,14 @@ export async function syncHealthInbox(db:HealthDb,scope:HealthScope,layout:Healt
    if(r.majorDimension!=="ROWS"||!Array.isArray(r.values)||r.values.length>LIMIT+1||typeof r.range!=="string"||!r.range.startsWith(tab+"!"))throw Error("VALUES_LAYOUT");
    return r.values;
   };
-  const input=await getValues("Commands","I"),existing=await getValues("Results","H");
+  const existing=await getValues("Results","H");
   if(JSON.stringify(existing[0])!==JSON.stringify(resultHeaders))throw Error("RESULTS_LAYOUT");
+  if(control?.reconcileDigest!==undefined){
+   phase="publication";
+   if(!HEX.test(control.reconcileDigest)||await matrixDigest(normalizeResults(existing,layout.resultsRows))!==control.reconcileDigest)throw Error("RESULTS_UNVERIFIED");
+   return {status:"sheet_copy_verified" as const,stage:null,authority:"sheet-copy-only" as const};
+  }
+  const input=await getValues("Commands","I");
   phase="staging";
   const stage=await stageHealthInbox(db,{...scope,requireStaged:true},scope.spreadsheetId,input,now);
   await recoverApproved(db,scope,now);
@@ -137,10 +149,12 @@ export async function syncHealthInbox(db:HealthDb,scope:HealthScope,layout:Healt
   if(matrix.length>layout.resultsRows)throw Error("RESULTS_CAPACITY");
   phase="publication";
   const body={requests:[{updateCells:{range:{sheetId:layout.resultsId,startRowIndex:0,endRowIndex:layout.resultsRows,startColumnIndex:0,endColumnIndex:8},rows:matrix.map(row=>({values:row.map(v=>v===""?{}:{userEnteredValue:{stringValue:v}})})),fields:"userEnteredValue"}}]};
-  const r=await fetcher(base+":batchUpdate",{method:"POST",headers:{...auth,"Content-Type":"application/json"},body:JSON.stringify(body),redirect:"error",signal:AbortSignal.timeout(10000)});
+  const encoded=JSON.stringify(body);if(new TextEncoder().encode(encoded).length>2_000_000)throw Error("RESULTS_BODY_LIMIT");
+  if(control)await control.beforePublish(await matrixDigest(matrix));
+  const r=await fetcher(base+":batchUpdate",{method:"POST",headers:{...auth,"Content-Type":"application/json"},body:encoded,redirect:"error",signal:AbortSignal.timeout(10000)});
   if(!r.ok)throw Error("RESULTS_UNVERIFIED");
   const readback=await getValues("Results","H");
-  const normalized=readback.map(row=>Array.isArray(row)?Array.from({length:8},(_,i)=>row[i]??""):[]);
+  const normalized=normalizeResults(readback,layout.resultsRows);
   if(JSON.stringify(normalized)!==JSON.stringify(matrix))throw Error("RESULTS_UNVERIFIED");
   return {status:"sheet_copy_verified" as const,stage,authority:"sheet-copy-only" as const};
  }catch{return {status:phase==="preflight"?"rejected" as const:"unknown" as const,phase,authority:"sheet-copy-only" as const}}
