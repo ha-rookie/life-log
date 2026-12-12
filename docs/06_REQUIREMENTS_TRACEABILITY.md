@@ -294,3 +294,6 @@ Independent review is prohibited and not applicable. No reviewer request, Copilo
 
 
 | REQ-020 / #472 | APP-031 personal LC1/LC2/LC5 | 0013, shared/worker personal records, calendar-linked UI and period summary | tests/life-capital-personal.test.ts, existing CI | Code-only; actual schema/release/Android and external source integration separate |
+
+
+- REQ-020 / IF-API-020 / NFR-001: #496 client-independent LC4 REST route and OpenAPI; existing local D1 all-nine-source, correction/CAS, receipt and owner-grant test extended; existing browser/first-household regression retained. Pending exact HEAD CI, merge and separate runtime/client acceptance. No Sheets/Sites/MCP deployment dependency. Health write/read contract remains separate.

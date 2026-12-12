@@ -191,3 +191,8 @@ A caller may preview, explicitly confirm or read receipts for 1–9 unique prepa
 
 ## #472 — REQ-020 LC1/LC2/LC5 non-MCP personal records
 Reuse the existing selected JST day. Optional one-tap activity and venue presence, stable editable/disableable labels, explicit absent versus unknown, optional venue exchange/memo; no inferred drinking, duration or relationship. Manual monthly work integer minutes, total includes overtime, null distinct from zero, current provisional, closed confirmed, verified external attendance takes priority without summing. Month/year observed distinct days, per-label/domain/exchange and work coverage; no mixed-unit or missing-zero totals. Existing normal entry/LC4/health remain unchanged. Code only; remote activation separate. See design/life-capital-personal-records.md.
+
+
+## REQ-020 — API First client-independent LC4 transport (#496)
+
+Owner requirement #373 comment 7650771712: ChatGPT reads existing sources and uses Life-log REST API; MCP, Sites and Google Sheets synchronization are optional/not development targets. Reuse canonical nine-source closed-month projection, revision correction, independent receipts, owner-only authorization and durable source identity map. New versioned REST routes are independently disabled by default; no live activation or source data movement. Explicit cancellation/deletion not exposed. Health direct APIs and client connectivity are separate residuals. See `openapi-life-capital-v1.json` and existing ADR-0017/0019; this supersedes the Sites-required direction only, not historical first-household behavior.

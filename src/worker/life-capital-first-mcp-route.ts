@@ -7,7 +7,7 @@ import {remoteOrigin} from "./step-drink-capabilities";
 import type {LedgerDb} from "./life-capital-ledger";
 
 export const FIRST_MCP_PREFIX="/api/life-capital/first-household-mcp/";
-const OWNER="owner",TTL=300,MAX=2*IMPORT_BUNDLE_MAX_BYTES+16384;
+const OWNER="owner",MAX=2*IMPORT_BUNDLE_MAX_BYTES+16384;
 const HEADER={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
 const json=(v:unknown,status=200)=>Response.json(v,{status,headers:HEADER});
 const fail=(code:string,status=403)=>json({status:"rejected",code},status);
@@ -15,43 +15,12 @@ const uncertain=()=>json({status:"unknown",code:"MCP_RECEIPT_UNVERIFIED"},409);
 const rec=(v:unknown):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v);
 const exact=(v:unknown,ks:readonly string[]):v is Record<string,unknown>=>rec(v)&&Object.keys(v).length===ks.length&&ks.every(k=>Object.hasOwn(v,k));
 const hex=(v:unknown):v is string=>typeof v==="string"&&/^[a-f0-9]{64}$/.test(v);
-const enc=new TextEncoder();
 export type HouseholdMcpConfig={read?:string;write?:string;firstRead?:string;firstWrite?:string;target?:string;origin?:string;passkeyOnly?:string;serviceKey?:string;grantKey?:string};
 export function householdMcpCapabilities(req:Request,c:HouseholdMcpConfig){
  const read=c.passkeyOnly==="true"&&c.read==="true"&&c.firstRead==="true"&&hex(c.serviceKey)&&remoteOrigin(req,{target:c.target,origin:c.origin});
  return {read,write:read&&c.write==="true"&&c.firstWrite==="true"&&hex(c.grantKey)&&c.grantKey!==c.serviceKey};
 }
-const hmac=(key:string)=>crypto.subtle.importKey("raw",enc.encode(key),{name:"HMAC",hash:"SHA-256"},false,["sign","verify"]);
-const b64=(v:ArrayBuffer)=>btoa(String.fromCharCode(...new Uint8Array(v))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
-function decodeMac(s:string){return Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")+"="),c=>c.charCodeAt(0))}
-async function serviceAuthorized(req:Request,c:HouseholdMcpConfig){
- // This is a separate machine credential, never a general Owner identity or cookie.
- if(req.headers.has("Cookie")||req.headers.has("Origin"))return false;
- const token=req.headers.get("Authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
- if(!token||!hex(c.serviceKey))return false;
- const msg=enc.encode("life-log:first-household:service:v1");
- const proof=await crypto.subtle.sign("HMAC",await hmac(token),msg);
- return crypto.subtle.verify("HMAC",await hmac(c.serviceKey),proof,msg);
-}
-type Ready=Exclude<Awaited<ReturnType<typeof previewImportBundle>>,{status:"blocked"}>;
-function operation(p:Ready){return "op_"+p.basis.body.bundleDigest}
-function grantMessage(c:HouseholdMcpConfig,p:Ready,expiry:number,session:string){
- return enc.encode(JSON.stringify(["life-log:first-household:grant:v1",OWNER,c.origin,c.serviceKey,"confirm",operation(p),p.basis.digest,p.receiptLocator.receiptDigest,expiry,session]));
-}
-async function issueGrant(c:HouseholdMcpConfig,p:Ready,session:string,sec:number){
- const expiry=sec+TTL;
- const mac=await crypto.subtle.sign("HMAC",await hmac(c.grantKey!),grantMessage(c,p,expiry,session));
- return {approvalRef:"v1_"+expiry+"_"+session+"_"+b64(mac),expiresAt:new Date(expiry*1000).toISOString()};
-}
-async function grantSession(c:HouseholdMcpConfig,p:Ready,raw:unknown,sec:number):Promise<string|null>{
- if(typeof raw!=="string")return null;
- const m=raw.match(/^v1_([0-9]{10})_([a-f0-9]{64})_([A-Za-z0-9_-]{43})$/);
- if(!m)return null;
- const expiry=Number(m[1]),session=m[2];
- if(expiry<=sec||expiry>sec+TTL)return null;
- const valid=await crypto.subtle.verify("HMAC",await hmac(c.grantKey!),decodeMac(m[3]),grantMessage(c,p,expiry,session));
- return valid?session:null;
-}
+import {serviceAuthorized,operation,issueGrant,grantSession,type Ready} from "./life-capital-api-auth";
 async function checkedPreview(db:LedgerDb,raw:unknown,asOf:string,now:string){
  assertFirstBundle(raw);
  const p=await previewImportBundle(db,OWNER,asOf,now,raw);
