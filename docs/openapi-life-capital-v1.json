@@ -1,0 +1,580 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Life-log Life Capital REST API",
+    "version": "1.0.0",
+    "description": "Client-independent closed-month LC4 operations. D1 is authoritative. Disabled until separately approved existing UAT configuration. No Google/MCP/Sites dependency. No real endpoint provisioned by this contract."
+  },
+  "security": [
+    {
+      "serviceBearer": []
+    }
+  ],
+  "paths": {
+    "/api/v1/life-capital/period": {
+      "get": {
+        "operationId": "readLifeCapitalPeriod",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "year",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 2000,
+              "maximum": 2099
+            }
+          },
+          {
+            "in": "query",
+            "name": "month",
+            "schema": {
+              "type": "string",
+              "pattern": "^20[0-9]{2}-(0[1-9]|1[0-2])$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "household",
+                "attendance",
+                "amazon",
+                "rakuten",
+                "travel",
+                "dining",
+                "uber",
+                "kobo",
+                "golf"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Existing accepted period model including source coverage, revision, slots and metrics",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid, future or duplicate period parameters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/life-capital/preview": {
+      "post": {
+        "operationId": "previewLifeCapital",
+        "description": "Read-only. Returns status ready/duplicate, operationRef, basisDigest, receiptLocator and existing aggregate preview; retain exact bundle.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "bundle"
+                ],
+                "properties": {
+                  "bundle": {
+                    "type": "string",
+                    "maxLength": 262144,
+                    "description": "Canonical serialized LC4 bundle produced by existing createImportBundle; UTF-8 byte cap 262144; closed month; stable opaque IDs and exact revision; no explicit cancel."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operation-specific JSON result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Disabled, invalid credentials or approval",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, duplicate receipt-only, blocked or unknown; use exact independent receipt to resolve",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/life-capital/approve": {
+      "post": {
+        "operationId": "approveLifeCapital",
+        "description": "Owner passkey session only. Explicit confirmed review, durable source identity map and locator retained. Returns exact operation-bound approvalRef and expiresAt (5 min); never accept machine credentials for approval.",
+        "security": [
+          {
+            "ownerSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Origin",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Sec-Fetch-Site",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "same-origin"
+            }
+          },
+          {
+            "name": "X-Life-Log-Intent",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "life-capital-api-v1"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "bundle",
+                  "basisDigest",
+                  "confirmed",
+                  "mapRetained",
+                  "locatorRetained"
+                ],
+                "properties": {
+                  "bundle": {
+                    "type": "string",
+                    "maxLength": 262144,
+                    "description": "Canonical serialized LC4 bundle produced by existing createImportBundle; UTF-8 byte cap 262144; closed month; stable opaque IDs and exact revision; no explicit cancel."
+                  },
+                  "basisDigest": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "confirmed": {
+                    "const": true
+                  },
+                  "mapRetained": {
+                    "const": true
+                  },
+                  "locatorRetained": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operation-specific JSON result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Disabled, invalid credentials or approval",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, duplicate receipt-only, blocked or unknown; use exact independent receipt to resolve",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/life-capital/confirm": {
+      "post": {
+        "operationId": "confirmLifeCapital",
+        "description": "Create or revise existing closed-month projection using exact bundle, approved basis and grant. Returns verified only after independent D1 receipt. No automatic retry on uncertain response.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "bundle",
+                  "operationRef",
+                  "basisDigest",
+                  "approvalRef"
+                ],
+                "properties": {
+                  "bundle": {
+                    "type": "string",
+                    "maxLength": 262144,
+                    "description": "Canonical serialized LC4 bundle produced by existing createImportBundle; UTF-8 byte cap 262144; closed month; stable opaque IDs and exact revision; no explicit cancel."
+                  },
+                  "operationRef": {
+                    "type": "string",
+                    "pattern": "^op_[a-f0-9]{64}$"
+                  },
+                  "basisDigest": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "approvalRef": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operation-specific JSON result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Disabled, invalid credentials or approval",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, duplicate receipt-only, blocked or unknown; use exact independent receipt to resolve",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/life-capital/receipt": {
+      "post": {
+        "operationId": "getLifeCapitalReceipt",
+        "description": "Independent exact committed receipt, current or superseded; no mutation.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "locator"
+                ],
+                "properties": {
+                  "locator": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "version",
+                      "source",
+                      "month",
+                      "batchId",
+                      "receiptDigest"
+                    ],
+                    "properties": {
+                      "version": {
+                        "const": 1
+                      },
+                      "source": {
+                        "type": "string",
+                        "enum": [
+                          "household",
+                          "attendance",
+                          "amazon",
+                          "rakuten",
+                          "travel",
+                          "dining",
+                          "uber",
+                          "kobo",
+                          "golf"
+                        ]
+                      },
+                      "month": {
+                        "type": "string",
+                        "pattern": "^20[0-9]{2}-(0[1-9]|1[0-2])$"
+                      },
+                      "batchId": {
+                        "type": "string",
+                        "pattern": "^lc4_[a-f0-9]{64}$"
+                      },
+                      "receiptDigest": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Operation-specific JSON result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Disabled, invalid credentials or approval",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Receipt not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict, duplicate receipt-only, blocked or unknown; use exact independent receipt to resolve",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body too large",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "serviceBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Dedicated 256-bit machine key, independently enabled on fixed HTTPS UAT."
+      },
+      "ownerSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "__Host-life_log_session",
+        "description": "Existing active Owner passkey session; not a machine credential."
+      }
+    }
+  }
+}

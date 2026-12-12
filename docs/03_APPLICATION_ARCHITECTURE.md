@@ -449,3 +449,8 @@ Owner/day current projection and minimal operation receipt, additive 0012. Stric
 
 ## #472 — APP-031 personal records
 Existing D1 additive 0013 owner-scoped typed personal projections and minimal immutable CAS operation receipts; stable builtin/custom labels, day domain snapshot, no raw prior answers, unknown tombstone. Existing passkey, exact UAT origin, same-origin intent and independent default-off read/write; no external transfer. Bounded day/month/year queries; verified attendance separately reused. Shared calendar and private optional record/summary UI. See design/life-capital-personal-records.md.
+
+
+## IF-API-020 — LC4 REST API First (#496)
+
+Contract: [OpenAPI 3.1](openapi-life-capital-v1.json). `/api/v1/life-capital/{period,preview,approve,confirm,receipt}` delegates to the existing accepted-read, canonical bundle and ledger/CAS services. Existing machine bearer/passkey grant primitives are shared, with a distinct grant purpose. Independently disabled `LC_API_READ_ENABLED` / `LC_API_WRITE_ENABLED`, `LC_API_SERVICE_KEY` / `LC_API_GRANT_KEY`, fixed existing UAT origin and existing domain read/write boundaries; no configuration values or new resources. Read/preview/receipt never write. Owner same-origin approve checks the exact review basis; confirm revalidates grant and active session and independently reads committed receipt. Historical receipt visibility preserved. No cookie forwarding, general owner bypass, direct SQL, deletion endpoint, external adapter, polling or new DB. Legacy first-household and browser endpoints unchanged. API activation and client/owner approval UI integration are separate; no live capability claimed.

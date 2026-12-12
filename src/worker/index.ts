@@ -28,6 +28,8 @@ import {HEALTH_CONTROL_PREFIX,healthControlCapabilities,handleHealthControl,type
 export {AiHealthRuntime} from "./ai-health-runtime";
 import {FIRST_MCP_PREFIX,handleFirstHouseholdMcp,householdMcpCapabilities,type HouseholdMcpConfig} from "./life-capital-first-mcp-route";
 
+import {LIFE_CAPITAL_API_PREFIX,handleLifeCapitalApi,type LifeCapitalApiConfig} from "./life-capital-api-route";
+
 export interface Env extends AccessEnv {
   DB: Database;
   OWNER_SETUP_CODE?: string;
@@ -93,6 +95,10 @@ export interface Env extends AccessEnv {
   LC_MCP_WRITE_ENABLED?: string;
   LC_MCP_SERVICE_KEY?: string;
   LC_MCP_GRANT_KEY?: string;
+  LC_API_READ_ENABLED?: string;
+  LC_API_WRITE_ENABLED?: string;
+  LC_API_SERVICE_KEY?: string;
+  LC_API_GRANT_KEY?: string;
   ASSETS: { fetch(input: Request): Promise<Response> };
 }
 
@@ -114,6 +120,10 @@ export function createHandler(authorize: Authorizer = verifyOwner) {
       // Dedicated scoped machine transport; no general Owner identity is granted.
       if(new URL(request.url).pathname.startsWith(FIRST_MCP_PREFIX))
         return handleFirstHouseholdMcp(request,env.DB as unknown as Parameters<typeof handleFirstHouseholdMcp>[1],householdMcp);
+      if(new URL(request.url).pathname.startsWith(LIFE_CAPITAL_API_PREFIX)){
+        const api:LifeCapitalApiConfig={read:env.LC_API_READ_ENABLED,write:env.LC_API_WRITE_ENABLED,domainRead:env.LC_BROWSER_READ_ENABLED,domainWrite:env.LC_BROWSER_WRITE_ENABLED,target:env.LC_FIRST_REMOTE_TARGET,origin:env.LC_FIRST_REMOTE_ORIGIN,passkeyOnly:env.PASSWORD_ONLY_UAT,serviceKey:env.LC_API_SERVICE_KEY,grantKey:env.LC_API_GRANT_KEY};
+        return handleLifeCapitalApi(request,env.DB as unknown as Parameters<typeof handleLifeCapitalApi>[1],api);
+      }
       // Every other pathname, including index.html and hashed assets, enters this gate.
       // No unauthenticated /health, static-asset exception, or dev bypass.
       // Owner-only UAT never accepts Access identity in place of the WebAuthn session.

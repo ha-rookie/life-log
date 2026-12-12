@@ -1,4 +1,5 @@
 import {beforeAll,afterAll,beforeEach,describe,it,expect} from "vitest";
+import {handleLifeCapitalApi,LIFE_CAPITAL_API_PREFIX} from "../src/worker/life-capital-api-route";
 import {handleLifeCapitalBrowser,LC_BROWSER_PREFIX} from "../src/worker/life-capital-browser-route";
 import {handleFirstHouseholdImport,firstHouseholdCapabilities} from "../src/worker/life-capital-first-import-route";
 import {FIRST_MCP_PREFIX,handleFirstHouseholdMcp,householdMcpCapabilities} from "../src/worker/life-capital-first-mcp-route";
@@ -372,5 +373,47 @@ describe("LC4 nine-source monthly import and accepted registration",()=>{
   const model=await (await request("period?year=2026&month=2026-11")).json();expect(model.slots).toHaveLength(9);expect(model.evidence.selectedRows).toBe(9);
   const p=await (await request("preview",{bundle})).json();expect(p.status).toBe("duplicate");
   expect(await count()).toBe(9);
+ });
+
+ it("API First: all nine sources, authenticated period, approved create/correct and independent receipt",async()=>{
+  const apiConfig={...mcpConfig,domainRead:"true",domainWrite:"true"};
+  const request=(action:string,data?:unknown,headers:Record<string,string>={Authorization:"Bearer "+serviceKey})=>new Request(origin+LIFE_CAPITAL_API_PREFIX+action,{method:data===undefined?"GET":"POST",headers:{"Content-Type":"application/json",...headers},...(data===undefined?{}:{body:JSON.stringify(data)})});
+  const api=(action:string,data?:unknown,headers?:Record<string,string>,c=apiConfig)=>handleLifeCapitalApi(request(action,data,headers),db,c,Date.parse(now));
+  const approvalHeaders={...ownerHeaders,"X-Life-Log-Intent":"life-capital-api-v1"};
+  const raw=await createImportBundle(golf(),asOf,now);
+  expect((await api("preview",{bundle:raw},{})).status).toBe(403);
+  expect((await api("preview",{bundle:raw},undefined,{...apiConfig,read:"false"})).status).toBe(403);
+  expect((await api("period?year=2026&year=2025")).status).toBe(400);
+  expect((await createHandler(async()=>null).fetch(request("period?year=2026"),{DB:db} as never)).status).toBe(403);
+  const hash=await activateTestSession();
+  try{
+   const locators:unknown[]=[];
+   for(const input of examples()){
+    const bundle=await createImportBundle(input,asOf,now);
+    const p=await (await api("preview",{bundle})).json();
+    expect(p).toMatchObject({status:"ready",preview:{source:input.source,month}});
+    const a={bundle,basisDigest:p.basisDigest,confirmed:true,mapRetained:true,locatorRetained:true};
+    expect((await api("approve",a)).status).toBe(403);
+    const grant=await (await api("approve",a,approvalHeaders)).json();
+    expect(grant.status).toBe("approved");
+    const command={bundle,operationRef:p.operationRef,basisDigest:p.basisDigest,approvalRef:grant.approvalRef};
+    expect((await api("confirm",{...command,approvalRef:"bad"})).status).toBe(403);
+    expect(await (await api("confirm",command)).json()).toMatchObject({status:"verified",receipt:{source:input.source,revision:1}});
+    expect((await api("confirm",command)).status).toBe(409);
+    expect(await (await api("receipt",{locator:p.receiptLocator})).json()).toMatchObject({status:"verified",revision:1});
+    locators.push(p.receiptLocator);
+   }
+   expect(await count()).toBe(9);
+   expect((await (await api("period?year=2026&month=2026-11")).json()).slots).toHaveLength(9);
+   const correction=await createImportBundle(household(1500,2),asOf,now);
+   const p=await (await api("preview",{bundle:correction})).json();
+   expect(p).toMatchObject({status:"ready",preview:{diff:{expectedRevision:1}}});
+   const a=await (await api("approve",{bundle:correction,basisDigest:p.basisDigest,confirmed:true,mapRetained:true,locatorRetained:true},approvalHeaders)).json();
+   expect(a.status).toBe("approved");
+   const c={bundle:correction,operationRef:p.operationRef,basisDigest:p.basisDigest,approvalRef:a.approvalRef};
+   expect(await (await api("confirm",c)).json()).toMatchObject({status:"verified",receipt:{source:"household",revision:2}});
+   expect(await (await api("receipt",{locator:locators[0]})).json()).toMatchObject({status:"verified",revision:1,currentRevision:2,visibility:"superseded"});
+   expect(await count()).toBe(10);
+  }finally{await removeTestSession(hash)}
  });
 });
