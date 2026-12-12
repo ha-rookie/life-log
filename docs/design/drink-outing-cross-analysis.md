@@ -10,3 +10,7 @@ Existing v1 four unit/timing groups preserved, add separate six groups cups/g ×
 ## #468 — protected UAT usage
 
 Existing v2 snapshot and aggregate-only response unchanged. Remote analysis requires enabled optional read, active existing passkey owner session, exact existing UAT origin, same-origin metadata and intent, existing C2 read and analytics availability. Existing loopback route remains. UI uses existing capability response, no call when unavailable. No new query, metric or storage. Actual release separate from code integration.
+
+## #470 — independent optional analytics capability
+
+R1 broad analytics remains independently disabled where configured. Optional remote cross-analysis requires existing C2 read, optional read and OPTIONAL_DRINK_REMOTE_ANALYTICS_ENABLED=true at exact UAT origin with active owner passkey. Local behavior and broad analytics policy unchanged. Existing 7/28/90 bounds, snapshot, row limits and private aggregate response retained. Advertise optional analysis capability independently; UI falls back to original local policy only on loopback. No additional automatic request or new query. Actual CPU/cost not asserted.
