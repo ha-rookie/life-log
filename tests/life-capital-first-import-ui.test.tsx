@@ -6,7 +6,7 @@ const loc={version:1 as const,source:"household" as const,month:"2026-07" as con
 const p={status:"ready" as const,basis:{body:{},digest:"c".repeat(64)},receiptLocator:loc,preview:{requestedCoverage:"complete",counts:{confirmed:1,excluded:0,pending:0},reconciliation:{observed:1200,expected:1200,difference:0},diff:{metrics:[]}}};
 describe("first household owner UI boundary",()=>{
  it("initial display has no import controls until capability is returned",()=>{
-  const html=renderToStaticMarkup(createElement(FirstHouseholdImport));
+  const html=renderToStaticMarkup(createElement(FirstHouseholdImport,{read:false,write:false}));
   expect(html).toContain("人生資本分析");expect(html).not.toContain("登録を確定する");expect(html).not.toContain('type="file"');
   const enabled=renderToStaticMarkup(createElement(FirstHouseholdImport,{read:true,write:false}));
   expect(enabled).toContain("登録停止・照会可");expect(enabled).toContain("Receiptを照会する");expect(enabled).not.toContain("登録を確定する");

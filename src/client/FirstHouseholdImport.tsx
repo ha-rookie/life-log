@@ -30,7 +30,7 @@ function downloadLocator(locator:Locator){
  try{const a=document.createElement("a");a.href=url;a.download="life-log-2026-07-receipt.json";a.click()}
  finally{URL.revokeObjectURL(url)}
 }
-export function FirstHouseholdImport({read=false,write=false}:Partial<Caps>={}){
+export function FirstHouseholdImport({read,write}:Caps){
  const caps:Caps={read,write:read&&write};
  const [model,setModel]=useState<VerifiedPanelState>({kind:"unavailable"});
  const [bundle,setBundle]=useState(""),[preview,setPreview]=useState<Preview|null>(null),[locator,setLocator]=useState<Locator|null>(null);
