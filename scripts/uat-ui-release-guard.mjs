@@ -74,18 +74,26 @@ export function prepareConfig(text){
 }
 
 const allowed=new Set(["plain_text","secret_text","d1","assets","ratelimit"]);
-export function snapshotBindings(bindings){
+export function snapshotBindings(bindings,healthBinding=false){
   requireValue(Array.isArray(bindings)&&bindings.length>0,"missing remote Worker settings");
   const names=new Set();
   const normalized=bindings.map(b=>{
     requireValue(b&&typeof b.name==="string"&&b.name.length>0&&!names.has(b.name),
       "invalid/duplicate Worker binding");
     names.add(b.name);
-    requireValue(allowed.has(b.type),"unsupported live binding type");
+    requireValue(allowed.has(b.type)||healthBinding===true&&b.type==="durable_object_namespace"&&b.name==="HEALTH_RUNTIME","unsupported live binding type");
     const v={name:b.name,type:b.type};
     if(b.type==="plain_text"){
       requireValue(typeof b.text==="string","opaque plaintext binding");
       v.text=b.text;
+    }else if(b.type==="durable_object_namespace"){
+      requireValue(b.class_name==="AiHealthRuntime"&&
+        (b.script_name===undefined||b.script_name===WORKER)&&
+        b.environment===undefined&&b.dispatch_namespace===undefined&&
+        (b.namespace_id===undefined||typeof b.namespace_id==="string"&&/^[a-f0-9]{32}$/.test(b.namespace_id)),
+        "unexpected health DO binding");
+      v.class_name=b.class_name;
+      if(b.namespace_id!==undefined)v.namespace_id=b.namespace_id;
     }else if(b.type==="d1"){
       const id=b.id??b.database_id;
       requireValue(typeof id==="string"&&id.length>0,"unknown D1 target");
@@ -176,20 +184,20 @@ export function chooseActiveVersion(deployments){
     UUID.test(latest.versions[0].version_id),"Worker must have single 100% deployed version");
   return latest.versions[0].version_id;
 }
-export function normalizeWorkerState(settings,version,workerId){
+export function normalizeWorkerState(settings,version,workerId,healthBinding=false){
   requireValue(typeof workerId==="string"&&workerId.length>0,"unknown Worker identity");
   const settingsRuntime=normalizeRuntime(settings);
   const versionRuntime=normalizeRuntime(version);
   assert.deepStrictEqual(versionRuntime,settingsRuntime,"Worker settings/version compatibility disagreement");
-  const versionBindings=snapshotBindings(version?.bindings);
-  const settingBindings=snapshotBindings(settings?.bindings);
+  const versionBindings=snapshotBindings(version?.bindings,healthBinding);
+  const settingBindings=snapshotBindings(settings?.bindings,healthBinding);
   // This detects secret/variable binding-name/type drift while never using secret values.
   assert.deepStrictEqual(versionBindings,settingBindings,
     "Worker settings and deployed version bindings disagree");
   return {workerId,bindings:settingBindings,runtime:settingsRuntime,
     assets:normalizeAssets(version?.assets)};
 }
-export async function readRemoteSettings(env=process.env,request=fetch){
+export async function readRemoteSettings(env=process.env,request=fetch,healthBinding=false){
   const token=env.CLOUDFLARE_API_TOKEN,account=env.CLOUDFLARE_ACCOUNT_ID;
   requireValue(typeof token==="string"&&token.length>0&&
     typeof account==="string"&&/^[a-f0-9]{32}$/.test(account),
@@ -214,7 +222,7 @@ export async function readRemoteSettings(env=process.env,request=fetch){
     "/versions/"+activeId)).result;
   requireValue(version?.id===activeId,"active Worker version mismatch");
   const settings=(await get("/workers/scripts/"+WORKER+"/settings")).result;
-  return normalizeWorkerState(settings,version,worker.id);
+  return normalizeWorkerState(settings,version,worker.id,healthBinding);
 }
 async function main(){
   const [mode,arg]=process.argv.slice(2);
