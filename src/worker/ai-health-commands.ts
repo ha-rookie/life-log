@@ -11,7 +11,7 @@ const exact=(v:unknown,ks:string[]):v is Record<string,unknown>=>typeof v==="obj
 export const COMMAND_HEADERS=["contract_version","command_id","requested_at_utc","operation","record_type","target_key","expected_revision","payload_json","requested_by"] as const;
 type Payload={measured_at_jst:string;weight_kg:number}|{local_day:string;steps:number};
 export type HealthCommand={id:string;requestedAt:string;operation:"create"|"correct";kind:"weight"|"steps";target:string|null;expected:string|null;payload:Payload};
-export type HealthScope={enabled:boolean;owner:string;spreadsheetId:string;pauseCutoffMs:number};
+export type HealthScope={enabled:boolean;owner:string;spreadsheetId:string;pauseCutoffMs:number;requireStaged?:boolean};
 type Receipt={command_id:string;payload_digest:string;record_key:string;committed_at:string};
 type Outcome={status:"applied"|"duplicate";receipt:Receipt}|{status:"rejected"|"conflict"|"retryable_failure";code:string};
 const reject=(code:string):Outcome=>({status:"rejected",code});
@@ -35,17 +35,23 @@ export function decodeHealthCommand(header:readonly unknown[],cells:readonly unk
  }
  return {id,requestedAt:at,operation,kind:kind==="manual_weight"?"weight":"steps",target:operation==="create"?null:target as string,expected:operation==="create"?null:expected as string,payload};
 }
-const ownerOK=(s:HealthScope,id:string,now:number)=>s.enabled===true&&s.owner==="owner"&&/^[A-Za-z0-9_-]{20,128}$/.test(s.spreadsheetId)&&s.spreadsheetId===id&&Number.isSafeInteger(s.pauseCutoffMs)&&s.pauseCutoffMs>=0&&s.pauseCutoffMs<=now;
-const receipt=(db:HealthDb,id:string)=>db.prepare("SELECT command_id,payload_digest,record_key,committed_at FROM sync_command_ledger WHERE owner_id='owner' AND command_id=?").bind(id).first<Receipt>();
+export const healthScopeAllowed=(s:HealthScope,id:string,now:number)=>s.enabled===true&&s.owner==="owner"&&/^[A-Za-z0-9_-]{20,128}$/.test(s.spreadsheetId)&&s.spreadsheetId===id&&Number.isSafeInteger(s.pauseCutoffMs)&&s.pauseCutoffMs>=0&&s.pauseCutoffMs<=now;
+export const healthLedgerReceipt=(db:HealthDb,id:string)=>db.prepare("SELECT command_id,payload_digest,record_key,committed_at FROM sync_command_ledger WHERE owner_id='owner' AND command_id=?").bind(id).first<Receipt>();
 /** Internal only. The caller must authenticate the actual owner and explicit displayed command. */
 export async function approveHealthCommand(db:HealthDb,scope:HealthScope,workbook:string,header:readonly unknown[],cells:readonly unknown[],session:string,confirmedDigest:string,now=Date.now()){
- if(!ownerOK(scope,workbook,now)||!HEX.test(session)||!await activePasskeyReference(session,db as unknown as AuthDb,Math.floor(now/1000)))return false;
+ if(!healthScopeAllowed(scope,workbook,now)||!HEX.test(session)||!await activePasskeyReference(session,db as unknown as AuthDb,Math.floor(now/1000)))return false;
  const c=decodeHealthCommand(header,cells,now);if(!c||Date.parse(c.requestedAt)<scope.pauseCutoffMs)return false;
  const digest=await healthCommandDigest(c);if(digest!==confirmedDigest)return false;
- const prior=await receipt(db,c.id);if(prior)return false;
- await db.prepare("INSERT INTO sync_health_approvals(owner_id,command_id,payload_digest,session_ref,expires_at) SELECT 'owner',?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM sync_command_ledger WHERE owner_id='owner' AND command_id=?) ON CONFLICT(owner_id,command_id) DO UPDATE SET session_ref=excluded.session_ref,expires_at=excluded.expires_at WHERE payload_digest=excluded.payload_digest").bind(c.id,digest,session,Math.floor(now/1000)+300,c.id).run();
- const a=await db.prepare("SELECT payload_digest,session_ref,expires_at FROM sync_health_approvals WHERE owner_id='owner' AND command_id=?").bind(c.id).first<{payload_digest:string;session_ref:string;expires_at:number}>();
- return !!a&&a.payload_digest===digest&&a.session_ref===session&&a.expires_at>Math.floor(now/1000);
+ const prior=await healthLedgerReceipt(db,c.id);if(prior)return false;
+ if(scope.requireStaged&&!await stagedOK(db,scope,c,digest,now))return false;
+ await db.prepare("INSERT INTO sync_health_approvals(owner_id,command_id,payload_digest,workbook_id,session_ref,expires_at) SELECT 'owner',?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM sync_command_ledger WHERE owner_id='owner' AND command_id=?) ON CONFLICT(owner_id,command_id) DO UPDATE SET session_ref=excluded.session_ref,expires_at=excluded.expires_at WHERE payload_digest=excluded.payload_digest AND workbook_id=excluded.workbook_id").bind(c.id,digest,workbook,session,Math.floor(now/1000)+300,c.id).run();
+ const a=await db.prepare("SELECT payload_digest,workbook_id,session_ref,expires_at FROM sync_health_approvals WHERE owner_id='owner' AND command_id=?").bind(c.id).first<{payload_digest:string;workbook_id:string;session_ref:string;expires_at:number}>();
+ return !!a&&a.payload_digest===digest&&a.workbook_id===workbook&&a.session_ref===session&&a.expires_at>Math.floor(now/1000);
+}
+const STAGED="EXISTS(SELECT 1 FROM sync_health_inbox i WHERE i.owner_id='owner' AND i.command_id=? AND i.payload_digest=? AND i.workbook_id=? AND i.blocked=0 AND i.requested_at_ms>=? AND i.first_seen_ms>=?)";
+const stageArgs=(scope:HealthScope,c:HealthCommand,digest:string,now:number)=>[c.id,digest,scope.spreadsheetId,Math.max(scope.pauseCutoffMs,now-86400000),Math.max(scope.pauseCutoffMs,now-86400000)];
+async function stagedOK(db:HealthDb,scope:HealthScope,c:HealthCommand,digest:string,now:number){
+ return (await db.prepare("SELECT CASE WHEN "+STAGED+" THEN 1 ELSE 0 END AS ok").bind(...stageArgs(scope,c,digest,now)).first<{ok:number}>())?.ok===1;
 }
 type Plan={key:string;guard:string;args:unknown[];mutation:Bound};
 type Weight={id:string;measured_at:string;weight_kg:number;source_id:string;source_kind:string;anomaly_flag:number};
@@ -74,26 +80,26 @@ async function plan(db:HealthDb,c:HealthCommand,now:number):Promise<Plan|null>{
 }
 /** Server-only, no live service entrypoint. The fixed scope must originate from authenticated runtime configuration. */
 export async function applyHealthCommand(db:HealthDb,scope:HealthScope,workbook:string,header:readonly unknown[],cells:readonly unknown[],now=Date.now()):Promise<Outcome>{
- if(!ownerOK(scope,workbook,now))return reject("SERVICE_DENIED");
+ if(!healthScopeAllowed(scope,workbook,now))return reject("SERVICE_DENIED");
  const c=decodeHealthCommand(header,cells,now);if(!c||Date.parse(c.requestedAt)<scope.pauseCutoffMs)return reject("COMMAND_INVALID");
  const digest=await healthCommandDigest(c);
  const replay=(r:Receipt):Outcome=>r.payload_digest===digest?{status:"duplicate",receipt:r}:conflict("COMMAND_ID_CONFLICT");
  try{
-  const old=await receipt(db,c.id);if(old)return replay(old);
+  const old=await healthLedgerReceipt(db,c.id);if(old)return replay(old);
   const p=await plan(db,c,now);if(!p)return conflict("STALE_OR_SOURCE");
   const sec=Math.floor(now/1000),at=new Date(now).toISOString();
-  const approval="EXISTS(SELECT 1 FROM sync_health_approvals a JOIN owner_sessions s ON s.token_hash=a.session_ref JOIN owner_passkey_sessions k ON k.token_hash=s.token_hash WHERE a.owner_id='owner' AND a.command_id=? AND a.payload_digest=? AND a.expires_at>? AND s.owner_id='owner' AND s.expires_at>?)";
+  const approval="EXISTS(SELECT 1 FROM sync_health_approvals a JOIN owner_sessions s ON s.token_hash=a.session_ref JOIN owner_passkey_sessions k ON k.token_hash=s.token_hash WHERE a.owner_id='owner' AND a.command_id=? AND a.payload_digest=? AND a.workbook_id=? AND a.expires_at>? AND s.owner_id='owner' AND s.expires_at>?)";
   try{
    await db.batch([
-    db.prepare("INSERT INTO sync_command_ledger(owner_id,command_id,payload_digest,record_key,committed_at,accepted) VALUES('owner',?,?,?,?,CASE WHEN "+approval+" AND "+p.guard+" THEN 1 ELSE 0 END)").bind(c.id,digest,p.key,at,c.id,digest,sec,sec,...p.args),
+    db.prepare("INSERT INTO sync_command_ledger(owner_id,command_id,payload_digest,record_key,committed_at,accepted) VALUES('owner',?,?,?,?,CASE WHEN "+approval+" AND "+p.guard+(scope.requireStaged?" AND "+STAGED:"")+" THEN 1 ELSE 0 END)").bind(c.id,digest,p.key,at,c.id,digest,workbook,sec,sec,...p.args,...(scope.requireStaged?stageArgs(scope,c,digest,now):[])),
     p.mutation,
     db.prepare("DELETE FROM sync_health_approvals WHERE owner_id='owner' AND command_id=? AND payload_digest=?").bind(c.id,digest)
    ]);
-  }catch{const recovered=await receipt(db,c.id);return recovered?replay(recovered):{status:"retryable_failure",code:"COMMIT_UNVERIFIED_OR_CONFLICT"}}
-  const result=await receipt(db,c.id);return result&&result.payload_digest===digest?{status:"applied",receipt:result}:{status:"retryable_failure",code:"RECEIPT_UNVERIFIED"};
+  }catch{const recovered=await healthLedgerReceipt(db,c.id);return recovered?replay(recovered):{status:"retryable_failure",code:"COMMIT_UNVERIFIED_OR_CONFLICT"}}
+  const result=await healthLedgerReceipt(db,c.id);return result&&result.payload_digest===digest?{status:"applied",receipt:result}:{status:"retryable_failure",code:"RECEIPT_UNVERIFIED"};
  }catch{return {status:"retryable_failure",code:"COMMAND_UNAVAILABLE"}}
 }
 export async function readHealthReceipt(db:HealthDb,session:string,id:string,digest:string,now=Date.now()){
  if(!UUID.test(id)||!HEX.test(digest)||!await activePasskeyReference(session,db as unknown as AuthDb,Math.floor(now/1000)))return null;
- const r=await receipt(db,id);return r?.payload_digest===digest?r:null;
+ const r=await healthLedgerReceipt(db,id);return r?.payload_digest===digest?r:null;
 }
