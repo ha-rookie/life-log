@@ -13,7 +13,7 @@ on:
       phase:
         description: 'Separately approved operation'
         type: choice
-        options: [migrate, deploy-read, activate, stop-writes]
+        options: [migrate, deploy-read, activate, stop-writes, first-household]
         required: true
       confirmation:
         description: 'Exact phase confirmation; see release design'
@@ -26,7 +26,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'ha-rookie/life-log' && github.actor == 'ha-rookie' && github.triggering_actor == 'ha-rookie' && github.run_attempt == 1
+    if: github.event_name == 'workflow_dispatch' && inputs.phase != 'first-household' && github.ref == 'refs/heads/main' && github.repository == 'ha-rookie/life-log' && github.actor == 'ha-rookie' && github.triggering_actor == 'ha-rookie' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -103,3 +103,57 @@ jobs:
           RELEASE_PHASE=migrate CONFIRMATION='MIGRATE LIFELOG DAILY' node scripts/step-drink-uat-release.mjs --execute
           RELEASE_PHASE=deploy-read CONFIRMATION='DEPLOY LIFELOG DAILY READ' node scripts/step-drink-uat-release.mjs --execute
           RELEASE_PHASE=activate CONFIRMATION='ACTIVATE LIFELOG DAILY WRITES' node scripts/step-drink-uat-release.mjs --execute
+
+  first-household-release:
+    if: >-
+      github.repository == 'ha-rookie/life-log' &&
+      github.run_attempt == 1 &&
+      ((github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/main' &&
+        github.actor == 'ha-rookie' &&
+        github.triggering_actor == 'ha-rookie' &&
+        inputs.phase == 'first-household' &&
+        inputs.confirmation == 'RELEASE LIFELOG FIRST HOUSEHOLD') ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.head_repository.full_name == 'ha-rookie/life-log' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.run_attempt == 1 &&
+        startsWith(github.event.workflow_run.head_commit.message, 'chore(release): first household once (issue 462)')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.target_sha }}
+      CONFIRMATION: RELEASE LIFELOG FIRST HOUSEHOLD
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TARGET_SHA }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Pin explicitly authorized release before credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$TARGET_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            test "$(git rev-parse HEAD^)" = "dd74dd174d7667c7d0534329fccd1eadbe9905a4"
+            test "$(git log -1 --format=%B)" = "$(printf '%s\n\n%s' 'chore(release): first household once (issue 462)' 'Owner authorized initial household UAT release and only migrations 0010/0011.')"
+          fi
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Backup if needed, apply only household schema, deploy existing UAT
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/life-capital-first-release.mjs
