@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
 import {readFileSync} from "node:fs";
-import {MIGRATIONS,OPTIONAL_MIGRATION,PERSONAL_MIGRATION,CORE_MIGRATIONS,classifyOptionalSchema,classifyCoreSchema,planOptionalRelease} from "../scripts/drink-optional-uat-release.mjs";
+import {MIGRATIONS,OPTIONAL_MIGRATION,PERSONAL_MIGRATION,CORE_MIGRATIONS,ALL_CORE_MIGRATIONS,HEALTH_MIGRATION,classifyOptionalSchema,classifyCoreSchema,classifyFullCoreSchema,planOptionalRelease} from "../scripts/drink-optional-uat-release.mjs";
 const ledger=n=>MIGRATIONS.slice(0,n).map(name=>({name}));
 const names=["drink_day_optional_details","drink_day_optional_receipts"].map(name=>({name}));
 const cols=[
@@ -45,5 +45,26 @@ describe("optional drinking release",()=>{
   expect(r.cfg.env.uat.vars).toEqual({OPTIONAL_DRINK_REMOTE_READ_ENABLED:"true",OPTIONAL_DRINK_REMOTE_WRITE_ENABLED:"true",OPTIONAL_DRINK_REMOTE_ANALYTICS_ENABLED:"true",LC_PERSONAL_READ_ENABLED:"true",LC_PERSONAL_WRITE_ENABLED:"true",LC_BROWSER_READ_ENABLED:"true",LC_BROWSER_WRITE_ENABLED:"true"});
   expect(r.expected.bindings).toEqual(expect.arrayContaining(live.bindings));
   expect(()=>planOptionalRelease(state,config,true)).toThrow("EXISTING_LC_REQUIRED");
+ });
+
+ it("separate schema-only authorization selects pending 0012–0014, never activates health",()=>{
+  const cl=n=>ALL_CORE_MIGRATIONS.slice(0,n).map(name=>({name}));
+  const named=a=>a.map(name=>({name}));
+  const personalNames=named(["life_capital_personal_records","life_capital_personal_receipts"]);
+  const personalCols=[["owner_id","kind","period","record_id","revision","value_json","updated_at"],["owner_id","operation_id","kind","period","record_id","revision","recorded_at","salt","request_digest"]].map(named);
+  const healthNames=named(["sync_health_approvals","sync_command_ledger","sync_health_inbox"]);
+  const healthCols=[["owner_id","command_id","payload_digest","workbook_id","session_ref","expires_at"],["owner_id","command_id","payload_digest","record_key","committed_at","accepted"],["owner_id","command_id","workbook_id","payload_digest","command_json","requested_at_ms","first_seen_ms","blocked"]].map(named);
+  const idx=named(["owner_id","workbook_id","blocked","first_seen_ms"]);
+  expect(classifyFullCoreSchema(cl(11),[],[[],[]],[],[[],[]],[],[[],[],[]],[])).toEqual([OPTIONAL_MIGRATION,PERSONAL_MIGRATION,HEALTH_MIGRATION]);
+  expect(classifyFullCoreSchema(cl(12),names,cols,[],[[],[]],[],[[],[],[]],[])).toEqual([PERSONAL_MIGRATION,HEALTH_MIGRATION]);
+  expect(classifyFullCoreSchema(cl(13),names,cols,personalNames,personalCols,[],[[],[],[]],[])).toEqual([HEALTH_MIGRATION]);
+  expect(classifyFullCoreSchema(cl(14),names,cols,personalNames,personalCols,healthNames,healthCols,idx)).toEqual([]);
+  expect(()=>classifyFullCoreSchema(cl(14),names,cols,personalNames,personalCols,healthNames,healthCols,[])).toThrow("HEALTH_INDEX");
+  expect(()=>classifyFullCoreSchema(cl(13),names,cols,personalNames,personalCols,healthNames,healthCols,idx)).toThrow("HEALTH_TABLES");
+  const live={...state,bindings:[...bindings,{name:"LC_FIRST_REMOTE_TARGET",type:"plain_text",text:"uat"},{name:"LC_FIRST_REMOTE_ORIGIN",type:"plain_text",text:origin}]};
+  const p=planOptionalRelease(live,config,true,true);
+  expect(p.cfg.env.uat.vars).toEqual(planOptionalRelease(live,config,true).cfg.env.uat.vars);
+  expect(p.expected.bindings).toEqual(expect.arrayContaining(live.bindings));
+  expect(()=>planOptionalRelease({...live,bindings:[...live.bindings,{name:"AI_HEALTH_READ_ENABLED",type:"plain_text",text:"true"}]},config,true,true)).toThrow("HEALTH_RUNTIME_MUST_BE_DISABLED");
  });
 });
