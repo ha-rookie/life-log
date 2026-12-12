@@ -140,6 +140,7 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
   const exportRequest=useRef<{controller:AbortController;days:number}|null>(null);
   useEffect(()=>{const active=exportRequest.current;if(active&&active.days>exportMaxDays)active.controller.abort();},[exportMaxDays]);
   useEffect(()=>()=>exportRequest.current?.controller.abort(),[]);
+  useEffect(()=>{if(mode!=="data")exportRequest.current?.controller.abort();},[mode]);
   const loadDrinks=useCallback(async()=>{
     try{
       const r=await jsonGet<{entries:Drink[]}>("/api/mvp/drinks");
@@ -418,24 +419,26 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
     }catch(err){setExperimentError(err instanceof Error?err.message:"本人判定を保存できません。");}
     finally{setPlanBusy(false);}
   }
-  async function downloadCsv(){
+  async function downloadCsv(archive=false){
     if(exportBusy)return;setExportError("");
-    if(Date.parse(exportTo)-Date.parse(exportFrom)>(exportMaxDays-1)*86400000){setExportError("現在は "+exportMaxDays+" 日以内のCSV出力を利用できます。期間を変更してください。");return;}
-    const controller=new AbortController();exportRequest.current={controller,days:(Date.parse(exportTo)-Date.parse(exportFrom))/86400000+1};
+    if(!archive&&Date.parse(exportTo)-Date.parse(exportFrom)>(exportMaxDays-1)*86400000){setExportError("現在は "+exportMaxDays+" 日以内のCSV出力を利用できます。期間を変更してください。");return;}
+    const controller=new AbortController();exportRequest.current={controller,days:archive?0:(Date.parse(exportTo)-Date.parse(exportFrom))/86400000+1};
     setExportBusy(true);
     try{
-      const q=new URLSearchParams({from:exportFrom,to:exportTo});
-      const res=await fetch("/api/mvp/export?"+q,{credentials:"same-origin",cache:"no-store",signal:controller.signal});
+      const q=new URLSearchParams(archive?{format:"archive"}:{from:exportFrom,to:exportTo});
+      const res=await fetch("/api/mvp/export?"+q,{credentials:"same-origin",cache:"no-store",signal:controller.signal,
+        ...(archive?{headers:{"X-Life-Log-Intent":"owner-export-v1"}}:{})});
       if(res.status===403 && await redirectOnExpiredOwnerSession(res))throw Error("ログインが必要です");
-      if(!res.ok)throw Error("CSVを出力できません（HTTP "+res.status+"）");
+      if(!res.ok)throw Error(archive?"一括出力できません（HTTP "+res.status+"）。データは変更されていません。":"CSVを出力できません（HTTP "+res.status+"）");
+      if(archive&&(!res.headers.get("Content-Type")?.startsWith("application/json")||!res.headers.get("Content-Disposition")?.startsWith("attachment;")))throw Error("完全な一括出力ファイルを確認できません。");
       const blob=await res.blob();
       if(controller.signal.aborted)return;
       const url=URL.createObjectURL(blob);
       try{
-        const a=document.createElement("a");a.href=url;a.download="life-log-"+exportFrom+"-"+exportTo+".csv";
+        const a=document.createElement("a");a.href=url;a.download=archive?"life-log-owner-archive-"+jstDay()+".json":"life-log-"+exportFrom+"-"+exportTo+".csv";
         document.body.appendChild(a);a.click();a.remove();
       }finally{URL.revokeObjectURL(url);}
-    }catch(err){setExportError(controller.signal.aborted?"利用条件が変わったため出力を中断しました。":err instanceof Error?err.message:"CSV出力に失敗しました。");}
+    }catch(err){setExportError(controller.signal.aborted?"利用条件が変わったため出力を中断しました。":err instanceof Error?err.message:archive?"一括出力に失敗しました。":"CSV出力に失敗しました。");}
     finally{if(exportRequest.current?.controller===controller){exportRequest.current=null;setExportBusy(false);}}
   }
 
@@ -789,6 +792,9 @@ export function MvpFeatures({onSaved,mode="record",selectedDay,guard,refreshEpoc
           onChange={e=>setExportTo(e.target.value)}/></label>
       </div>
       <button type="button" disabled={exportBusy} onClick={()=>void downloadCsv()}>CSVを書き出す</button>
+      <h3>移行用・全期間の生活データ</h3>
+      <p className="hint">体組成、飲酒の予定・訂正、活動・店舗、勤怠、行動実験など、保存済みの生活記録をJSONでまとめて出力します。認証情報は含みません。ダウンロードしたファイルは本人限定で保管してください。</p>
+      <button type="button" disabled={exportBusy} onClick={()=>void downloadCsv(true)}>既存データを一括ダウンロード（JSON）</button>
       {exportError&&<p role="alert">{exportError}</p>}
     </section>}
   </>;
