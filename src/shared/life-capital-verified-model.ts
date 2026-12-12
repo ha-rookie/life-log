@@ -1,4 +1,4 @@
-import {aggregateLifeCapital,allocateLifeCapital,type Definition,type MonthSlot,monthKeys,isMonth,isYear,SOURCES} from "./life-capital-analysis";
+import {aggregateLifeCapital,allocateLifeCapital,compareLifeCapital,type Series,type Definition,type MonthSlot,monthKeys,isMonth,isYear,SOURCES} from "./life-capital-analysis";
 import type {Source} from "./life-capital-projection";
 export type VerifiedAllocation=NonNullable<ReturnType<typeof allocateLifeCapital>>;
 type Identity=Readonly<{source:Source;month:string;revision:number;sourceRevision:number}>;
@@ -40,4 +40,26 @@ export function verifiedAllocation(model:VerifiedPeriod,source:"household"|"atte
 }
 export function verifiedSeries(model:VerifiedPeriod){
  return aggregateLifeCapital(model.year,model.asOf,verifiedMonthSlots(model),model.month);
+}
+
+/** Explicitly aligned closed periods; no comparisons of partial, missing, or differently defined observations. */
+export function compareVerifiedPeriods(current:VerifiedPeriod,prior:VerifiedPeriod,relation:"previous_month"|"prior_year"){
+ if(current.asOf!==prior.asOf||current.source!==prior.source)return [];
+ const selected=current.month;
+ if(relation==="previous_month"){
+  if(!selected||!prior.month)return [];
+  const index=(m:string)=>Number(m.slice(0,4))*12+Number(m.slice(5))-1;
+  if(index(selected)-index(prior.month)!==1)return [];
+ }else if(current.year-prior.year!==1||!!selected!==!!prior.month||selected&&selected.slice(5)!==prior.month?.slice(5))return [];
+ const now=verifiedSeries(current),limit=now[0]?.eligible??0;if(!limit)return [];
+ const trimmed:VerifiedPeriod=selected?prior:{...prior,asOf:limit===12?String(prior.year+1)+"-01":prior.year+"-"+String(limit+1).padStart(2,"0"),slots:prior.slots.filter(s=>Number(s.month.slice(5))<=limit)};
+ const old=verifiedSeries(trimmed);
+ const metric=(s:Series)=>s.source+":"+s.metric;
+ return now.flatMap(s=>{
+  const p=old.find(x=>metric(x)===metric(s));if(!p)return [];
+  const d=verifiedDefinition(current,s.source,s.metric,selected),e=verifiedDefinition(trimmed,p.source,p.metric,trimmed.month);
+  if(!d||!e||JSON.stringify(d)!==JSON.stringify(e)||s.state!=="complete"||p.state!=="complete"||s.value===null||p.value===null||s.eligible!==p.eligible)return [];
+  const cmp=relation==="prior_year"?compareLifeCapital(s,p,d,e):{delta:s.value-p.value,percent:p.value===0?null:(s.value-p.value)/p.value*100};
+  return cmp?[{source:s.source,metric:s.metric,unit:s.unit,...cmp}]:[];
+ });
 }
