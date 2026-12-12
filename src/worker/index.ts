@@ -12,6 +12,7 @@ import { handleWeightTrend, type TrendDb } from "./weight-trend";
 import { handleStepsTrend, type StepsTrendDb } from "./steps-trend";
 import { handleManualEntry, type ManualDb } from "./manual-entry";
 import { handleMvpFeatures, type MvpDb } from "./mvp-features";
+import { handleOwnerArchive, type ArchiveDb } from "./owner-data-export";
 import { handleStepImage } from "./step-image-import";
 import {handleRecordMonth,type MonthDb} from "./record-month";
 import {handleDrinkDayBatch} from "./drink-day-batch";
@@ -195,6 +196,9 @@ export function createHandler(authorize: Authorizer = verifyOwner) {
           if(!ownerSession)return Response.json({error:"PASSKEY_REQUIRED"},{status:403,headers:privateHeaders});
           return handleStepImage(request,env.DB as unknown as ImportDb,ownerId,step);
         }
+        // Separate bounded portability read; existing CSV and analytics gates are unchanged.
+        if(path==="/api/mvp/export"&&new URL(request.url).searchParams.has("format"))
+          return handleOwnerArchive(request,env.DB as unknown as ArchiveDb,ownerId,await passkey());
         let c2=false;
         if(request.method==="GET"&&c2Consumers.has(path)){
           if(configured&&!featureRead(request,drink))return Response.json({error:"C2_UNAVAILABLE"},{status:503,headers:privateHeaders});

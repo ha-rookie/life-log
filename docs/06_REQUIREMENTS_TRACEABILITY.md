@@ -294,3 +294,8 @@ Independent review is prohibited and not applicable. No reviewer request, Copilo
 
 
 | REQ-020 / #472 | APP-031 personal LC1/LC2/LC5 | 0013, shared/worker personal records, calendar-linked UI and period summary | tests/life-capital-personal.test.ts, existing CI | Code-only; actual schema/release/Android and external source integration separate |
+
+### REQ-007 / APP-006 / UI-004 — #499 owner migration archive
+| Requirement | Implementation | Validation | Status |
+|---|---|---|---|
+| REQ-007 all retained in-scope data export | `src/worker/owner-data-export.ts`, existing export route / data panel | synthetic `tests/owner-data-export.test.ts`, `tests/worker.test.ts`, existing CSV regression; per-table count, NULL/0, owner-only, missing table/error/limits | Candidate; actual passkey browser download, real archive/import, and release separately gated |

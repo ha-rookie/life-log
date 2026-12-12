@@ -10,6 +10,14 @@ function testEnv(weight: number | null = null): Env {
 }
 
 describe("worker authorization boundary", () => {
+  it("rejects anonymous and Access-only owner archive requests before export DB access", async()=>{
+    const request=()=>new Request("https://app.example.invalid/api/mvp/export?format=archive",{headers:{"Sec-Fetch-Site":"same-origin","X-Life-Log-Intent":"owner-export-v1"}});
+    for(const identity of [null,"owner"] as const){
+      const env=testEnv();const response=await createHandler(async()=>identity).fetch(request(),env);
+      expect(response.status).toBe(403);expect(response.headers.get("Content-Disposition")).toBeNull();
+      expect(response.headers.get("Cache-Control")).toContain("no-store");expect(env.DB.prepare).not.toHaveBeenCalled();
+    }
+  });
   it("blocks HTML, hashed assets, API and spoofed requests without identity", async () => {
     const env = testEnv();
     const handler = createHandler(async () => null);

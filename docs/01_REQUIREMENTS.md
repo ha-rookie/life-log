@@ -191,3 +191,6 @@ A caller may preview, explicitly confirm or read receipts for 1–9 unique prepa
 
 ## #472 — REQ-020 LC1/LC2/LC5 non-MCP personal records
 Reuse the existing selected JST day. Optional one-tap activity and venue presence, stable editable/disableable labels, explicit absent versus unknown, optional venue exchange/memo; no inferred drinking, duration or relationship. Manual monthly work integer minutes, total includes overtime, null distinct from zero, current provisional, closed confirmed, verified external attendance takes priority without summing. Month/year observed distinct days, per-label/domain/exchange and work coverage; no mixed-unit or missing-zero totals. Existing normal entry/LC4/health remain unchanged. Code only; remote activation separate. See design/life-capital-personal-records.md.
+
+### REQ-007 — 旧Web移行保全用の本人データ一括出力 (#499)
+既存CSVの期間・列・制限は変更しない。既存のデータ管理画面から、Ownerパスキーセッションの本人が全期間の生活記録を1ファイル（UTF-8 JSON）で保存できること。DBに現存する業務データ・原本ID・時刻/日付/年月精度・NULL/0・取消/訂正・本人固有ラベル・出典と件数を保持する。認証/セッション/秘密/同期制御/一時assertsを対象外とする。固定対象表/列の全件を一貫したread-only snapshotから取得し、欠落・上限超過・失敗時は完全出力を装わない。実データの登録・削除・配信は別承認。新規認証/DB/外部接続を作らない。
