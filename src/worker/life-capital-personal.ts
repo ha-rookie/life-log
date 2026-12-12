@@ -3,7 +3,7 @@ import {localHost,remoteOrigin,type RemoteFeature} from "./step-drink-capabiliti
 import {readAcceptedLifeCapitalPeriod} from "./life-capital-accepted-read";
 import type {LedgerDb} from "./life-capital-ledger";
 import type {VerifiedPeriod} from "../shared/life-capital-verified-model";
-import {jstDay,parseDay} from "../shared/weight-trend";
+import {jstDay} from "../shared/weight-trend";
 import {LABEL_LIMIT,DEFAULT_LABELS,KINDS,UUID,validIdentity,validRevision,validDay,validMonth,monthLength,storedValue,normalizeCommand,mergeLabels,builtin,isLabel,isDay,labelKind,venueDomain,type Kind,type RecordRow,type LabelRow,type DayRow,type WorkRow,type Label,type DayInput,type DayValue,type Work,type Command} from "../shared/life-capital-personal";
 type Bound={first<T>():Promise<T|null>;all<T>():Promise<{results:T[]}>;run():Promise<unknown>};
 export type PersonalDb={prepare(sql:string):{bind(...args:unknown[]):Bound};batch(stmts:Bound[]):Promise<unknown[]>};
@@ -116,7 +116,7 @@ export async function handlePersonalCapital(req:Request,db:PersonalDb,owner:stri
  if(req.method==="POST"&&(!caps.write||action!=="save"||u.search||req.headers.get("Origin")!==u.origin||req.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase()!=="application/json"))return fail("WRITE_DENIED",403);
  const ms=clock(),now=new Date(ms).toISOString(),today=jstDay(ms),current=today.slice(0,7),q=u.searchParams;
  try{
-  if(req.method==="POST"){const command=normalizeCommand(await readFirstJson(req,8192));return command?save(db,owner,command,today,now):fail("PAYLOAD");}
+  if(req.method==="POST"){let raw:unknown;try{raw=await readFirstJson(req,8192)}catch(e){return fail("PAYLOAD",e instanceof Error&&e.message==="FIRST_BODY_TOO_LARGE"?413:400)}const command=normalizeCommand(raw);return command?await save(db,owner,command,today,now):fail("PAYLOAD");}
   if(action==="capabilities"&&q.size===0)return json(caps);
   if(action==="receipt"&&q.size===1&&UUID.test(q.get("operationId")??"")){const r=await receipt(db,owner,q.get("operationId")!);return r?json(view(r)):fail("NOT_FOUND",404);}
   if(action==="day"&&q.size===1){
