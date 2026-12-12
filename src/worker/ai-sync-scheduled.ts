@@ -348,21 +348,23 @@ export type OperationalReport=SyncReport&{
 };
 const opaque=/^[A-Za-z0-9_-]{8,80}$/u;
 const sha256=/^[a-f0-9]{64}$/u;
+const isOpaque=(value:unknown):value is string=>typeof value==="string"&&opaque.test(value);
+const isDigest=(value:unknown):value is string=>typeof value==="string"&&sha256.test(value);
 export function operationalSlot(scopeKey:string,scheduledAtMs:number):string{
-  if(!opaque.test(scopeKey))throw Error("INVALID_OPERATIONAL_SCOPE");
+  if(!isOpaque(scopeKey))throw Error("INVALID_OPERATIONAL_SCOPE");
   initialDailyWindow(scheduledAtMs);
   const day=new Date(scheduledAtMs+9*3600000).toISOString().slice(0,10);
   return "a2-ops-v1:"+scopeKey+":"+day;
 }
 function validIntent(i:OperationalIntent|null,r:OperationalRecord,now:number):i is OperationalIntent{
-  if(!i||i.generationId!==r.generationId||!sha256.test(i.digest))return false;
+  if(!i||i.generationId!==r.generationId||!isDigest(i.digest))return false;
   const generated=Date.parse(i.generatedAtUtc);
   try{
     if(generated>now||new Date(generated).toISOString()!==i.generatedAtUtc||
        operationalSlot(r.scopeKey,generated)!==r.slot)return false;
     const range=initialDailyWindow(generated);
     return i.from===range.from&&i.to===range.to&&
-      (i.prior===null||!!i.prior&&opaque.test(i.prior.generation)&&sha256.test(i.prior.digest));
+      (i.prior===null||!!i.prior&&isOpaque(i.prior.generation)&&isDigest(i.prior.digest));
   }catch{return false;}
 }
 function exactReadback(seen:Verified,i:OperationalIntent):boolean{
@@ -392,8 +394,8 @@ export async function operationalDaily(context:ScheduledReadContext,authority:Op
     if(!context||!authority||!port||typeof port.claim!=="function"||
        typeof port.transition!=="function"||(mode!=="publish"&&mode!=="reconcile")||
        context.profile!==INITIAL_DAILY_PROFILE||
-       !authority.owner||authority.owner!==context.trustedOwner||
-       authority.spreadsheetId!==context.spreadsheetId||
+       typeof authority.owner!=="string"||!authority.owner||authority.owner!==context.trustedOwner||
+       typeof authority.spreadsheetId!=="string"||authority.spreadsheetId!==context.spreadsheetId||
        !/^[A-Za-z0-9_-]{20,128}$/u.test(context.spreadsheetId)||
        authority.owner.length>256||/\s/u.test(authority.owner)||
        !context.cpuMeter||typeof context.cpuMeter.usedMs!=="function"||
@@ -403,7 +405,7 @@ export async function operationalDaily(context:ScheduledReadContext,authority:Op
     if(authority.scheduledAtMs>now||slot!==operationalSlot(authority.scopeKey,now))
       return out("rejected","INVALID_OPERATIONAL_SLOT");
     const gen=mode==="publish"?context.options?.generationId:null;
-    if(mode==="publish"&&(!gen||!opaque.test(gen)||context.options.from!==range.from||
+    if(mode==="publish"&&(!gen||!isOpaque(gen)||context.options.from!==range.from||
        context.options.to!==range.to||context.options.generatedAtUtc!==new Date(now).toISOString()))
       return out("rejected","INVALID_DAILY_WINDOW");
     const limits=caps(context.limits);
@@ -423,8 +425,8 @@ export async function operationalDaily(context:ScheduledReadContext,authority:Op
     coordCalls++;
     const granted=await port.claim({scopeKey:authority.scopeKey,slot,mode,generationId:gen,maxAttempts:limits.attempts});
     if(!granted)return out("rejected","OPERATIONAL_CLAIM_BLOCKED");
-    if(granted.scopeKey!==authority.scopeKey||!opaque.test(granted.generationId)||
-       !opaque.test(granted.fence)||!Number.isSafeInteger(granted.version)||granted.version<1||
+    if(granted.scopeKey!==authority.scopeKey||!isOpaque(granted.generationId)||
+       !isOpaque(granted.fence)||!Number.isSafeInteger(granted.version)||granted.version<1||
        granted.version>=Number.MAX_SAFE_INTEGER||
        !Number.isSafeInteger(granted.attempt)||granted.attempt<1||granted.attempt>limits.attempts||
        (mode==="publish"&&(granted.slot!==slot||granted.generationId!==gen||

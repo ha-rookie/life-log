@@ -210,7 +210,8 @@ describe("B3 scheduled-only pipeline, no actual network/D1/Google/Cron",()=>{
     const s=await dailySetup(),p=new FakeCoordination(),auth=opAuthority(s.context);
     const before=s.source.batches;
     for(const bad of [{...auth,owner:OTHER},{...auth,spreadsheetId:"synthetic_other_1234567890"},
-      {...auth,scheduledAtMs:NOW-86400000},{...auth,scheduledAtMs:NOW+1},{...auth,scopeKey:"bad"}]){
+      {...auth,scheduledAtMs:NOW-86400000},{...auth,scheduledAtMs:NOW+1},{...auth,scopeKey:"bad"},
+      {...auth,scopeKey:undefined as unknown as string}]){
       expect((await operationalDaily(s.context,bad,p)).status).toBe("rejected");
     }
     expect(p.state).toBeNull();expect(s.source.batches).toBe(before);expect(s.api.calls).toHaveLength(0);
