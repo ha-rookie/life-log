@@ -13,7 +13,7 @@ on:
       phase:
         description: 'Separately approved operation'
         type: choice
-        options: [migrate, deploy-read, activate, stop-writes, first-household, connector, optional-drink, non-mcp-core, non-mcp-schema]
+        options: [migrate, deploy-read, activate, stop-writes, first-household, connector, optional-drink, non-mcp-core, non-mcp-schema, health-binding]
         required: true
       confirmation:
         description: 'Exact phase confirmation; see release design'
@@ -26,7 +26,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
-    if: github.event_name == 'workflow_dispatch' && inputs.phase != 'first-household' && inputs.phase != 'connector' && inputs.phase != 'optional-drink' && inputs.phase != 'non-mcp-core' && inputs.phase != 'non-mcp-schema' && github.ref == 'refs/heads/main' && github.repository == 'ha-rookie/life-log' && github.actor == 'ha-rookie' && github.triggering_actor == 'ha-rookie' && github.run_attempt == 1
+    if: github.event_name == 'workflow_dispatch' && inputs.phase != 'first-household' && inputs.phase != 'connector' && inputs.phase != 'optional-drink' && inputs.phase != 'non-mcp-core' && inputs.phase != 'non-mcp-schema' && inputs.phase != 'health-binding' && github.ref == 'refs/heads/main' && github.repository == 'ha-rookie/life-log' && github.actor == 'ha-rookie' && github.triggering_actor == 'ha-rookie' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -325,3 +325,59 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/drink-optional-uat-release.mjs
+
+
+  health-binding-release:
+    if: >-
+      github.repository == 'ha-rookie/life-log' &&
+      github.run_attempt == 1 &&
+      ((github.event_name == 'workflow_dispatch' &&
+        github.ref == 'refs/heads/main' &&
+        github.actor == 'ha-rookie' &&
+        github.triggering_actor == 'ha-rookie' &&
+        inputs.phase == 'health-binding' &&
+        (inputs.confirmation == 'REGISTER LIFELOG HEALTH BINDING' ||
+         inputs.confirmation == 'PRESERVE LIFELOG HEALTH BINDING')) ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.head_repository.full_name == 'ha-rookie/life-log' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.run_attempt == 1 &&
+        startsWith(github.event.workflow_run.head_commit.message, 'chore(release): health binding once (issue 494)')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TARGET_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.target_sha }}
+      CONFIRMATION: ${{ github.event_name == 'workflow_run' && 'REGISTER LIFELOG HEALTH BINDING' || inputs.confirmation }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TARGET_SHA }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Pin separately approved stopped-runtime binding release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" = "$TARGET_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            test "$(git show -s --format=%P HEAD | wc -w)" -eq 2
+            test "$(git log -1 --format=%B)" = "$(printf '%s\n\n%s' 'chore(release): health binding once (issue 494)' 'Owner authorized one fixed SQLite health namespace registration on existing UAT only; runtime remains off.')"
+          fi
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Register or preserve only fixed SQLite binding with runtime off
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/health-binding-uat-release.mjs
