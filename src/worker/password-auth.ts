@@ -27,12 +27,21 @@ function cookie(request: Request,name: string) {
   const match=request.headers.get("Cookie")?.match(new RegExp("(?:^|;\\s*)"+name+"=([^;]+)"));
   return match?.[1] ?? null;
 }
-export async function sessionIsPasskey(request:Request,db:AuthDb):Promise<boolean>{
-  const token=cookie(request,COOKIE);
-  if(!token||!/^[0-9a-f]{64}$/.test(token))return false;
+/** Internal session reference only. Never accepts a session hash as a browser credential. */
+export async function activePasskeyReference(reference:string,db:AuthDb,nowSeconds=Math.floor(Date.now()/1000)):Promise<boolean>{
+  if(!/^[0-9a-f]{64}$/.test(reference))return false;
   const row=await db.prepare("SELECT s.owner_id FROM owner_sessions s JOIN owner_passkey_sessions p ON p.token_hash=s.token_hash WHERE s.token_hash=? AND s.owner_id='owner' AND s.expires_at>?")
-    .bind(await digest(token),Math.floor(Date.now()/1000)).first<{owner_id:string}>();
+    .bind(reference,nowSeconds).first<{owner_id:string}>();
   return row?.owner_id==="owner";
+}
+export async function sessionPasskeyReference(request:Request,db:AuthDb,nowSeconds=Math.floor(Date.now()/1000)):Promise<string|null>{
+  const token=cookie(request,COOKIE);
+  if(!token||!/^[0-9a-f]{64}$/.test(token))return null;
+  const reference=await digest(token);
+  return await activePasskeyReference(reference,db,nowSeconds)?reference:null;
+}
+export async function sessionIsPasskey(request:Request,db:AuthDb):Promise<boolean>{
+  return (await sessionPasskeyReference(request,db))!==null;
 }
 export async function issuePasskeySession(db:AuthDb):Promise<Response>{
   if(!db.batch)throw Error("D1 batch required");
