@@ -1,4 +1,4 @@
-import {applyHealthCommand,approveHealthCommand,decodeHealthCommand,healthCommandDigest,healthLedgerReceipt,healthScopeAllowed,readHealthReceipt,COMMAND_HEADERS,type HealthCommand,type HealthDb,type HealthScope} from "./ai-health-commands";
+import {applyHealthCommand,approveHealthCommand,decodeHealthCommand,healthCommandDigest,reviewHealthCommand,healthScopeAllowed,readHealthReceipt,COMMAND_HEADERS,type HealthCommand,type HealthDb,type HealthScope} from "./ai-health-commands";
 import {requestSyntheticGoogleToken,GOOGLE_TOKEN_ENDPOINT,type ServiceIdentity} from "./ai-google-auth";
 const LIMIT=500,NEW_LIMIT=10,MAX_BYTES=512*1024;
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -59,7 +59,7 @@ export async function stageHealthInbox(db:HealthDb,scope:HealthScope,workbook:st
 export async function pendingHealthInbox(db:HealthDb,scope:HealthScope,now=Date.now()){
  if(!healthScopeAllowed(scope,scope.spreadsheetId,now))throw Error("SCOPE");
  const rows=(await db.prepare("SELECT "+cols+" FROM sync_health_inbox i WHERE owner_id='owner' AND workbook_id=? AND blocked=0 AND requested_at_ms>=? AND first_seen_ms>=? AND NOT EXISTS(SELECT 1 FROM sync_command_ledger l WHERE l.owner_id=i.owner_id AND l.command_id=i.command_id) ORDER BY first_seen_ms,command_id LIMIT 11").bind(scope.spreadsheetId,cutoff(scope,now),cutoff(scope,now)).all<InboxRow>()).results;
- const pending:InboxItem[]=[];for(const r of rows.slice(0,10)){const c=await decodeStored(r,scope,now);if(c)pending.push(c)}
+ const pending=[];for(const r of rows.slice(0,10)){const c=await decodeStored(r,scope,now);if(c)pending.push({...c,review:await reviewHealthCommand(db,c.command,now)})}
  const receipts=(await db.prepare("SELECT l.command_id,l.payload_digest,l.record_key,l.committed_at FROM sync_command_ledger l JOIN sync_health_inbox i ON i.owner_id=l.owner_id AND i.command_id=l.command_id WHERE l.owner_id='owner' AND i.workbook_id=? ORDER BY l.committed_at DESC,l.command_id LIMIT 30").bind(scope.spreadsheetId).all<ReceiptRow>()).results;
  return {pending,more:rows.length>10,receipts};
 }
