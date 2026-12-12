@@ -58,15 +58,54 @@ function transitionAllowed(a:OperationalRecord,b:OperationalRecord){
  return a.phase==="submit-possible"&&b.phase==="verified"&&same({...a,phase:b.phase,version:b.version},b);
 }
 /** Explicit local fixture initialization only. No production route calls this helper. */
-export async function seedSyntheticCoordination(storage:CoordinationStorage,scope:string,ceiling:number){
- if(!scope.startsWith("synthetic_")||!opaque(scope)||!integer(ceiling,1,3))throw Error("SEED_SCOPE");
- storage.transactionSync(()=>{
-  const sql=storage.sql;
+export function initializeCoordination(sql:Sql,scope:string,ceiling:number){
+ if(!opaque(scope)||!integer(ceiling,1,3))throw Error("SEED_SCOPE");
   if(sql.exec("SELECT name FROM sqlite_schema WHERE name IN ('coord_state','coord_generations')").toArray().length)throw Error("ALREADY_INITIALIZED");
   sql.exec("CREATE TABLE coord_state(id INTEGER PRIMARY KEY CHECK(id=1),scope TEXT NOT NULL,ceiling INTEGER NOT NULL CHECK(ceiling BETWEEN 1 AND 3),record_json TEXT)");
   sql.exec("CREATE TABLE coord_generations(generation TEXT PRIMARY KEY NOT NULL)");
   sql.exec("INSERT INTO coord_state VALUES(1,?,?,NULL)",scope,ceiling);
- });await storage.sync();
+}
+export async function seedSyntheticCoordination(storage:CoordinationStorage,scope:string,ceiling:number){
+ if(!scope.startsWith("synthetic_"))throw Error("SEED_SCOPE");
+ storage.transactionSync(()=>initializeCoordination(storage.sql,scope,ceiling));await storage.sync();
+}
+function claimLocal(sql:Sql,s:ReturnType<typeof readState>,v:OperationalClaimRequest,drained:boolean):OperationalRecord|null{
+ if(v.scopeKey!==s.scope||v.maxAttempts!==s.ceiling)return null;
+ if(v.mode==="reconcile")return drained&&s.current?.phase==="submit-possible"&&s.current.slot<=v.slot?s.current:null;
+     const r=s.current;
+     if(v.scopeKey!==s.scope||v.maxAttempts!==s.ceiling||v.mode!=="publish"||!v.generationId)return null;
+     if(r&&(r.phase==="claimed"||r.phase==="submit-possible"||r.slot>v.slot||r.slot===v.slot&&(r.phase!=="definitive-no-submit"||r.attempt>=s.ceiling)))return null;
+     if(s.count>=CAP||sql.exec("SELECT generation FROM coord_generations WHERE generation=?",v.generationId).toArray().length)return null;
+     const next:OperationalRecord={scopeKey:s.scope,slot:v.slot,generationId:v.generationId,attempt:r?.slot===v.slot?r.attempt+1:1,version:(r?.version??0)+1,fence:crypto.randomUUID(),phase:"claimed",intent:null};
+     if(!record(next))throw Error("STATE_LIMIT");
+     sql.exec("INSERT INTO coord_generations VALUES(?)",next.generationId);
+     sql.exec("UPDATE coord_state SET record_json=? WHERE id=1",canonical(next));return next;
+
+}
+function transitionLocal(sql:Sql,s:ReturnType<typeof readState>,expected:OperationalRecord,next:OperationalRecord):boolean{
+    const v={expected,next};
+    if(!s.current||!same(s.current,v.expected)||!transitionAllowed(s.current,v.next))return false;
+    sql.exec("UPDATE coord_state SET record_json=? WHERE id=1",canonical(v.next));return true;
+
+}
+/** Same durable CAS for the single DO's own orchestration; no stub round-trip. */
+export function localCoordinationPort(storage:CoordinationStorage,scope:string,drained=false):OperationalCoordinationPort{
+ return {
+  async claim(v){
+   if(v.scopeKey!==scope||!claimRequest(v))throw Error("SCOPE");
+   const r=storage.transactionSync(()=>claimLocal(storage.sql,readState(storage.sql),v,drained));
+   await storage.sync();return r;
+  },
+  async transition(expected,next){
+   if(expected.scopeKey!==scope||next.scopeKey!==scope||!record(expected)||!record(next))return false;
+   const r=storage.transactionSync(()=>transitionLocal(storage.sql,readState(storage.sql),expected,next));
+   await storage.sync();return r;
+  }
+ };
+}
+/** Only the dedicated runtime may use this after a trusted drain and while stopped. */
+export function localCoordinationRecord(storage:CoordinationStorage,scope:string){
+ const s=readState(storage.sql);if(s.scope!==scope)throw Error("SCOPE");return s.current;
 }
 /** Unregistered SQLite DO class. The production Worker does not import or bind it. */
 export class AiSyncCoordination{
@@ -81,18 +120,10 @@ export class AiSyncCoordination{
    const out=storage.transactionSync(()=>{
     const sql=storage.sql,s=readState(sql);
     if(u.pathname==="/claim"){
-     const v=value as OperationalClaimRequest,r=s.current;
-     if(v.scopeKey!==s.scope||v.maxAttempts!==s.ceiling||v.mode!=="publish"||!v.generationId)return null;
-     if(r&&(r.phase==="claimed"||r.phase==="submit-possible"||r.slot>v.slot||r.slot===v.slot&&(r.phase!=="definitive-no-submit"||r.attempt>=s.ceiling)))return null;
-     if(s.count>=CAP||sql.exec("SELECT generation FROM coord_generations WHERE generation=?",v.generationId).toArray().length)return null;
-     const next:OperationalRecord={scopeKey:s.scope,slot:v.slot,generationId:v.generationId,attempt:r?.slot===v.slot?r.attempt+1:1,version:(r?.version??0)+1,fence:crypto.randomUUID(),phase:"claimed",intent:null};
-     if(!record(next))throw Error("STATE_LIMIT");
-     sql.exec("INSERT INTO coord_generations VALUES(?)",next.generationId);
-     sql.exec("UPDATE coord_state SET record_json=? WHERE id=1",canonical(next));return next;
+     return claimLocal(sql,s,value as OperationalClaimRequest,false);
     }
     const v=value as {expected:OperationalRecord;next:OperationalRecord};
-    if(!s.current||!same(s.current,v.expected)||!transitionAllowed(s.current,v.next))return false;
-    sql.exec("UPDATE coord_state SET record_json=? WHERE id=1",canonical(v.next));return true;
+    return transitionLocal(sql,s,v.expected,v.next);
    });
    await storage.sync();return Response.json(out);
   }catch{return new Response(null,{status:503})}
