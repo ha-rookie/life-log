@@ -10,7 +10,7 @@ import {projectAiReadSnapshot,type AiReadDb} from "../src/worker/ai-read-model";
 const now=Date.parse("2026-12-12T03:00:00.000Z"),sec=Math.floor(now/1000),day="2026-12-11",stamp="2026-12-11T08:30:00+09:00";
 const session="a".repeat(64),book="synthetic_workbook_identifier",scope:HealthScope={enabled:true,owner:"owner",spreadsheetId:book,pauseCutoffMs:now-86400000};
 const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
-const command=(n:number,kind:"weight"|"steps",p:unknown,operation="create",target:string|null=null,expected:string|null=null):unknown[]=>["ai-sheets-v1",id(n),new Date(now-1000).toISOString(),operation,"manual_"+kind,target,expected,JSON.stringify(p),"chatgpt_sheets"];
+const command=(n:number,kind:"weight"|"steps"|"drink"|"meals",p:unknown,operation="create",target:string|null=null,expected:string|null=null):unknown[]=>["ai-sheets-v1",id(n),new Date(now-1000).toISOString(),operation,"manual_"+kind,target,expected,JSON.stringify(p),"chatgpt_sheets"];
 describe("health command core: real local D1",()=>{
  let platform:Awaited<ReturnType<typeof getPlatformProxy<{DB:HealthDb}>>>,db:HealthDb;
  beforeAll(async()=>{
@@ -23,7 +23,7 @@ describe("health command core: real local D1",()=>{
  },60000);
  afterAll(async()=>{await platform?.dispose()},60000);
  beforeEach(async()=>{
-  for(const table of ["sync_health_approvals","sync_command_ledger","owner_passkey_sessions","owner_sessions","body_measurements","activity_daily","lifestyle_days"])await db.prepare("DELETE FROM "+table).bind().run();
+  for(const table of ["sync_health_approvals","sync_command_ledger","owner_passkey_sessions","owner_sessions","body_measurements","activity_daily","lifestyle_days","drink_entries"])await db.prepare("DELETE FROM "+table).bind().run();
   await db.prepare("INSERT INTO owner_sessions(token_hash,owner_id,expires_at,created_at) VALUES(?,'owner',?,?)").bind(session,sec+3600,sec).run();
   await db.prepare("INSERT INTO owner_passkey_sessions(token_hash) VALUES(?)").bind(session).run();
  });
@@ -95,5 +95,36 @@ describe("health command core: real local D1",()=>{
   const failed:HealthDb={prepare:db.prepare.bind(db),async batch(stmts){return db.batch([...stmts,db.prepare("INSERT INTO sync_command_ledger(owner_id,command_id,payload_digest,record_key,committed_at,accepted) VALUES('owner','bad',?,'x','x',0)").bind("a".repeat(64))])}};
   expect((await apply(next,now,failed)).status).not.toBe("applied");expect(await n("body_measurements")).toBe(1);expect(await n("sync_command_ledger")).toBe(1);
   expect((await applyHealthCommand(db,{...scope,pauseCutoffMs:now},book,COMMAND_HEADERS,next,now)).status).toBe("rejected");
+ });
+
+ it("timed drink create, subtype correction, missing amounts, size freshness and no duplicate",async()=>{
+  const p={observed_at_jst:stamp,kind:"beer",cups:2,volume_ml:null,abv_pct:null,size:"regular"};
+  const c=command(1,"drink",p);expect(await approve(c)).toBe(true);expect((await apply(c)).status).toBe("applied");expect((await apply(c)).status).toBe("duplicate");
+  const row=(await snapshot()).rows.Read_Drinks[0];expect(row).toMatchObject({drink_kind:"beer",cups:2,source_type:"manual",alcohol_value_kind:"estimated"});
+  const old=command(2,"drink",{...p,kind:"wine"},"correct",row.record_key,row.revision);
+  expect(await approve(old)).toBe(true);
+  await db.prepare("UPDATE drink_entries SET size_label='large'").bind().run();
+  expect((await apply(old)).status).toBe("conflict");
+  const fresh=(await snapshot()).rows.Read_Drinks[0];expect(fresh.revision).not.toBe(row.revision);
+  const fix=command(3,"drink",{...p,kind:"non_alcohol",cups:1,abv_pct:0,size:null},"correct",fresh.record_key,fresh.revision);
+  expect(await approve(fix)).toBe(true);expect((await apply(fix)).status).toBe("applied");
+  expect((await snapshot()).rows.Read_Drinks[0]).toMatchObject({record_key:row.record_key,drink_kind:"non_alcohol",cups:1,pure_alcohol_g:0,alcohol_value_kind:"non_alcohol"});
+  expect(await n("drink_entries")).toBe(1);expect(await n("sync_command_ledger")).toBe(2);
+  expect(decodeHealthCommand(COMMAND_HEADERS,command(4,"drink",{...p,observed_at_jst:day}),now)).toBeNull();
+  expect(decodeHealthCommand(COMMAND_HEADERS,command(4,"drink",{...p,cups:null}),now)).toBeNull();
+  expect(decodeHealthCommand(COMMAND_HEADERS,command(4,"drink",{...p,kind:"non_alcohol",abv_pct:5}),now)).toBeNull();
+ });
+ it("meal create and correction retain unknown and zero, reject competing source and stale change",async()=>{
+  const p={local_day:day,lunch_kind:"home",dinner_kind:null,late_meal:0},c=command(1,"meals",p);
+  expect(await approve(c)).toBe(true);expect((await apply(c)).status).toBe("applied");
+  const row=(await snapshot()).rows.Read_Meals[0];expect(row).toMatchObject({lunch_kind:"home",dinner_kind:null,late_meal:0,late_meal_value_state:"present"});
+  const fix=command(2,"meals",{...p,dinner_kind:"restaurant"},"correct",row.record_key,row.revision);
+  const stale=command(3,"meals",{...p,lunch_kind:"takeout"},"correct",row.record_key,row.revision);
+  expect(await approve(fix)).toBe(true);expect(await approve(stale)).toBe(true);expect((await apply(fix)).status).toBe("applied");expect((await apply(stale)).status).toBe("conflict");
+  const fresh=(await snapshot()).rows.Read_Meals[0];const blocked=command(4,"meals",{...p,dinner_kind:"takeout"},"correct",fresh.record_key,fresh.revision);expect(await approve(blocked)).toBe(true);
+  await db.prepare("INSERT INTO lifestyle_days(owner_id,local_day,lunch_kind,source_id,source_row_key) VALUES('owner',?,'restaurant','csv:test','row')").bind(day).run();
+  expect((await apply(blocked)).status).toBe("conflict");expect((await snapshot()).rows.Read_Meals[0].dinner_kind).toBe("restaurant");
+  expect(await n("sync_command_ledger")).toBe(2);
+  expect(decodeHealthCommand(COMMAND_HEADERS,command(5,"meals",{...p,lunch_kind:null,late_meal:null}),now)).toBeNull();
  });
 });

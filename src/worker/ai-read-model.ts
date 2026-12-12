@@ -4,7 +4,7 @@
  * Public row keys/revisions are non-authenticating freshness markers, not permissions.
  */
 import { dateRange, isEclearWeightSource, jstDay, parseDay } from "../shared/weight-trend";
-import { assessDrinkAlcohol, publicDrinkKind, type StoredDrinkKind } from "../shared/drink-measures";
+import { assessDrinkAlcohol, publicDrinkKind, type StoredDrinkKind, type DrinkSize } from "../shared/drink-measures";
 import { isFitSource } from "./steps-trend";
 
 type Statement = {
@@ -23,7 +23,7 @@ type LifestyleSource = { local_day:string; drinking_presence:number|null; drink_
   lunch_kind:string|null; dinner_kind:string|null; late_meal:number|null; source_id:string };
 type DrinkSource = { id:string; observed_at:string; drink_kind:StoredDrinkKind;
   drink_variant:string|null; source_id:string; alcohol:number; cups:number;
-  volume_ml:number|null; abv_pct:number|null };
+  volume_ml:number|null; abv_pct:number|null; size_label:DrinkSize|null };
 
 type State = "present"|"missing";
 type CellValue = string|number|null;
@@ -133,7 +133,7 @@ export async function projectAiReadSnapshot(
     db.prepare("SELECT local_day,drinking_presence,drink_cups,lunch_kind,dinner_kind,late_meal,source_id "+
       "FROM lifestyle_days WHERE owner_id=? AND local_day>=? AND local_day<=? "+
       "ORDER BY local_day,source_id LIMIT ?").bind(owner,options.from,options.to,LIMIT),
-    db.prepare("SELECT id,observed_at,drink_kind,drink_variant,source_id,alcohol,cups,volume_ml,abv_pct "+
+    db.prepare("SELECT id,observed_at,drink_kind,drink_variant,source_id,alcohol,cups,volume_ml,abv_pct,size_label "+
       "FROM drink_entries WHERE owner_id=? AND unixepoch(observed_at)>=? AND unixepoch(observed_at)<? "+
       "ORDER BY unixepoch(observed_at),id LIMIT ?").bind(owner,fromSec,toSec,LIMIT),
   ]);
@@ -202,7 +202,7 @@ export async function projectAiReadSnapshot(
       alcohol_value_kind:a.basis,source_type:sourceType(entry.source_id),value_state:"present",
       revision:revision(record_key,[entry.id,entry.source_id,entry.observed_at,entry.drink_kind,
         entry.drink_variant,entry.alcohol,entry.cups,entry.volume_ml,entry.abv_pct,publicKind,
-        a.grams,a.basis])});
+        a.grams,a.basis,entry.size_label??null])});
   }
   function pick<K extends keyof LifestyleSource>(
     rows:readonly LifestyleSource[],field:K

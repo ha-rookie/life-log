@@ -1,10 +1,12 @@
 import {useEffect,useRef,useState} from "react";
+import {drinkNames,sizeNames,type DrinkKind,type DrinkSize} from "../shared/drink-measures";
 const BASE="/api/ai-health/",headers={"X-Life-Log-Intent":"ai-health-owner-v1"};
-type Value={measured_at_jst:string;weight_kg:number}|{local_day:string;steps:number};
-type Item={command:{id:string;kind:"weight"|"steps";operation:"create"|"correct";requestedAt:string;payload:Value};digest:string;review:{ready:boolean;before:Value|null}};
+type Value={measured_at_jst:string;weight_kg:number}|{local_day:string;steps:number}|{observed_at_jst:string;kind:DrinkKind;cups:number;volume_ml:number|null;abv_pct:number|null;size:DrinkSize|null}|{local_day:string;lunch_kind:string|null;dinner_kind:string|null;late_meal:0|1|null};
+type Item={command:{id:string;kind:"weight"|"steps"|"drink"|"meals";operation:"create"|"correct";requestedAt:string;payload:Value};digest:string;review:{ready:boolean;before:Value|null}};
 type Receipt={command_id:string;payload_digest:string;record_key:string;committed_at:string};
 type Inbox={pending:Item[];more:boolean;receipts:Receipt[];write:boolean};
-const display=(v:Value)=>"weight_kg" in v?v.measured_at_jst.replace("T"," ")+" ／ "+v.weight_kg+" kg":v.local_day+" ／ "+v.steps.toLocaleString("ja-JP")+" 歩";
+const mealName=(v:string|null)=>v==="home"?"自炊・自宅":v==="restaurant"?"外食":v==="takeout"?"持ち帰り":"未記録";
+const display=(v:Value)=>"weight_kg" in v?v.measured_at_jst.replace("T"," ")+" ／ "+v.weight_kg+" kg":"steps" in v?v.local_day+" ／ "+v.steps.toLocaleString("ja-JP")+" 歩":"observed_at_jst" in v?v.observed_at_jst.replace("T"," ")+" ／ "+drinkNames[v.kind]+" "+v.cups+"杯 ／ "+(v.volume_ml===null?"容量不明":v.volume_ml+" ml")+" ／ "+(v.abv_pct===null?"度数不明":v.abv_pct+"%")+" ／ "+(v.size===null?"サイズ不明":sizeNames[v.size]):v.local_day+" ／ 昼 "+mealName(v.lunch_kind)+" ／ 夜 "+mealName(v.dinner_kind)+" ／ 夜食 "+(v.late_meal===null?"未記録":v.late_meal===1?"あり":"なし");
 async function get(path:string,signal?:AbortSignal){const r=await fetch(BASE+path,{credentials:"same-origin",cache:"no-store",headers,signal});if(!r.ok)throw Error("UNAVAILABLE");return r.json()}
 export function AiHealthCommands({read,write}:{read:boolean;write:boolean}){
  const [open,setOpen]=useState(false),[data,setData]=useState<Inbox|null>(null),[selected,setSelected]=useState<string[]>([]),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
@@ -45,12 +47,12 @@ export function AiHealthCommands({read,write}:{read:boolean;write:boolean}){
  return <section className="panel" style={{minWidth:0,overflowWrap:"anywhere"}} aria-labelledby="ai-health-title">
   <h2 id="ai-health-title">健康データ連携（Sheets）</h2>
   <button type="button" aria-expanded={open} disabled={busy} onClick={()=>{setOpen(!open);if(!open)void run(load)}}>依頼・確定結果を確認</button>
-  {open&&<><p className="hint">体重・歩数の登録・訂正を、専用シートから受け取った内容で確認します。Sheetへの依頼だけではD1に登録されません。</p>
+  {open&&<><p className="hint">体重・歩数・飲酒・食事の登録・訂正を、専用シートから受け取った内容で確認します。Sheetへの依頼だけではD1に登録されません。</p>
    {!write&&<p>現在は閲覧のみです。</p>}
    <button type="button" disabled={busy} onClick={()=>void run(load)}>最新の依頼を取得</button>
    {data&&<><h3>有効期間内の未確定依頼</h3>
     {!data.pending.length&&<p>対象の未確定依頼はありません。Googleからの取得成功を保証する表示ではありません。</p>}
-    {data.pending.map(i=><div key={i.command.id} style={{borderBottom:"1px solid #dce4e6",padding:"8px 0"}}><label><input type="checkbox" checked={selected.includes(i.command.id)} disabled={busy||!write||!data.write||!i.review.ready||unknown.length>0} onChange={e=>setSelected(x=>e.target.checked?[...x,i.command.id]:x.filter(id=>id!==i.command.id))}/>{i.command.kind==="weight"?"体重":"歩数"}：{i.command.operation==="create"?"新規登録":"訂正"}</label>
+    {data.pending.map(i=><div key={i.command.id} style={{borderBottom:"1px solid #dce4e6",padding:"8px 0"}}><label><input type="checkbox" checked={selected.includes(i.command.id)} disabled={busy||!write||!data.write||!i.review.ready||unknown.length>0} onChange={e=>setSelected(x=>e.target.checked?[...x,i.command.id]:x.filter(id=>id!==i.command.id))}/>{i.command.kind==="weight"?"体重":i.command.kind==="steps"?"歩数":i.command.kind==="drink"?"飲酒":"食事"}：{i.command.operation==="create"?"新規登録":"訂正"}</label>
      {i.review.before&&<p>現在値：{display(i.review.before)}</p>}<p>登録値：{display(i.command.payload)}</p>
      {!i.review.ready&&<p role="status">対象が変更されたか、優先出典と競合しています。登録できません。</p>}
      <details><summary>依頼の識別情報</summary><p>{i.command.id}</p><p>{i.digest}</p></details></div>)}
