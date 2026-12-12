@@ -1,6 +1,6 @@
 import {describe,it,expect} from "vitest";
 import {readFileSync} from "node:fs";
-import {MIGRATIONS,OPTIONAL_MIGRATION,PERSONAL_MIGRATION,CORE_MIGRATIONS,ALL_CORE_MIGRATIONS,HEALTH_MIGRATION,classifyOptionalSchema,classifyCoreSchema,classifyFullCoreSchema,planOptionalRelease,planArchiveRelease,archiveProjections,checkArchiveInventory,archiveReadBudget,parseArchiveMerge,archiveAuthorization,ARCHIVE_BASE,ARCHIVE_CONFIRMATION} from "../scripts/drink-optional-uat-release.mjs";
+import {MIGRATIONS,OPTIONAL_MIGRATION,PERSONAL_MIGRATION,CORE_MIGRATIONS,ALL_CORE_MIGRATIONS,HEALTH_MIGRATION,classifyOptionalSchema,classifyCoreSchema,classifyFullCoreSchema,planOptionalRelease,planArchiveRelease,archiveProjections,checkArchiveInventory,archiveReadBudget,parseArchiveMerge,archiveAuthorization,ARCHIVE_BASE,ARCHIVE_RECOVERY_BASE,ARCHIVE_CONFIRMATION} from "../scripts/drink-optional-uat-release.mjs";
 const ledger=n=>MIGRATIONS.slice(0,n).map(name=>({name}));
 const names=["drink_day_optional_details","drink_day_optional_receipts"].map(name=>({name}));
 const cols=[
@@ -119,4 +119,18 @@ describe("archive-only release",()=>{
   expect(archiveAuthorization({...env,GITHUB_EVENT_NAME:"workflow_run"},oneShot)).toBe(target);
   expect(()=>archiveAuthorization({...env,GITHUB_EVENT_NAME:"workflow_run"},args=>args[0]==="diff"&&args[2]===head?"src/worker/index.ts":oneShot(args))).toThrow("ARCHIVE_TREE_MISMATCH");
  });
+ it("only the exact recovery merge on main push may deploy, with unchanged app and exact delivery delta",()=>{
+  const head="a".repeat(40),target="b".repeat(40);
+  const msg="chore(release): archive recovery push (issue 503)\n\nApproved-Head: "+head;
+  const paths=["docs/03_APPLICATION_ARCHITECTURE.md",".github/workflows/life-log-ci.yml","scripts/drink-optional-uat-release.mjs","tests/drink-optional-uat-release.test.mjs"];
+  const env={GITHUB_REPOSITORY:"ha-rookie/life-log",GITHUB_REF:"refs/heads/main",GITHUB_RUN_ATTEMPT:"1",GITHUB_ACTOR:"ha-rookie",GITHUB_TRIGGERING_ACTOR:"ha-rookie",CONFIRMATION:ARCHIVE_CONFIRMATION,TARGET_SHA:target,GITHUB_EVENT_NAME:"push"};
+  const fake=args=>args[0]==="rev-parse"?target:args[0]==="merge-base"?ARCHIVE_BASE:args[0]==="log"?msg:args[0]==="show"?ARCHIVE_RECOVERY_BASE+" "+head:args[0]==="diff"&&args[2]===head?"":args[0]==="diff"?paths.join("\n"):"";
+  expect(archiveAuthorization(env,fake)).toBe(target);
+  expect(()=>archiveAuthorization({...env,GITHUB_RUN_ATTEMPT:"2"},fake)).toThrow("ARCHIVE_AUTH");
+  expect(()=>archiveAuthorization(env,args=>args[0]==="log"?"ordinary push":fake(args))).toThrow("ARCHIVE_APPROVAL_MESSAGE");
+  expect(()=>archiveAuthorization(env,args=>args[0]==="show"?ARCHIVE_BASE+" "+head:fake(args))).toThrow("ARCHIVE_PARENTS");
+  expect(()=>archiveAuthorization(env,args=>args[0]==="diff"&&args[2]===ARCHIVE_RECOVERY_BASE?paths.slice(1).join("\n"):fake(args))).toThrow("ARCHIVE_RECOVERY_DELTA");
+  expect(()=>archiveAuthorization(env,args=>args[0]==="diff"&&args[2]===ARCHIVE_BASE?"src/worker/index.ts":fake(args))).toThrow("ARCHIVE_DELTA");
+ });
+
 });

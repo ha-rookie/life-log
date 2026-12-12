@@ -132,3 +132,40 @@ jobs:
         run: |
           test -x "$CHROME_BIN"
           bash scripts/eclear-worker-browser-local.sh
+
+  archive-recovery-release:
+    needs: [validate, chromium-e2e, worker-browser-e2e]
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'ha-rookie/life-log' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'ha-rookie' &&
+      github.triggering_actor == 'ha-rookie' &&
+      github.run_attempt == 1 &&
+      startsWith(github.event.head_commit.message, 'chore(release): archive recovery push (issue 503)')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TARGET_SHA: ${{ github.sha }}
+      CONFIRMATION: DEPLOY LIFELOG ARCHIVE ONLY
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TARGET_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Verify exact approved recovery merge before credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/drink-optional-uat-release.mjs --archive-guard
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - name: Deploy archive only, without migration or flag changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/drink-optional-uat-release.mjs

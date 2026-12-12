@@ -93,6 +93,9 @@ async function bookmark(env){
 export const ARCHIVE_CONFIRMATION="DEPLOY LIFELOG ARCHIVE ONLY";
 export const ARCHIVE_BASE="15b4825569758179fb65248560516e15d69186b3";
 const ARCHIVE_TITLE="chore(release): archive only once (issue 501)";
+export const ARCHIVE_RECOVERY_BASE="5d9d6e90eca89e8728abae421043485123fcda3e";
+const ARCHIVE_RECOVERY_TITLE="chore(release): archive recovery push (issue 503)";
+const ARCHIVE_RECOVERY_FILES=["docs/03_APPLICATION_ARCHITECTURE.md",".github/workflows/life-log-ci.yml","scripts/drink-optional-uat-release.mjs","tests/drink-optional-uat-release.test.mjs"];
 const ARCHIVE_FILES=["docs/03_APPLICATION_ARCHITECTURE.md","scripts/drink-optional-uat-release.mjs","scripts/uat-ui-release-guard.mjs",".github/workflows/life-log-daily-release.yml","tests/drink-optional-uat-release.test.mjs","tests/uat-ui-release-guard.test.mjs"];
 const ARCHIVE_OFF=["HEALTH_RUNTIME_ENABLED","AI_HEALTH_CONTROL_ENABLED","AI_HEALTH_CONTROL_START_ENABLED","AI_HEALTH_READ_ENABLED","AI_HEALTH_WRITE_ENABLED"];
 export const ARCHIVE_PREFLIGHT_READ_MAX=250000;
@@ -104,10 +107,10 @@ function git(args){
  const r=spawnSync("git",args,{encoding:"utf8",stdio:["ignore","pipe","pipe"],timeout:15000,maxBuffer:1024*1024});
  assert.equal(r.status,0,"ARCHIVE_GIT");return r.stdout.trimEnd();
 }
-export function parseArchiveMerge(message,parents,target){
- assert(sha(target)&&Array.isArray(parents)&&parents.length===2&&parents[0]===ARCHIVE_BASE&&sha(parents[1]),"ARCHIVE_PARENTS");
+export function parseArchiveMerge(message,parents,target,recovery=false){
+ assert(sha(target)&&Array.isArray(parents)&&parents.length===2&&parents[0]===(recovery?ARCHIVE_RECOVERY_BASE:ARCHIVE_BASE)&&sha(parents[1]),"ARCHIVE_PARENTS");
  const lines=message.trimEnd().split("\n");
- assert(lines.length===3&&lines[0]===ARCHIVE_TITLE&&lines[1]===""&&lines[2]==="Approved-Head: "+parents[1],"ARCHIVE_APPROVAL_MESSAGE");
+ assert(lines.length===3&&lines[0]===(recovery?ARCHIVE_RECOVERY_TITLE:ARCHIVE_TITLE)&&lines[1]===""&&lines[2]==="Approved-Head: "+parents[1],"ARCHIVE_APPROVAL_MESSAGE");
  return {approvedHead:parents[1]};
 }
 export function archiveAuthorization(env,gitFn=git){
@@ -115,9 +118,15 @@ export function archiveAuthorization(env,gitFn=git){
  const target=env.TARGET_SHA;assert(sha(target)&&gitFn(["rev-parse","HEAD"])===target,"ARCHIVE_TARGET");
  assert(gitFn(["merge-base",ARCHIVE_BASE,target])===ARCHIVE_BASE,"ARCHIVE_BASE");
  const files=gitFn(["diff","--name-only",ARCHIVE_BASE,target]).split("\n").filter(Boolean);
- assert(files.length>0&&files.every(p=>ARCHIVE_FILES.includes(p)),"ARCHIVE_DELTA");
- if(env.GITHUB_EVENT_NAME==="workflow_run"){
-  const p=parseArchiveMerge(gitFn(["log","-1","--format=%B",target]),gitFn(["show","-s","--format=%P",target]).split(" "),target);
+ const recovery=env.GITHUB_EVENT_NAME==="push";
+ const allowed=recovery?[...ARCHIVE_FILES,...ARCHIVE_RECOVERY_FILES]:ARCHIVE_FILES;
+ assert(files.length>0&&files.every(p=>allowed.includes(p)),"ARCHIVE_DELTA");
+ if(recovery){
+  const delta=gitFn(["diff","--name-only",ARCHIVE_RECOVERY_BASE,target]).split("\n").filter(Boolean);
+  assert(delta.length===ARCHIVE_RECOVERY_FILES.length&&delta.every(p=>ARCHIVE_RECOVERY_FILES.includes(p)),"ARCHIVE_RECOVERY_DELTA");
+ }
+ if(env.GITHUB_EVENT_NAME==="workflow_run"||recovery){
+  const p=parseArchiveMerge(gitFn(["log","-1","--format=%B",target]),gitFn(["show","-s","--format=%P",target]).split(" "),target,recovery);
   assert(gitFn(["diff","--name-only",p.approvedHead,target])==="","ARCHIVE_TREE_MISMATCH");
  }else assert(env.GITHUB_EVENT_NAME==="workflow_dispatch","ARCHIVE_EVENT");
  return target;
