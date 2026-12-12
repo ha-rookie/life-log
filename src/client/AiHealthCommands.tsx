@@ -66,3 +66,52 @@ export function AiHealthCommands({read,write}:{read:boolean;write:boolean}){
   </>}
  </section>
 }
+
+type RuntimeView={enabled:boolean;job:{id:string;kind:"read"|"commands";started:number;possibleResultsWrite:boolean}|null;lastOutcome:string;nextRead:number;nextCommands:number;recoveryReady:boolean};
+const CONTROL="/api/ai-health-control/",controlHeaders={"X-Life-Log-Intent":"ai-health-control-v1"};
+const dateLabel=(n:number)=>new Date(n).toLocaleString("ja-JP",{timeZone:"Asia/Tokyo"});
+const runtimeLabels:Record<string,string>={initialized:"初期化済み・停止中",scheduled:"起動予約済み",running:"処理中",interrupted:"中断・確認待ち",unresolved:"結果未確定",runtime_error:"異常停止",stopped:"停止中",reconciled:"読戻し復旧済み",sheet_copy_verified:"照合済み",already:"対象処理済み",rejected:"実行拒否"};
+export function AiHealthControl({read,start}:{read:boolean;start:boolean}){
+ const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[data,setData]=useState<RuntimeView|null>(null),[target,setTarget]=useState(""),[message,setMessage]=useState("");
+ const lock=useRef(false),epoch=useRef(0);
+ useEffect(()=>{epoch.current++;if(!read){setOpen(false);setData(null);setTarget("");setMessage("")}return()=>{epoch.current++}},[read]);
+ async function fetchControl(path:string,body?:unknown){
+  const r=await fetch(CONTROL+path,{credentials:"same-origin",cache:"no-store",headers:{...controlHeaders,...(body===undefined?{}:{"Content-Type":"application/json"})},...(body===undefined?{}:{method:"POST",body:JSON.stringify(body)})});
+  if(!r.ok)throw Error("UNAVAILABLE");return r.json();
+ }
+ function valid(v:RuntimeView){return typeof v.enabled==="boolean"&&typeof v.recoveryReady==="boolean"&&typeof v.lastOutcome==="string"&&Number.isSafeInteger(v.nextRead)&&Number.isSafeInteger(v.nextCommands)&&(v.job===null||typeof v.job?.id==="string")}
+ async function run(path:string,body?:unknown){
+  if(lock.current||!read)return;lock.current=true;setBusy(true);setMessage("");const n=epoch.current;
+  try{
+   const r=await fetchControl(path,body);
+   if(n!==epoch.current)return;
+   if(path==="target"){if(typeof r.objectId!=="string"||! /^[a-f0-9]{64}$/.test(r.objectId))throw Error("TARGET");setTarget(r.objectId)}
+   else {if(!valid(r))throw Error("STATUS");setData(r);setMessage(path==="status"?"現在の状態を取得しました。":"操作後の状態を確認しました。")}
+  }catch{if(n===epoch.current){setData(null);setMessage("状態または操作結果を確認できません。未設定・停止・障害を区別するため、再操作せず状態を取得してください。")}}
+  finally{lock.current=false;setBusy(false)}
+ }
+ function act(action:"initialize"|"start"|"stop"|"recover"){
+  const phrase={initialize:"INITIALIZE FIXED HEALTH TARGET",start:"START FIXED HEALTH SYNC",stop:"STOP HEALTH SYNC",recover:"DRAIN VERIFIED; READBACK ONLY"}[action];
+  const label={initialize:"固定対象を初期化します。同期は開始しません。",start:"健康同期の定期起動を予約します。",stop:"今後の同期を停止します。送信済みの処理は取り消せません。",recover:"別途確認済みの停止・drain証跡に基づき、この処理の読戻しだけを行います。再送しません。"}[action];
+  if(action==="recover"&&(!data?.job||!data.recoveryReady))return;
+  if(window.confirm(label))void run(action,{confirmation:phrase,...(action==="recover"?{jobId:data!.job!.id}:{})});
+ }
+ if(!read)return null;
+ return <section className="panel" aria-labelledby="health-runtime-title" style={{minWidth:0,overflowWrap:"anywhere"}}>
+  <h2 id="health-runtime-title">健康自動同期の管理</h2>
+  <button type="button" disabled={busy} aria-expanded={open} onClick={()=>{setOpen(!open);if(!open)void run("status")}}>同期状態・開始・停止</button>
+  {open&&<><p className="hint">既存D1と固定専用シートのみ。CPU実測は未取得。同期停止と本人承認によるD1登録の停止は別です。</p>
+   <button type="button" disabled={busy} onClick={()=>void run("status")}>状態を取得</button>
+   {data&&<><p>定期起動：{data.enabled?"有効":"停止"} ／ {runtimeLabels[data.lastOutcome]??"未確認"}</p>
+    <p>READ予定：{dateLabel(data.nextRead)} ／ 依頼確認予定：{dateLabel(data.nextCommands)}</p>
+    {data.job&&<p role="status">未確定の処理：{data.job.kind} ／ {dateLabel(data.job.started)} ／ {data.job.id}</p>}
+   </>}
+   {start&&<button type="button" disabled={busy||!!data} onClick={()=>act("initialize")}>初回のみ初期化</button>}
+   <button type="button" disabled={busy||!start||!data||data.enabled||!!data.job} onClick={()=>act("start")}>定期同期開始</button>
+   <button type="button" disabled={busy} onClick={()=>act("stop")}>同期停止</button>
+   {data?.job&&<button type="button" disabled={busy||!data.recoveryReady} onClick={()=>act("recover")}>承認済みの読戻し復旧</button>}
+   <details><summary>初期設定用の固定対象ID</summary><button type="button" disabled={busy} onClick={()=>void run("target")}>固定IDを取得</button>{target&&<p>{target}</p>}</details>
+   {message&&<p role="status">{message}</p>}
+  </>}
+ </section>
+}

@@ -20,7 +20,7 @@ import {DrinkOutingAnalysis} from "./DrinkOutingAnalysis";
 import { StepDrinkAudit } from "./StepDrinkAudit";
 import {PersonalRecordPanel,PersonalAnalysisPanel} from "./LifeCapitalPersonal";
 import {LifeCapitalBrowser} from "./LifeCapitalBrowser";
-import {AiHealthCommands} from "./AiHealthCommands";
+import {AiHealthCommands,AiHealthControl} from "./AiHealthCommands";
 
 type Page = "home" | "record" | "insights" | "data";
 type Overview = {
@@ -92,11 +92,11 @@ export function App() {
   const [importStatus, setImportStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [refreshEpoch, setRefreshEpoch] = useState(0);
-  const emptyCaps={stepRead:false,stepWrite:false,drinkRead:false,drinkWrite:false,analyticsAvailable:null as boolean|null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30,firstHouseholdRead:false,firstHouseholdWrite:false,firstHouseholdMcp:false,optionalDrinkRead:false,optionalDrinkWrite:false,optionalDrinkAnalysis:false,lcBrowserRead:false,lcBrowserWrite:false,aiHealthRead:false,aiHealthWrite:false};
+  const emptyCaps={stepRead:false,stepWrite:false,drinkRead:false,drinkWrite:false,analyticsAvailable:null as boolean|null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30,firstHouseholdRead:false,firstHouseholdWrite:false,firstHouseholdMcp:false,optionalDrinkRead:false,optionalDrinkWrite:false,optionalDrinkAnalysis:false,lcBrowserRead:false,lcBrowserWrite:false,aiHealthRead:false,aiHealthWrite:false,aiHealthControl:false,aiHealthControlStart:false};
   const [caps,setCaps]=useState(emptyCaps);
   useEffect(()=>{
     let active=true,epoch=0;const controller=new AbortController();
-    const load=async()=>{const n=++epoch;setCaps(prev=>({...prev,analyticsAvailable:null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30,firstHouseholdWrite:false,firstHouseholdMcp:false,optionalDrinkRead:false,optionalDrinkWrite:false,optionalDrinkAnalysis:false,lcBrowserRead:false,lcBrowserWrite:false,aiHealthRead:false,aiHealthWrite:false}));try{
+    const load=async()=>{const n=++epoch;setCaps(prev=>({...prev,analyticsAvailable:null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30,firstHouseholdWrite:false,firstHouseholdMcp:false,optionalDrinkRead:false,optionalDrinkWrite:false,optionalDrinkAnalysis:false,lcBrowserRead:false,lcBrowserWrite:false,aiHealthRead:false,aiHealthWrite:false,aiHealthControl:false,aiHealthControlStart:false}));try{
       const res=await fetch("/api/step-drink-capabilities",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
       if(res.status===403){
         const legacy=await fetch("/api/step-drink-analytics-availability",{credentials:"same-origin",cache:"no-store",signal:controller.signal});
@@ -108,8 +108,8 @@ export function App() {
       const v=await res.json();
       if(v.version!==1||!["stepRead","stepWrite","drinkRead","drinkWrite"].every(k=>typeof v[k]==="boolean")||(v.stepWrite&&!v.stepRead)||(v.drinkWrite&&!v.drinkRead))throw Error("CAPABILITIES");
       const validPolicy=typeof v.analyticsAvailable==="boolean"&&v.exportMaxDays===(v.analyticsAvailable?366:30)&&typeof v.auditStepRead==="boolean"&&typeof v.auditDrinkRead==="boolean"&&(!v.auditStepRead||v.stepRead)&&(!v.auditDrinkRead||v.drinkRead);
-      if(active&&n===epoch)setCaps({stepRead:v.stepRead,stepWrite:v.stepWrite,drinkRead:v.drinkRead,drinkWrite:v.drinkWrite,analyticsAvailable:validPolicy?v.analyticsAvailable:null,exportMaxDays:validPolicy?v.exportMaxDays:30,auditStepRead:validPolicy&&v.auditStepRead,auditDrinkRead:validPolicy&&v.auditDrinkRead,firstHouseholdRead:v.firstHouseholdRead===true,firstHouseholdWrite:v.firstHouseholdRead===true&&v.firstHouseholdWrite===true,firstHouseholdMcp:v.firstHouseholdRead===true&&v.firstHouseholdWrite===true&&v.firstHouseholdMcp===true,optionalDrinkRead:v.optionalDrinkRead===true,optionalDrinkWrite:v.optionalDrinkRead===true&&v.optionalDrinkWrite===true,optionalDrinkAnalysis:v.optionalDrinkRead===true&&v.optionalDrinkAnalysis===true,lcBrowserRead:v.lcBrowserRead===true,lcBrowserWrite:v.lcBrowserRead===true&&v.lcBrowserWrite===true,aiHealthRead:v.aiHealthRead===true,aiHealthWrite:v.aiHealthRead===true&&v.aiHealthWrite===true});
-    }catch{if(active&&n===epoch)setCaps(prev=>({...prev,stepWrite:false,drinkWrite:false,analyticsAvailable:null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30,firstHouseholdRead:false,firstHouseholdWrite:false,firstHouseholdMcp:false,optionalDrinkRead:false,optionalDrinkWrite:false,optionalDrinkAnalysis:false,lcBrowserRead:false,lcBrowserWrite:false,aiHealthRead:false,aiHealthWrite:false}));}};
+      if(active&&n===epoch)setCaps({stepRead:v.stepRead,stepWrite:v.stepWrite,drinkRead:v.drinkRead,drinkWrite:v.drinkWrite,analyticsAvailable:validPolicy?v.analyticsAvailable:null,exportMaxDays:validPolicy?v.exportMaxDays:30,auditStepRead:validPolicy&&v.auditStepRead,auditDrinkRead:validPolicy&&v.auditDrinkRead,firstHouseholdRead:v.firstHouseholdRead===true,firstHouseholdWrite:v.firstHouseholdRead===true&&v.firstHouseholdWrite===true,firstHouseholdMcp:v.firstHouseholdRead===true&&v.firstHouseholdWrite===true&&v.firstHouseholdMcp===true,optionalDrinkRead:v.optionalDrinkRead===true,optionalDrinkWrite:v.optionalDrinkRead===true&&v.optionalDrinkWrite===true,optionalDrinkAnalysis:v.optionalDrinkRead===true&&v.optionalDrinkAnalysis===true,lcBrowserRead:v.lcBrowserRead===true,lcBrowserWrite:v.lcBrowserRead===true&&v.lcBrowserWrite===true,aiHealthRead:v.aiHealthRead===true,aiHealthWrite:v.aiHealthRead===true&&v.aiHealthWrite===true,aiHealthControl:v.aiHealthControl===true,aiHealthControlStart:v.aiHealthControl===true&&v.aiHealthControlStart===true});
+    }catch{if(active&&n===epoch)setCaps(prev=>({...prev,stepWrite:false,drinkWrite:false,analyticsAvailable:null,auditStepRead:false,auditDrinkRead:false,exportMaxDays:30,firstHouseholdRead:false,firstHouseholdWrite:false,firstHouseholdMcp:false,optionalDrinkRead:false,optionalDrinkWrite:false,optionalDrinkAnalysis:false,lcBrowserRead:false,lcBrowserWrite:false,aiHealthRead:false,aiHealthWrite:false,aiHealthControl:false,aiHealthControlStart:false}));}};
     if(state.kind==="ok"){void load();window.addEventListener("focus",load);}
     else setCaps(emptyCaps);
     return()=>{active=false;controller.abort();window.removeEventListener("focus",load);};
@@ -412,6 +412,7 @@ export function App() {
           </details>
         </>}
         {page==="data"&&<>
+          {state.kind==="ok"&&<AiHealthControl read={caps.aiHealthControl} start={caps.aiHealthControlStart}/>}
           {state.kind==="ok"&&<AiHealthCommands read={caps.aiHealthRead} write={caps.aiHealthWrite}/>}
                 <section className="panel" aria-labelledby="csv-title">
         <h2 id="csv-title">CSVを取り込む</h2>
