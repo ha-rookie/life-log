@@ -1,4 +1,5 @@
 import {beforeAll,afterAll,beforeEach,describe,it,expect} from "vitest";
+import {handleLifeCapitalBrowser,LC_BROWSER_PREFIX} from "../src/worker/life-capital-browser-route";
 import {handleFirstHouseholdImport,firstHouseholdCapabilities} from "../src/worker/life-capital-first-import-route";
 import {FIRST_MCP_PREFIX,handleFirstHouseholdMcp,householdMcpCapabilities} from "../src/worker/life-capital-first-mcp-route";
 import authDDL from "../migrations/0002_owner_auth.sql?raw";
@@ -349,4 +350,27 @@ describe("LC4 nine-source monthly import and accepted registration",()=>{
   expect(await count()).toBe(2);
  });
 
+
+ it("non-MCP browser supports every reviewed source, exact approval, independent receipt and bounded period",async()=>{
+  const request=(action:string,data?:unknown,c=config,who=owner,more:Record<string,string>={})=>handleLifeCapitalBrowser(new Request(origin+LC_BROWSER_PREFIX+action,{method:data===undefined?"GET":"POST",headers:{"Sec-Fetch-Site":"same-origin","X-Life-Log-Intent":"life-capital-browser-v1",Origin:origin,"Content-Type":"application/json",...more},...(data===undefined?{}:{body:JSON.stringify(data)})}),db,who,c,Date.parse(now));
+  const bundle=await createImportBundle(golf(),asOf,now);
+  expect((await request("preview",{bundle},{...config,read:"false"})).status).toBe(403);
+  expect((await request("preview",{bundle},config,"other")).status).toBe(403);
+  expect((await request("preview",{bundle},config,owner,{Origin:"https://wrong.example"})).status).toBe(403);
+  expect((await request("period?year=2026&month=2026-12")).status).toBe(400);
+  expect((await request("period?year=2026&year=2025")).status).toBe(400);
+  for(const input of examples()){
+   const raw=await createImportBundle(input,asOf,now),p=await (await request("preview",{bundle:raw})).json();
+   expect(p.status).toBe("ready");
+   const confirm={bundle:raw,basis:p.basis,acceptDigest:p.basis.digest,confirmed:true,mapRetained:true,locatorRetained:true};
+   expect((await request("confirm",confirm,{...config,write:"false"})).status).toBe(403);
+   expect((await request("confirm",{...confirm,mapRetained:false})).status).toBe(400);
+   expect(await (await request("confirm",confirm)).json()).toMatchObject({status:"verified",receipt:{source:input.source,month,revision:1,visibility:"current"}});
+   expect(await (await request("receipt",{locator:p.receiptLocator},{...config,write:"false"})).json()).toMatchObject({status:"verified",source:input.source,month});
+  }
+  expect(await count()).toBe(9);
+  const model=await (await request("period?year=2026&month=2026-11")).json();expect(model.slots).toHaveLength(9);expect(model.evidence.selectedRows).toBe(9);
+  const p=await (await request("preview",{bundle})).json();expect(p.status).toBe("duplicate");
+  expect(await count()).toBe(9);
+ });
 });
