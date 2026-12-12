@@ -192,6 +192,13 @@ describe("strict pre-deploy Worker metadata and config protection",()=>{
        url.endsWith("/settings")?serverSettings:url.includes("/versions/")?{...serverVersion,assets:{}}:
        {name:"life-log-uat",id:"worker-id"}})})));
  });
+ it("archive preflight captures the single active version and rejects a version change mid-read",async()=>{
+   const env={CLOUDFLARE_API_TOKEN:"test",CLOUDFLARE_ACCOUNT_ID:"a".repeat(32)};
+   let reads=0;const mock=drift=>async url=>({ok:true,json:async()=>({success:true,result:url.includes("workers/workers/life-log-uat")?{name:"life-log-uat",id:"worker-id"}:url.includes("deployments")?{deployments:[(++reads===2&&drift)?{...deployment,versions:[{version_id:"123e105f-2a42-4f8b-a1c1-73f6a2a30c0f",percentage:100}]}:deployment]}:url.includes("/versions/")?serverVersion:serverSettings,result_info:{total_pages:1}})});
+   const value=await readRemoteSettings(env,mock(false),false,true);
+   assert.equal(value.activeVersion,versionId);assert.deepEqual(value.state,normalizeWorkerState(serverSettings,serverVersion,"worker-id"));
+   reads=0;await assert.rejects(readRemoteSettings(env,mock(true),false,true),/active version changed/);
+ });
  it("detects postdeploy metadata drift without requiring the version ID to match",()=>{
    const before=normalizeWorkerState(serverSettings,serverVersion,"worker-id");
    for(const mutate of [
@@ -203,4 +210,4 @@ describe("strict pre-deploy Worker metadata and config protection",()=>{
  });
 });
 
-// Archive-only callers opt into active-version identity; legacy callers retain the existing shape.
+

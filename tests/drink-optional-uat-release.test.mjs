@@ -97,7 +97,7 @@ describe("archive-only release",()=>{
   expect(()=>archiveProjections(source.replace("owner_id=?)","owner_id=1)"))).toThrow("ARCHIVE_PROJECTION");
  });
  const now=Date.parse("2026-12-12T14:30:00.000Z");
- const receipt={source:"owner-verified-dashboard",plan:"workers-free",accountSha256:"a".repeat(64),observedAt:new Date(now).toISOString(),cpuLimitMs:10,workersRequests:100,d1RowsRead:200,d1RowsWritten:3,d1StorageBytes:400};
+ const receipt={source:"owner-verified-dashboard",plan:"workers-free",accountSha256:"a".repeat(64),observedAt:new Date(now).toISOString(),cpuLimitMs:10,expectedActiveVersion:"023e105f-2a42-4f8b-a1c1-73f6a2a30c0f",workersRequests:100,d1RowsRead:200,d1RowsWritten:3,d1StorageBytes:400};
  it("fails closed for missing, stale, wrong-account, paid or exhausted evidence",()=>{
   expect(checkArchiveEvidence(JSON.stringify(receipt),undefined,now)).toEqual(receipt);
   for(const r of [{...receipt,plan:"paid"},{...receipt,observedAt:"2026-12-12T12:00:00.000Z"},{...receipt,workersRequests:100000},{...receipt,cpuLimitMs:30}])expect(()=>checkArchiveEvidence(JSON.stringify(r),undefined,now)).toThrow();
@@ -111,5 +111,11 @@ describe("archive-only release",()=>{
   expect(()=>parseArchiveMerge(msg,[target,head],target)).toThrow("ARCHIVE_PARENTS");
   expect(()=>parseArchiveMerge(msg,[ARCHIVE_BASE,target],target)).toThrow("ARCHIVE_APPROVAL_MESSAGE");
   expect(()=>archiveAuthorization({GITHUB_REPOSITORY:"ha-rookie/life-log"},()=>{throw Error("must not run")})).toThrow("ARCHIVE_AUTH");
+  const fresh=JSON.stringify({...receipt,observedAt:new Date().toISOString()});
+  const env={GITHUB_REPOSITORY:"ha-rookie/life-log",GITHUB_REF:"refs/heads/main",GITHUB_RUN_ATTEMPT:"1",GITHUB_ACTOR:"ha-rookie",GITHUB_TRIGGERING_ACTOR:"ha-rookie",CONFIRMATION:ARCHIVE_CONFIRMATION,TARGET_SHA:target,GITHUB_EVENT_NAME:"workflow_dispatch",ARCHIVE_EVIDENCE:fresh};
+  const fake=args=>args[0]==="rev-parse"?target:args[0]==="merge-base"?ARCHIVE_BASE:args[0]==="diff"?"scripts/drink-optional-uat-release.mjs":"";
+  expect(archiveAuthorization(env,fake)).toBe(fresh);
+  expect(()=>archiveAuthorization({...env,GITHUB_RUN_ATTEMPT:"2"},fake)).toThrow("ARCHIVE_AUTH");
+  expect(()=>archiveAuthorization(env,args=>args[0]==="diff"?"src/worker/index.ts":fake(args))).toThrow("ARCHIVE_DELTA");
  });
 });

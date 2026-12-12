@@ -69,17 +69,19 @@ function wrangler(args,env){
  const r=spawnSync("npx",["--no-install","wrangler",...args],{env:{...env,CI:"true"},encoding:"utf8",stdio:["ignore","pipe","pipe"],timeout:180000,maxBuffer:4*1024*1024});
  assert.equal(r.status,0,"WRANGLER_FAILED");return r.stdout;
 }
-function query(sql,env){
+function query(sql,env,readBudget){
  const v=JSON.parse(wrangler(["d1","execute","DB","--env","uat","--remote","--json","--command",sql],env));
- assert(Array.isArray(v)&&v.length===1&&v[0].success===true&&Array.isArray(v[0].results),"SCHEMA_QUERY");return v[0].results;
+ assert(Array.isArray(v)&&v.length===1&&v[0].success===true&&Array.isArray(v[0].results),"SCHEMA_QUERY");
+ if(readBudget){const m=v[0].meta;assert(m&&Number.isSafeInteger(m.rows_read)&&m.rows_read>=0&&m.rows_written===0&&m.changes===0&&m.changed_db===false,"ARCHIVE_QUERY_METADATA");readBudget(m.rows_read);}
+ return v[0].results;
 }
-function schema(env,core,healthSchema){
- const ledger=query("SELECT name FROM d1_migrations ORDER BY id",env);
- const objects=query("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('drink_day_optional_details','drink_day_optional_receipts')",env),columns=TABLES.map(n=>query("PRAGMA table_info('"+n+"')",env));
+function schema(env,core,healthSchema,q=sql=>query(sql,env)){
+ const ledger=q("SELECT name FROM d1_migrations ORDER BY id");
+ const objects=q("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('drink_day_optional_details','drink_day_optional_receipts')"),columns=TABLES.map(n=>q("PRAGMA table_info('"+n+"')"));
  if(!core)return classifyOptionalSchema(ledger,objects,columns);
- const personalObjects=query("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('life_capital_personal_records','life_capital_personal_receipts')",env),personalColumns=PERSONAL_TABLES.map(n=>query("PRAGMA table_info('"+n+"')",env));
+ const personalObjects=q("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('life_capital_personal_records','life_capital_personal_receipts')"),personalColumns=PERSONAL_TABLES.map(n=>q("PRAGMA table_info('"+n+"')"));
  if(!healthSchema)return classifyCoreSchema(ledger,objects,columns,personalObjects,personalColumns);
- const healthObjects=query("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('sync_health_approvals','sync_command_ledger','sync_health_inbox')",env),healthColumns=HEALTH_TABLES.map(n=>query("PRAGMA table_info('"+n+"')",env)),healthIndex=query("PRAGMA index_info('idx_health_inbox_pending')",env);
+ const healthObjects=q("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('sync_health_approvals','sync_command_ledger','sync_health_inbox')"),healthColumns=HEALTH_TABLES.map(n=>q("PRAGMA table_info('"+n+"')")),healthIndex=q("PRAGMA index_info('idx_health_inbox_pending')");
  return classifyFullCoreSchema(ledger,objects,columns,personalObjects,personalColumns,healthObjects,healthColumns,healthIndex);
 }
 async function bookmark(env){
@@ -107,9 +109,10 @@ export function parseArchiveMerge(message,parents,target){
 }
 export function checkArchiveEvidence(raw,account,now=Date.now()){
  let v;try{v=JSON.parse(raw)}catch{throw Error("ARCHIVE_BUDGET_UNKNOWN")}
- const keys=["source","plan","accountSha256","observedAt","cpuLimitMs",...Object.keys(ARCHIVE_LIMITS)];
+ const keys=["source","plan","accountSha256","observedAt","cpuLimitMs","expectedActiveVersion",...Object.keys(ARCHIVE_LIMITS)];
  assert(v&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).sort().join(",")===keys.sort().join(","),"ARCHIVE_BUDGET_UNKNOWN");
  assert(v.source==="owner-verified-dashboard"&&v.plan==="workers-free"&&v.cpuLimitMs===10&&typeof v.accountSha256==="string"&&/^[a-f0-9]{64}$/.test(v.accountSha256),"ARCHIVE_BUDGET_UNKNOWN");
+ assert(typeof v.expectedActiveVersion==="string"&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(v.expectedActiveVersion),"ARCHIVE_ROLLBACK_VERSION_UNKNOWN");
  if(account!==undefined)assert(/^[a-f0-9]{32}$/.test(account)&&v.accountSha256===createHash("sha256").update(account).digest("hex"),"ARCHIVE_ACCOUNT_MISMATCH");
  const ts=Date.parse(v.observedAt);
  assert(Number.isFinite(ts)&&new Date(ts).toISOString()===v.observedAt&&ts<=now&&now-ts<=30*60*1000&&v.observedAt.slice(0,10)===new Date(now).toISOString().slice(0,10),"ARCHIVE_BUDGET_STALE");
@@ -181,10 +184,14 @@ async function runArchive(env){
  await main();await checkDatabaseIdentity(fetch,env);
  const live=()=>readRemoteSettings(env,fetch,false,true),namespace=()=>readHealthNamespace(env);
  const before=await live(),ns=await namespace();
- const plan=planArchiveRelease(before.state,ns,readFileSync("wrangler.jsonc","utf8"),schema(env,true,true));
+ const evidence=checkArchiveEvidence(raw,env.CLOUDFLARE_ACCOUNT_ID);
+ assert.equal(before.activeVersion,evidence.expectedActiveVersion,"ARCHIVE_APPROVED_VERSION_MISMATCH");
+ let reads=0;const accountRead=n=>{reads+=n;assert(reads<=250000&&evidence.d1RowsRead+reads<=4250000,"ARCHIVE_PREFLIGHT_READ_BUDGET");};
+ const q=sql=>query(sql,env,accountRead);
+ const plan=planArchiveRelease(before.state,ns,readFileSync("wrangler.jsonc","utf8"),schema(env,true,true,q));
  const projections=archiveProjections(readFileSync("src/worker/owner-data-export.ts","utf8"));
- const names=query("SELECT name FROM sqlite_schema WHERE type='table'",env).map(x=>x.name);
- checkArchiveInventory(projections,names,sql=>query(sql,env));
+ const names=q("SELECT name FROM sqlite_schema WHERE type='table'").map(x=>x.name);
+ checkArchiveInventory(projections,names,q);
  const cfg=".wrangler-archive-"+randomBytes(8).toString("hex")+".json";
  try{
   writeFileSync(cfg,JSON.stringify(plan.cfg),{mode:0o600,flag:"wx"});
@@ -192,7 +199,7 @@ async function runArchive(env){
   wrangler([...args,"--dry-run"],env);
   await main();await checkDatabaseIdentity(fetch,env);
   const latest=await live();assert.equal(latest.activeVersion,before.activeVersion,"ARCHIVE_VERSION_DRIFT");assertSameBindings(before.state,latest.state);
-  assert.equal(await namespace(),null,"ARCHIVE_NAMESPACE_PRESENT");assert.equal(schema(env,true,true).length,0,"ARCHIVE_PENDING_MIGRATION");
+  assert.equal(await namespace(),null,"ARCHIVE_NAMESPACE_PRESENT");assert.equal(schema(env,true,true,q).length,0,"ARCHIVE_PENDING_MIGRATION");
   checkArchiveEvidence(raw,env.CLOUDFLARE_ACCOUNT_ID);
   console.log("Archive-only previous active version (manual rollback target): "+before.activeVersion);
   wrangler(args,env);
