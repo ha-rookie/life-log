@@ -7,7 +7,6 @@ type Locator={version:1;source:"household";month:"2026-07";batchId:string;receip
 type Preview={status:"ready"|"duplicate";basis:{body:unknown;digest:string};receiptLocator:Locator;
  preview:{requestedCoverage:string;counts:{confirmed:number;excluded:number;pending:number};reconciliation:{observed:number;expected:number;difference:number};diff:{metrics:{metric:string;after:number|null;unit:string;coverage:string}[]}}};
 type Caps={read:boolean;write:boolean};
-const emptyCaps:Caps={read:false,write:false};
 export function receiptMatches(value:unknown,expected:Locator):boolean{
  if(!value||typeof value!=="object")return false;
  const r=value as Record<string,unknown>;
@@ -31,22 +30,20 @@ function downloadLocator(locator:Locator){
  try{const a=document.createElement("a");a.href=url;a.download="life-log-2026-07-receipt.json";a.click()}
  finally{URL.revokeObjectURL(url)}
 }
-export function FirstHouseholdImport(){
- const [caps,setCaps]=useState<Caps>(emptyCaps),[model,setModel]=useState<VerifiedPanelState>({kind:"unavailable"});
+export function FirstHouseholdImport({read=false,write=false}:Partial<Caps>={}){
+ const caps:Caps={read,write:read&&write};
+ const [model,setModel]=useState<VerifiedPanelState>({kind:"unavailable"});
  const [bundle,setBundle]=useState(""),[preview,setPreview]=useState<Preview|null>(null),[locator,setLocator]=useState<Locator|null>(null);
  const [busy,setBusy]=useState(false),[attempted,setAttempted]=useState(false),[mapSaved,setMapSaved]=useState(false),[locatorSaved,setLocatorSaved]=useState(false);
  const [message,setMessage]=useState(""),lock=useRef(false),attempt=useRef(false);
  const reload=async()=>{try{setModel({kind:"ready",model:await get("month") as VerifiedPeriod})}catch{setModel({kind:"error"})}};
  useEffect(()=>{
-  const c=new AbortController();
-  void get("capabilities",c.signal).then(async v=>{
-   if(c.signal.aborted)return;
-   const next={read:v?.read===true,write:v?.read===true&&v?.write===true};setCaps(next);
-   if(next.read){setModel({kind:"loading"});try{const m=await get("month",c.signal);if(!c.signal.aborted)setModel({kind:"ready",model:m as VerifiedPeriod})}
-    catch{if(!c.signal.aborted)setModel({kind:"error"})}}
-  }).catch(()=>{if(!c.signal.aborted)setCaps(emptyCaps)});
+  if(!read){setModel({kind:"unavailable"});setBundle("");setPreview(null);setLocator(null);setMapSaved(false);setLocatorSaved(false);return}
+  const c=new AbortController();setModel({kind:"loading"});
+  void get("month",c.signal).then(m=>{if(!c.signal.aborted)setModel({kind:"ready",model:m as VerifiedPeriod})})
+    .catch(()=>{if(!c.signal.aborted)setModel({kind:"error"})});
   return ()=>c.abort();
- },[]);
+ },[read]);
  async function run(task:()=>Promise<void>){
   if(lock.current)return;lock.current=true;setBusy(true);try{await task()}catch{setMessage("結果を確認できません。登録操作を繰り返さず、Receiptを照会してください。")}
   finally{lock.current=false;setBusy(false)}
@@ -79,7 +76,7 @@ export function FirstHouseholdImport(){
   else setMessage("Receipt未確認です。未登録の証明ではありません。登録を繰り返さないでください。");
  }
  return <>
-  <VerifiedLifeCapitalPanel state={model}/>
+  <VerifiedLifeCapitalPanel state={read?model:{kind:"unavailable"}}/>
   {caps.read&&<section className="panel" aria-labelledby="first-household-title" style={{minWidth:0,overflowWrap:"anywhere"}}>
    <h2 id="first-household-title">初回家計登録（2026年7月）</h2>
    <p className="hint">照合済みの登録用JSONだけを選択してください。家計原本・安定ID対応表は送信しません。</p>

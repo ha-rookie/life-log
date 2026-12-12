@@ -1,5 +1,5 @@
 import {beforeAll,afterAll,beforeEach,describe,it,expect} from "vitest";
-import {handleFirstHouseholdImport} from "../src/worker/life-capital-first-import-route";
+import {handleFirstHouseholdImport,firstHouseholdCapabilities} from "../src/worker/life-capital-first-import-route";
 import {createHandler} from "../src/worker/index";
 import {getPlatformProxy} from "wrangler";
 import {createImportBundle,createImportBundleFromJson,previewImportBundle,executeImportBundle,IMPORT_BUNDLE_MAX_BYTES} from "../src/worker/life-capital-import-bundle";
@@ -76,8 +76,9 @@ describe("LC4 nine-source monthly import and accepted registration",()=>{
  const route=(action:string,data?:unknown,c=config,who=owner,headers:Record<string,string>={})=>handleFirstHouseholdImport(request(action,data,headers),db,who,c,Date.parse(now));
  it("P1 owner/passkey, separate default-off gates and exact browser origin before ledger",async()=>{
   const raw=await createImportBundle(july(),asOf,now);
-  expect((await route("capabilities",undefined,{...config,read:"false"})).status).toBe(200);
-  expect(await (await route("capabilities",undefined,{...config,read:"false"})).json()).toMatchObject({read:false,write:false});
+  expect(firstHouseholdCapabilities(request("month"),{...config,read:"false"})).toEqual({read:false,write:false});
+  expect(firstHouseholdCapabilities(request("month"),config)).toEqual({read:true,write:true});
+  expect(firstHouseholdCapabilities(request("month"),{...config,write:"false"})).toEqual({read:true,write:false});
   for(const response of [
    await route("preview",{bundle:raw},{...config,passkey:false}),await route("preview",{bundle:raw},config,other),
    await route("preview",{bundle:raw},{...config,read:"false"}),

@@ -42,15 +42,20 @@ async function body(req:Request,max:number):Promise<unknown>{
  try{return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes))}catch{throw Error("INVALID_FIRST_JSON")}
 }
 const unknown=()=>json({status:"unknown",code:"FIRST_RECEIPT_UNVERIFIED"},409);
+/** Reuse the existing passkey capability response, never probe a disabled LC4 route. */
+export function firstHouseholdCapabilities(req:Request,config:FirstImportConfig){
+ const u=new URL(req.url);
+ const local=config.localOnly==="true"&&localHost(u)&&(u.protocol==="http:"||u.protocol==="https:");
+ const remote=remoteOrigin(req,{target:config.target,origin:config.origin});
+ const read=config.passkey===true&&config.read==="true"&&(local||remote);
+ return {read,write:read&&config.write==="true"};
+}
 /** Private browser-only route. No credential/configuration or network mutation. */
 export async function handleFirstHouseholdImport(req:Request,db:LedgerDb,owner:string,config:FirstImportConfig,nowMs=Date.now()):Promise<Response>{
  const u=new URL(req.url),action=u.pathname.slice(PREFIX.length);
  if(owner!=="owner"||config.passkey!==true||!u.pathname.startsWith(PREFIX)||u.search||u.hash||
  req.headers.get("Sec-Fetch-Site")!=="same-origin")return fail("FIRST_ACCESS_DENIED",403);
- const local=config.localOnly==="true"&&localHost(u)&&(u.protocol==="http:"||u.protocol==="https:");
- const remote=remoteOrigin(req,{target:config.target,origin:config.origin});
- const read=config.read==="true"&&(local||remote),write=read&&config.write==="true";
- if(action==="capabilities"&&req.method==="GET")return json({version:1,read,write});
+ const {read,write}=firstHouseholdCapabilities(req,config);
  if(!read)return fail("FIRST_READ_DISABLED",403);
  if(action==="confirm"&&!write)return fail("FIRST_WRITE_DISABLED",403);
  const now=new Date(nowMs).toISOString(),asOf=new Date(nowMs+9*3600000).toISOString().slice(0,7);

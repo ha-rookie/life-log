@@ -8,6 +8,8 @@ describe("first household owner UI boundary",()=>{
  it("initial display has no import controls until capability is returned",()=>{
   const html=renderToStaticMarkup(createElement(FirstHouseholdImport));
   expect(html).toContain("人生資本分析");expect(html).not.toContain("登録を確定する");expect(html).not.toContain('type="file"');
+  const enabled=renderToStaticMarkup(createElement(FirstHouseholdImport,{read:true,write:false}));
+  expect(enabled).toContain("登録停止・照会可");expect(enabled).toContain("Receiptを照会する");expect(enabled).not.toContain("登録を確定する");
  });
  it("requires read/write, ready preview, private map and locator retention, no attempted resend",()=>{
   const c={read:true,write:true};
