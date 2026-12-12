@@ -10,7 +10,7 @@ import {projectAiReadSnapshot,type AiReadDb} from "../src/worker/ai-read-model";
 const now=Date.parse("2026-12-12T03:00:00.000Z"),sec=Math.floor(now/1000),day="2026-12-11",stamp="2026-12-11T08:30:00+09:00";
 const session="a".repeat(64),book="synthetic_workbook_identifier",scope:HealthScope={enabled:true,owner:"owner",spreadsheetId:book,pauseCutoffMs:now-86400000};
 const id=(n:number)=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
-const command=(n:number,kind:"weight"|"steps",p:unknown,operation="create",target:string|null=null,expected:string|null=null):unknown[]=>["ai-sheets-v1",id(n),new Date(now-1000).toISOString(),operation,kind,target,expected,JSON.stringify(p),"chatgpt_sheets"];
+const command=(n:number,kind:"weight"|"steps",p:unknown,operation="create",target:string|null=null,expected:string|null=null):unknown[]=>["ai-sheets-v1",id(n),new Date(now-1000).toISOString(),operation,"manual_"+kind,target,expected,JSON.stringify(p),"chatgpt_sheets"];
 describe("health command core: real local D1",()=>{
  let platform:Awaited<ReturnType<typeof getPlatformProxy<{DB:HealthDb}>>>,db:HealthDb;
  beforeAll(async()=>{
