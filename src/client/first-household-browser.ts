@@ -4,7 +4,7 @@ const MONTH="2026-07",DB="life-log-private-household-v1",STORE="handoff";
 export const FIRST_PRIVATE_MAX_BYTES=HANDOFF_MAX_BYTES;
 type Key="package"|"receipt";
 const bytes=(v:string)=>new TextEncoder().encode(v);
-const fail=(code:string):never=>{throw Error(code)};
+function fail(code:string):never{throw Error(code)}
 const record=(v:unknown):v is Record<string,unknown>=>typeof v==="object"&&v!==null&&!Array.isArray(v);
 function parse(raw:string):unknown{
  if(typeof raw!=="string"||raw.length>HANDOFF_MAX_BYTES||bytes(raw).length>HANDOFF_MAX_BYTES)fail("FIRST_PRIVATE_TOO_LARGE");
@@ -20,12 +20,12 @@ function asOf(now:string){
 export async function restoreBrowserPackage(raw:string,now=new Date().toISOString()){
  const p=parse(raw);
  if(!record(p)||Object.keys(p).length!==2||typeof p.package!=="string"||typeof p.digest!=="string"||await digest(p.package)!==p.digest)fail("PRIVATE_ARTIFACT_CORRUPT");
- const v=parse(p.package as string);
+ const v=parse(p.package);
  if(!record(v)||!record(v.report)||v.report.source!=="household"||v.report.month!==MONTH||
  v.report.requestedCoverage!=="complete"||v.report.scopeComplete!==true||!Array.isArray(v.report.metrics)||
  !v.report.metrics.length||!v.report.metrics.every(m=>record(m)&&m.coverage==="complete"&&m.reconciled===true)||
  !record(v.identityMap)||v.identityMap.source!=="household"||!Array.isArray(v.identityMap.entries))fail("FIRST_SCOPE_ONLY");
- const bundle=await exportHandoffBundle(p.package as string,asOf(now),now);
+ const bundle=await exportHandoffBundle(p.package,asOf(now),now);
  const b=JSON.parse(bundle),batch=b.body.projection.batch,summary=b.body.summary;
  if(batch.source!=="household"||batch.month!==MONTH||batch.expectedRevision!==0||batch.sourceRevision!==1||
  b.body.mutation!==null||summary.requestedCoverage!=="complete"||summary.counts.pending!==0||
