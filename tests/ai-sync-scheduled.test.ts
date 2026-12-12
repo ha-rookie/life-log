@@ -9,8 +9,9 @@ import {
   GOOGLE_DRIVE_FILE_SCOPE,type ServiceIdentity,type TokenTransport
 } from "../src/worker/ai-google-auth";
 import {
-  scheduled,SHEETS_BATCH_ENDPOINT,
-  type InjectedSheetGateway,type SheetSubmit,type ScheduledReadContext
+  scheduled,SHEETS_BATCH_ENDPOINT,operationalDaily,operationalSlot,
+  type InjectedSheetGateway,type SheetSubmit,type ScheduledReadContext,
+  type OperationalAuthority,type OperationalCoordinationPort,type OperationalRecord,type OperationalClaimRequest
 } from "../src/worker/ai-sync-scheduled";
 
 const NOW=Date.parse("2026-11-25T05:00:00Z");
@@ -152,6 +153,47 @@ async function dailySetup(now=NOW,gen="synthetic_a2_daily_01",
     pause:async()=>{}};
   return {source,original,prepared,ly,fake,api,context};
 }
+// Test-only model of the port contract; never a production adapter.
+class FakeCoordination implements OperationalCoordinationPort{
+  state:OperationalRecord|null=null;
+  history:OperationalRecord[]=[];
+  failIntent=false;loseIntentAck=false;failFinish=false;drained=true;busy=false;
+  usedGenerations=new Set<string>();
+  async claim(q:OperationalClaimRequest):Promise<OperationalRecord|null>{
+    if(this.busy||!this.drained)return null;
+    const old=this.state;
+    if(q.mode==="reconcile"){
+      if(!old||old.scopeKey!==q.scopeKey||old.phase!=="submit-possible")return null;
+      this.busy=true;
+      return structuredClone(old);
+    }
+    if(old&&(old.scopeKey!==q.scopeKey||old.phase==="claimed"||old.phase==="submit-possible"||
+       old.slot>q.slot||(old.slot===q.slot&&old.phase==="verified")))return null;
+    const attempt=old?.slot===q.slot?old.attempt+1:1;
+    if(!q.generationId||attempt>q.maxAttempts||this.usedGenerations.has(q.generationId))return null;
+    this.usedGenerations.add(q.generationId);
+    this.state={scopeKey:q.scopeKey,slot:q.slot,generationId:q.generationId,attempt,
+      version:(old?.version??0)+1,fence:"synthetic_fence_"+attempt,phase:"claimed",intent:null};
+    this.busy=true;
+    return structuredClone(this.state);
+  }
+  async transition(expected:OperationalRecord,next:OperationalRecord):Promise<boolean>{
+    if(!this.state||JSON.stringify(this.state)!==JSON.stringify(expected)||next.version!==expected.version+1)return false;
+    if(next.phase==="submit-possible"&&this.failIntent)return false;
+    if(next.phase==="verified"&&this.failFinish)return false;
+    this.state=structuredClone(next);
+    this.history.push(structuredClone(next));
+    if(next.phase==="submit-possible"&&this.loseIntentAck)throw Error("LOST_INTENT_ACK");
+    if(next.phase==="verified"||next.phase==="definitive-no-submit")this.busy=false;
+    return true;
+  }
+  /** Test models restart/drain evidence without a clock-based takeover. */
+  restart(drained:boolean){this.busy=false;this.drained=drained;}
+}
+const opAuthority=(context:ScheduledReadContext):OperationalAuthority=>({
+  scopeKey:"synthetic_target_001",owner:context.trustedOwner,spreadsheetId:context.spreadsheetId,
+  scheduledAtMs:context.trustedNowMs
+});
 describe("B3 scheduled-only pipeline, no actual network/D1/Google/Cron",()=>{
   beforeAll(async()=>{
     keypair=await crypto.subtle.generateKey({
@@ -160,6 +202,120 @@ describe("B3 scheduled-only pipeline, no actual network/D1/Google/Cron",()=>{
     },true,["sign","verify"]) as CryptoKeyPair;
   },60000);
 
+  it("O1: trusted slot is stable across invocation time, changes at JST midnight, rejects wrong authority",async()=>{
+    const midnight=Date.parse("2026-12-11T15:00:00Z");
+    expect(operationalSlot("synthetic_target_001",midnight))
+      .toBe(operationalSlot("synthetic_target_001",midnight+1000));
+    expect(operationalSlot("synthetic_target_001",midnight-1)).not.toBe(operationalSlot("synthetic_target_001",midnight));
+    const s=await dailySetup(),p=new FakeCoordination(),auth=opAuthority(s.context);
+    const before=s.source.batches;
+    for(const bad of [{...auth,owner:OTHER},{...auth,spreadsheetId:"synthetic_other_1234567890"},
+      {...auth,scheduledAtMs:NOW-86400000},{...auth,scheduledAtMs:NOW+1},{...auth,scopeKey:"bad"}]){
+      expect((await operationalDaily(s.context,bad,p)).status).toBe("rejected");
+    }
+    expect(p.state).toBeNull();expect(s.source.batches).toBe(before);expect(s.api.calls).toHaveLength(0);
+  });
+  it("O2/O3: durable intent before POST, same-slot duplicate and cross-slot contention stop",async()=>{
+    const s=await dailySetup(),p=new FakeCoordination(),auth=opAuthority(s.context);
+    const submit=s.context.sheet.submit;
+    s.context.sheet.submit=async req=>{
+      expect(p.state?.phase).toBe("submit-possible");
+      expect(p.state?.intent).toMatchObject({generationId:s.original.generation_id,
+        digest:s.original.generation_digest,from:s.original.coverage_from_jst,to:s.original.coverage_to_jst});
+      const other=await dailySetup(NOW+86400000,"synthetic_ops_contender",s.source,s.fake);
+      expect((await operationalDaily(other.context,opAuthority(other.context),p)).reason).toBe("OPERATIONAL_CLAIM_BLOCKED");
+      expect(other.api.calls).toHaveLength(0);
+      return submit(req);
+    };
+    const result=await operationalDaily(s.context,auth,p);
+    expect(result).toMatchObject({status:"sheet_copy_verified",currentFreshness:"current",subrequests:18});
+    expect(p.history.map(x=>x.phase)).toEqual(["submit-possible","verified"]);
+    expect(s.api.calls).toHaveLength(1);
+    expect(s.api.calls[0].body.requests).toHaveLength(7);
+    const dup=await dailySetup(NOW,"synthetic_ops_duplicate",s.source,s.fake);
+    expect((await operationalDaily(dup.context,opAuthority(dup.context),p)).reason).toBe("OPERATIONAL_CLAIM_BLOCKED");
+    expect(dup.api.calls).toHaveLength(0);
+    expect(s.source.writes).toBe(0);
+  });
+  it("O2/O3: absent port or failed/ambiguous intent persistence cannot POST",async()=>{
+    const absent=await dailySetup();
+    expect((await operationalDaily(absent.context,opAuthority(absent.context),undefined)).status).toBe("rejected");
+    expect(absent.api.calls).toHaveLength(0);
+    for(const lost of [false,true]){
+      const s=await dailySetup(),p=new FakeCoordination();p.failIntent=!lost;p.loseIntentAck=lost;
+      expect((await operationalDaily(s.context,opAuthority(s.context),p)).status).toBe("unknown");
+      expect(s.api.calls).toHaveLength(0);
+      expect(p.state?.phase).toBe(lost?"submit-possible":"claimed");
+      p.restart(true);
+      const next=await dailySetup(NOW+86400000,"synthetic_ops_afterfail",s.source,s.fake);
+      expect((await operationalDaily(next.context,opAuthority(next.context),p)).reason).toBe("OPERATIONAL_CLAIM_BLOCKED");
+      expect(next.api.calls).toHaveLength(0);
+    }
+  });
+  it("O3: definite pre-submit failure permits bounded same-slot new attempt, never reuses generation",async()=>{
+    const p=new FakeCoordination();
+    for(let i=1;i<=3;i++){
+      const s=await dailySetup(NOW,"synthetic_ops_attempt_"+i);
+      s.context.tokenTransport=token(403);
+      expect((await operationalDaily(s.context,opAuthority(s.context),p)).status).toBe("rejected");
+      expect(p.state?.phase).toBe("definitive-no-submit");
+      expect(p.state?.attempt).toBe(i);
+      expect(s.api.calls).toHaveLength(0);
+      expect((await operationalDaily(s.context,opAuthority(s.context),p)).reason).toBe("OPERATIONAL_CLAIM_BLOCKED");
+    }
+    const s=await dailySetup(NOW,"synthetic_ops_attempt_4");
+    expect((await operationalDaily(s.context,opAuthority(s.context),p)).reason).toBe("OPERATIONAL_CLAIM_BLOCKED");
+  });
+  it("O3/O4: ambiguous 429/timeout never resends; missing or changed copy remains blocked after restart",async()=>{
+    for(const action of [429,503,"timeout","no-apply"] as const){
+      const s=await dailySetup(NOW,"synthetic_ops_unknown",new FakeOwnerD1(),new FakeSheets(),[action,200]);
+      const p=new FakeCoordination();
+      expect((await operationalDaily(s.context,opAuthority(s.context),p)).status).toBe("unknown");
+      expect(s.api.calls).toHaveLength(1);expect(p.state?.phase).toBe("submit-possible");
+      p.restart(false);
+      expect((await operationalDaily(s.context,opAuthority(s.context),p,"reconcile")).reason).toBe("OPERATIONAL_CLAIM_BLOCKED");
+      p.restart(true);
+      const before=s.source.batches;
+      expect((await operationalDaily(s.context,opAuthority(s.context),p,"reconcile")).status).toBe("unknown");
+      expect(p.state?.phase).toBe("submit-possible");expect(s.source.batches).toBe(before);
+      expect(s.api.calls).toHaveLength(1);
+    }
+  });
+  it("O4: response loss exact historical readback without D1, OAuth, or POST; age is not fresh",async()=>{
+    const s=await dailySetup(NOW,"synthetic_ops_lost",new FakeOwnerD1(),new FakeSheets(),["after-apply-timeout"]);
+    const p=new FakeCoordination();
+    expect((await operationalDaily(s.context,opAuthority(s.context),p)).status).toBe("unknown");
+    p.restart(true);
+    const next={...s.context,trustedNowMs:NOW+2*86400000};
+    const before=s.source.batches;
+    next.tokenTransport={exchange:async()=>{throw Error("UNEXPECTED_TOKEN");}};
+    expect(await operationalDaily(next,opAuthority(next),p,"reconcile")).toMatchObject({
+      status:"sheet_copy_verified",reason:"RECONCILED_HISTORICAL_COPY",currentFreshness:"historical",
+      digest:s.original.generation_digest,subrequests:10});
+    expect(s.source.batches).toBe(before);expect(s.api.calls).toHaveLength(1);
+    expect(p.state?.phase).toBe("verified");
+  });
+  it("O4: failed final CAS or tampered readback never reports verified",async()=>{
+    const s=await dailySetup(),p=new FakeCoordination();p.failFinish=true;
+    expect((await operationalDaily(s.context,opAuthority(s.context),p)).status).toBe("unknown");
+    expect(p.state?.phase).toBe("submit-possible");
+    p.failFinish=false;p.restart(true);
+    s.fake.tamperActive("Read_Steps",1,3,999);
+    expect((await operationalDaily(s.context,opAuthority(s.context),p,"reconcile")).status).toBe("unknown");
+    expect(p.state?.phase).toBe("submit-possible");expect(s.api.calls).toHaveLength(1);
+  });
+  it("O5: stale occupied copy blocks; coordination charges fit shared cap, no D1 writes",async()=>{
+    const first=await dailySetup(),p=new FakeCoordination();
+    expect((await operationalDaily(first.context,opAuthority(first.context),p)).status).toBe("sheet_copy_verified");
+    const stale=await dailySetup(NOW+2*86400000,"synthetic_ops_stale",first.source,first.fake);
+    expect(await operationalDaily(stale.context,opAuthority(stale.context),p)).toMatchObject({
+      status:"rejected",reason:"UNVERIFIED_PREVIOUS_COPY"});
+    expect(stale.api.calls).toHaveLength(0);expect(first.source.writes).toBe(0);
+    const capped=await dailySetup();capped.context.limits={maxSubrequests:17};
+    const other=new FakeCoordination();
+    expect((await operationalDaily(capped.context,opAuthority(capped.context),other)).reason).toBe("SUBREQUEST_BUDGET");
+    expect(other.state).toBeNull();expect(capped.api.calls).toHaveLength(0);
+  });
   it("A2-01: exact completed JST window from trusted clock across midnight/year/leap day",()=>{
     expect(initialDailyWindow(Date.parse("2026-12-11T14:59:59.999Z")))
       .toEqual({from:"2026-11-11",to:"2026-12-10"});
