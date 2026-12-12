@@ -281,10 +281,37 @@ function parseTab(tab:ReadTab,matrix:Matrix,generation:string):AiReadRows[ReadTa
   }
   return out as unknown as AiReadRows[ReadTab];
 }
+export type DailyWindow={from:string;to:string};
+export type VerifiedCoverage={
+  from_jst:string;to_jst:string;data_through_jst:string|null;
+  incomplete_day_jst:string|null;generated_at_utc:string;
+};
+export type CoverageStatus="not_checked"|"matches"|"lagging"|"mismatch";
+export const INITIAL_DAILY_PROFILE="initial-daily" as const;
+/** Pure calendar arithmetic, no clock read or real scheduler. */
+export function initialDailyWindow(trustedNowMs:number):DailyWindow{
+  if(!Number.isSafeInteger(trustedNowMs)||trustedNowMs<Date.UTC(2020,0,1)||
+     trustedNowMs>=Date.UTC(2100,0,1))throw Error("INVALID_DAILY_CLOCK");
+  const day=86400000;
+  const end=Math.floor((trustedNowMs+9*3600000)/day)*day-day;
+  return {from:new Date(end-29*day).toISOString().slice(0,10),
+    to:new Date(end).toISOString().slice(0,10)};
+}
+function dailyCoverageStatus(c:VerifiedCoverage,referenceMs:number):CoverageStatus{
+  const generated=Date.parse(c.generated_at_utc);
+  if(!Number.isFinite(generated)||generated>referenceMs||
+     generated<Date.UTC(2020,0,1)||generated>=Date.UTC(2100,0,1)||
+     new Date(generated).toISOString()!==c.generated_at_utc)return "mismatch";
+  const own=initialDailyWindow(generated),expected=initialDailyWindow(referenceMs);
+  if(c.from_jst!==own.from||c.to_jst!==own.to||
+     c.data_through_jst!==own.to||c.incomplete_day_jst!==null)return "mismatch";
+  return c.to_jst===expected.to?"matches":c.to_jst<expected.to?"lagging":"mismatch";
+}
 export type Verified={
   consistency:"consistent"|"unverified";reason:string;generation_id:string|null;
   generation_digest:string|null;
   freshness:"claimed_fresh"|"stale"|"not_checked";
+  coverage:VerifiedCoverage|null;coverageStatus:CoverageStatus;
   /** No cryptographic D1 provenance: sheet owner/editor can rewrite contents and digest. */
   authority:"sheet-copy-only";
 };
@@ -294,11 +321,13 @@ export interface SheetReader{
 }
 /** Caller must supply a trusted reference time before claiming snapshot freshness. */
 export async function verifyReadSnapshot(
-  reader:SheetReader,referenceUtc?:string,maxAgeMs=36*3600_000
+  reader:SheetReader,referenceUtc?:string,maxAgeMs=36*3600_000,
+  profile?:typeof INITIAL_DAILY_PROFILE
 ):Promise<Verified>{
+  let coverage:VerifiedCoverage|null=null,coverageStatus:CoverageStatus="not_checked";
   const fail=(reason:string):Verified=>({consistency:"unverified",reason,
     freshness:reason==="STALE_SNAPSHOT"?"stale":"not_checked",
-    generation_id:null,generation_digest:null,authority:"sheet-copy-only"});
+    generation_id:null,generation_digest:null,authority:"sheet-copy-only",coverage,coverageStatus});
   try{
     const first=await reader.readMeta(),meta=parseMeta(first);
     const gen=meta.active_generation;
@@ -326,17 +355,35 @@ export async function verifyReadSnapshot(
     };
     validateSource(snap,true);
     if((await readModelDigest(snap))!==meta.generation_digest)throw Error("DIGEST_MISMATCH");
+    coverage={from_jst:snap.coverage_from_jst,to_jst:snap.coverage_to_jst,
+      data_through_jst:snap.data_through_jst,incomplete_day_jst:snap.incomplete_day_jst,
+      generated_at_utc:snap.generated_at_utc};
+    if(profile!==undefined&&profile!==INITIAL_DAILY_PROFILE)throw Error("INVALID_COVERAGE_PROFILE");
+    if(profile===INITIAL_DAILY_PROFILE&&referenceUtc===undefined)
+      throw Error("INVALID_FRESHNESS_REFERENCE");
     if(referenceUtc!==undefined){
       const reference=Date.parse(referenceUtc),generated=Date.parse(meta.generated_at_utc);
       if(!/^\d{4}-\d{2}-\d{2}T.*Z$/u.test(referenceUtc)||
          !Number.isFinite(reference)||!Number.isFinite(generated)||
          !Number.isFinite(maxAgeMs)||maxAgeMs<1||generated>reference+60_000)
         throw Error("INVALID_FRESHNESS_REFERENCE");
+      if(profile===INITIAL_DAILY_PROFILE){
+        coverageStatus=dailyCoverageStatus(coverage,reference);
+        const inside=(day:string)=>day>=snap.coverage_from_jst&&day<=snap.coverage_to_jst;
+        if(rows.Read_Weight.some(w=>!inside(w.local_day))||
+           rows.Read_Drinks.some(d=>!inside(d.observed_at_jst.slice(0,10))))coverageStatus="mismatch";
+      }
       if(reference-generated>maxAgeMs)throw Error("STALE_SNAPSHOT");
     }
+    if(coverageStatus==="mismatch")return {...fail("COVERAGE_MISMATCH"),freshness:"claimed_fresh"};
+    // Internally validated prior generation, not a current-window success.
+    // Its identity is usable only for the scheduled replacement baseline.
+    if(coverageStatus==="lagging")return {consistency:"unverified",reason:"COVERAGE_LAGGING",
+      generation_id:gen,generation_digest:meta.generation_digest,authority:"sheet-copy-only",
+      freshness:"claimed_fresh",coverage,coverageStatus};
     return {consistency:"consistent",reason:"INTERNAL_CONSISTENCY_ONLY",
       generation_id:gen,generation_digest:meta.generation_digest,authority:"sheet-copy-only",
-      freshness:referenceUtc===undefined?"not_checked":"claimed_fresh"};
+      freshness:referenceUtc===undefined?"not_checked":"claimed_fresh",coverage,coverageStatus};
   }catch(e){
     return fail(e instanceof Error?e.message:"INVALID_SNAPSHOT");
   }

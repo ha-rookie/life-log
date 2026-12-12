@@ -6,8 +6,8 @@
  */
 import {projectAiReadSnapshot,type AiReadDb,type AiReadOptions} from "./ai-read-model";
 import {
-  buildAtomicBatch,prepareSheetSnapshot,verifyReadSnapshot,
-  type AtomicBatch,type Layout,type SheetReader
+  buildAtomicBatch,prepareSheetSnapshot,verifyReadSnapshot,initialDailyWindow,INITIAL_DAILY_PROFILE,
+  type AtomicBatch,type Layout,type SheetReader,type Verified
 } from "./ai-sheet-snapshot";
 import {
   requestSyntheticGoogleToken,type ServiceIdentity,type TokenTransport
@@ -30,6 +30,8 @@ export type SyncLimits={
 };
 export type ScheduledReadContext={
   db:AiReadDb;trustedOwner:string;options:AiReadOptions;
+  /** Explicit synthetic A2 policy; omitted retains generic test-only range support. */
+  profile?:typeof INITIAL_DAILY_PROFILE;
   /** This must come from a future trusted binding, NEVER a Sheet cell. */
   spreadsheetId:string;layout:Layout;identity:ServiceIdentity;
   tokenTransport:TokenTransport;sheet:InjectedSheetGateway;
@@ -103,6 +105,22 @@ export async function scheduled(context:ScheduledReadContext):Promise<SyncReport
       !context.options||typeof context.options.generatedAtUtc!=="string")
       return empty("INVALID_SCHEDULED_CONTEXT");
   }catch{return empty("INVALID_SCHEDULED_CONTEXT");}
+  const trustedNowMs=context.trustedNowMs;
+  const profile=context.profile;
+  const nowUtc=new Date(trustedNowMs).toISOString();
+  let options=context.options;
+  if(profile!==undefined){
+    if(profile!==INITIAL_DAILY_PROFILE)return empty("INVALID_COVERAGE_PROFILE");
+    const range=initialDailyWindow(trustedNowMs);
+    if(options.from!==range.from||options.to!==range.to||
+       options.generatedAtUtc!==nowUtc)return empty("INVALID_DAILY_WINDOW");
+    options={...range,generatedAtUtc:nowUtc,generationId:options.generationId};
+  }
+  const verify=()=>verifyReadSnapshot(context.sheet.reader,nowUtc,undefined,profile);
+  const usableBaseline=(seen:Verified)=>seen.consistency==="consistent"||
+    (profile===INITIAL_DAILY_PROFILE&&seen.reason==="COVERAGE_LAGGING"&&
+     seen.coverageStatus==="lagging"&&seen.freshness==="claimed_fresh"&&
+     seen.generation_id!==null&&seen.generation_digest!==null);
   const result=(status:SyncStatus,reason:string):SyncReport=>({
     status,reason,generationId:generation,digest:status==="sheet_copy_verified"||
       status==="already"?digest:null,payloadBytes:bytes,subrequests:n,
@@ -126,7 +144,7 @@ export async function scheduled(context:ScheduledReadContext):Promise<SyncReport
     checkCpu();
     // Conservative accounting: 4 owner-scoped D1 queries in a single batch.
     charge(4);
-    const source=await projectAiReadSnapshot(context.db,context.trustedOwner,context.options);
+    const source=await projectAiReadSnapshot(context.db,context.trustedOwner,options);
     generation=source.generation_id;digest=source.generation_digest;
     checkCpu();
     const prepared=await prepareSheetSnapshot(source);
@@ -134,20 +152,21 @@ export async function scheduled(context:ScheduledReadContext):Promise<SyncReport
     bytes=request.bytes;
     checkCells(request.body);
     checkCpu();
-    const nowUtc=new Date(context.trustedNowMs).toISOString();
-    if(Date.parse(source.generated_at_utc)>context.trustedNowMs+60_000)
+    if(Date.parse(source.generated_at_utc)>trustedNowMs+60_000)
       return result("rejected","FUTURE_SOURCE_TIME");
     charge(1);
     const current=await context.sheet.probe();
     if(current==="unknown")return result("rejected","UNKNOWN_WORKBOOK_STATE");
     if(current==="occupied"){
       charge(8); // B2 verifies Meta twice + five Read_* + Sync_Status.
-      const before=await verifyReadSnapshot(context.sheet.reader,nowUtc);
-      if(before.consistency!=="consistent")return result("rejected","UNVERIFIED_PREVIOUS_COPY");
+      const before=await verify();
+      if(!usableBaseline(before))return result("rejected","UNVERIFIED_PREVIOUS_COPY");
       if(before.generation_id===generation){
         return result(before.generation_digest===digest?"already":"rejected",
           before.generation_digest===digest?"SAME_GENERATION_DIGEST":"GENERATION_COLLISION");
       }
+      if(profile===INITIAL_DAILY_PROFILE&&before.coverageStatus==="matches")
+        return result("rejected","DAILY_WINDOW_ALREADY_PUBLISHED");
       baseline={generation:before.generation_id!,digest:before.generation_digest!};
     }else if(current!=="empty")return result("rejected","INVALID_WORKBOOK_STATE");
     checkCpu();
@@ -155,9 +174,9 @@ export async function scheduled(context:ScheduledReadContext):Promise<SyncReport
     let token:string;
     try{
       const ephemeral=await requestSyntheticGoogleToken(
-        context.identity,context.tokenTransport,context.trustedNowMs);
+        context.identity,context.tokenTransport,trustedNowMs);
       token=ephemeral.accessToken;
-      if(ephemeral.expiresAtMs<=context.trustedNowMs+60_000)
+      if(ephemeral.expiresAtMs<=trustedNowMs+60_000)
         return result("rejected","SHORT_LIVED_TOKEN");
     }catch(e){
       const reason=e instanceof Error?e.message:"TOKEN_EXCHANGE_UNKNOWN";
@@ -195,7 +214,7 @@ export async function scheduled(context:ScheduledReadContext):Promise<SyncReport
       try{checkCpu();}catch{return result("unknown","CPU_AFTER_SUBMIT_UNKNOWN");}
       if(response?.status===200){
         charge(8);
-        const seen=await verifyReadSnapshot(context.sheet.reader,nowUtc);
+        const seen=await verify();
         try{checkCpu();}catch{return result("unknown","CPU_AFTER_SUBMIT_UNKNOWN");}
         if(seen.consistency==="consistent"&&seen.generation_id===generation&&
           seen.generation_digest===digest)
@@ -211,12 +230,12 @@ export async function scheduled(context:ScheduledReadContext):Promise<SyncReport
         if(state==="unknown")return result("unknown","RATE_LIMIT_UNKNOWN_STATE");
         if(state==="occupied"){
           charge(8);
-          const seen=await verifyReadSnapshot(context.sheet.reader,nowUtc);
-          if(seen.consistency!=="consistent")
+          const seen=await verify();
+          if(!usableBaseline(seen))
             return result("unknown","RATE_LIMIT_UNVERIFIED_COPY");
           if(seen.generation_id===generation)
-            return result(seen.generation_digest===digest?"sheet_copy_verified":"rejected",
-              seen.generation_digest===digest?
+            return result(seen.consistency==="consistent"&&seen.generation_digest===digest?"sheet_copy_verified":"rejected",
+              seen.consistency==="consistent"&&seen.generation_digest===digest?
                 "SHEET_INTERNAL_CONSISTENCY_ONLY":"GENERATION_COLLISION");
           // A new or altered third-party snapshot between probe and retry is not ours.
           if(!baseline||seen.generation_id!==baseline.generation||
@@ -238,12 +257,12 @@ export async function scheduled(context:ScheduledReadContext):Promise<SyncReport
           if(afterPause==="unknown")return result("unknown","RATE_LIMIT_UNKNOWN_STATE");
           if(afterPause==="occupied"){
             charge(8);
-            const seen=await verifyReadSnapshot(context.sheet.reader,nowUtc);
-            if(seen.consistency!=="consistent")
+            const seen=await verify();
+            if(!usableBaseline(seen))
               return result("unknown","RATE_LIMIT_UNVERIFIED_COPY");
             if(seen.generation_id===generation)
-              return result(seen.generation_digest===digest?"sheet_copy_verified":"rejected",
-                seen.generation_digest===digest?
+              return result(seen.consistency==="consistent"&&seen.generation_digest===digest?"sheet_copy_verified":"rejected",
+                seen.consistency==="consistent"&&seen.generation_digest===digest?
                   "SHEET_INTERNAL_CONSISTENCY_ONLY":"GENERATION_COLLISION");
             if(!baseline||seen.generation_id!==baseline.generation||
                seen.generation_digest!==baseline.digest)
