@@ -1,4 +1,5 @@
 import {isSafeLocalManual} from "./manual-entry";
+import {localHost,remoteOrigin,type RemoteFeature} from "./step-drink-capabilities";
 import {parseDay,jstDay} from "../shared/weight-trend";
 import {applyPatch,emptyDetails,exact,isObject,normalizePatch,type Details} from "../shared/drink-day-optional-details";
 type Bound={first<T>():Promise<T|null>;run():Promise<unknown>};
@@ -22,12 +23,18 @@ async function parseBody(req:Request):Promise<unknown>{
  const raw=await req.text();if(new TextEncoder().encode(raw).length>8192)return null;
  try{return JSON.parse(raw)}catch{return null}
 }
-export async function handleOptionalDetails(req:Request,db:OptionalDetailsDb,owner:string,flag?:string,clock:()=>number=Date.now):Promise<Response>{
+export type OptionalRemote=RemoteFeature&{passkey:boolean};
+export function optionalDrinkCapabilities(req:Request,remote?:OptionalRemote){
+ const read=remote?.passkey===true&&remote.read==="true"&&remoteOrigin(req,remote);
+ return {read,write:read&&remote?.write==="true"};
+}
+export async function handleOptionalDetails(req:Request,db:OptionalDetailsDb,owner:string,flag?:string,clock:()=>number=Date.now,remote?:OptionalRemote):Promise<Response>{
  const u=new URL(req.url),path=u.pathname,method=req.method;
- if(owner!=="owner"||flag!=="true"||!["localhost","127.0.0.1","[::1]"].includes(u.hostname)||
-  !["http:","https:"].includes(u.protocol)||req.headers.get("Sec-Fetch-Site")!=="same-origin"||
-  req.headers.get("X-Life-Log-Intent")!=="day-optional-v1"||
-  (method!=="GET"&&!isSafeLocalManual(req,flag)))return fail("DISABLED",403);
+ const local=flag==="true"&&localHost(u)&&["http:","https:"].includes(u.protocol);
+ const caps=optionalDrinkCapabilities(req,remote);
+ if(owner!=="owner"||(!local&&!caps.read)||req.headers.get("Sec-Fetch-Site")!=="same-origin"||
+  req.headers.get("X-Life-Log-Intent")!=="day-optional-v1")return fail("DISABLED",403);
+ if(method!=="GET"&&(local?!isSafeLocalManual(req,flag):!caps.write||req.headers.get("Origin")!==u.origin||!!u.search))return fail("DISABLED",403);
  if(!["/api/drink-day-optional","/api/drink-day-optional/receipt"].includes(path))return fail("NOT_FOUND",404);
  try{
   if(method==="GET"){
